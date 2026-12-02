@@ -5,6 +5,39 @@ import XCTest
 
 @MainActor
 final class ScreenshotNavigationInteractionTests: XCTestCase {
+    func testToolbarImageInfoButtonTogglesExistingPreference() throws {
+        let originalDetails = ViewerOverlayPreference.isImageParametersVisible()
+        let originalToolbar = ViewerOverlayPreference.isToolbarVisible()
+        defer {
+            ViewerOverlayPreference.setImageParametersVisible(originalDetails)
+            ViewerOverlayPreference.setToolbarVisible(originalToolbar)
+        }
+        ViewerOverlayPreference.setImageParametersVisible(false)
+        ViewerOverlayPreference.setToolbarVisible(true)
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Fixtures/ocr-test.png")
+        let model = ImageViewerViewModel(loadingMode: .immediate, imageURL: fixture)
+        let host = NSHostingView(rootView: ImageViewerView(viewModel: model, updateChecker: nil,
+            onTitleBarVisibilityChanged: { _ in }, onFixedWindowChanged: { _ in }, onRequestDeletion: {}))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 800, height: 600),
+            styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+
+        let cropX = host.bounds.midX + ViewerToolbarMetrics.viewerWidth / 2
+            - ViewerToolbarMetrics.viewerHorizontalPadding - ViewerToolbarMetrics.buttonSize / 2
+        let infoX = cropX - ViewerToolbarMetrics.buttonSize - 2 * ViewerToolbarMetrics.spacing
+            - 2 * ViewerToolbarMetrics.viewerDividerPadding - 1
+        let button = CGPoint(x: infoX, y: 31)
+        for visible in [true, false] {
+            try send([(.leftMouseDown, button), (.leftMouseUp, button)], to: window)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+            XCTAssertEqual(ViewerOverlayPreference.isImageParametersVisible(), visible)
+        }
+    }
+
     func testScreenshotOverlayMatchesWidthAndActualSizeViews() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

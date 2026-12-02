@@ -1291,7 +1291,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
             let fitsPreview = imageView.bounds.width * scale <= CGFloat(source.preview.width)
                 && imageView.bounds.height * scale <= CGFloat(source.preview.height)
             let hidden = (displayMode == .fitWindow && geometry.zoomScale <= 1.001) || fitsPreview
-            if hidden && !tiles.isHidden { source.discardDetailCache() }
+            if hidden && !tiles.isHidden { source.discardDetailCache(includingIntermediate: false) }
             let becomingVisible = tiles.isHidden && !hidden
             tiles.setActive(!hidden)
             tiles.isHidden = hidden

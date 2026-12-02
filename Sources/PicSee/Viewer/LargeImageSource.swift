@@ -2,6 +2,7 @@
 import CoreImage
 import ImageIO
 import QuartzCore
+import UniformTypeIdentifiers
 
 private enum LargeImageAssociation {
     // A stable Objective-C association key, never read or changed as a value.
@@ -34,8 +35,10 @@ final class LargeImageSource: @unchecked Sendable {
     let preview: CGImage
     let hasAlpha: Bool
     private let orientation: Int32
+    private let supportsSubsampledDetail: Bool
     private let lock = NSLock()
     private var detailImage: CGImage?
+    private var intermediate: (image: CGImage, factor: Int)?
 
     static func needsPreview(source: CGImageSource, properties: [CFString: Any]) -> Bool {
         guard CGImageSourceGetCount(source) == 1,
@@ -53,6 +56,9 @@ final class LargeImageSource: @unchecked Sendable {
               max(width, height) > 8192 || Double(width) * Double(height) > 64_000_000,
               let preview = Self.thumbnail(source, edge: Self.previewEdge) else { return nil }
         self.url = url
+        // JPEG can reduce the decode resolution itself. Thumbnail generation
+        // for other formats can cost more than drawing from the original.
+        supportsSubsampledDetail = (CGImageSourceGetType(source) as String?) == UTType.jpeg.identifier
         orientation = (properties[kCGImagePropertyOrientation] as? NSNumber)?.int32Value ?? 1
         pixelSize = orientation >= 5 && orientation <= 8
             ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
@@ -85,11 +91,58 @@ final class LargeImageSource: @unchecked Sendable {
         return image
     }
 
-    func discardDetailCache() {
+    func discardDetailCache(includingIntermediate: Bool = true) {
         // A tile can be decoding. Never make a reset/page turn wait for its lock.
         DispatchQueue.global(qos: .utility).async { [self] in
-            lock.withLock { detailImage = nil }
+            lock.withLock {
+                detailImage = nil
+                if includingIntermediate { intermediate = nil }
+            }
         }
+    }
+
+    /// Use the smallest decoded image that covers the tile's device pixels.
+    func drawTile(in context: CGContext, isCurrent: @Sendable () -> Bool = { true }) {
+        let scale = hypot(context.ctm.a, context.ctm.b)
+        let requiredEdge = scale * max(pixelSize.width, pixelSize.height)
+        let bounds = CGRect(origin: .zero, size: pixelSize)
+        if requiredEdge <= CGFloat(max(preview.width, preview.height)) {
+            context.draw(preview, in: bounds)
+            return
+        }
+        lock.withLock {
+            guard isCurrent() else { return }
+            if let intermediate = subsampledDetailLocked(scale: scale) {
+                let width = orientation >= 5 && orientation <= 8 ? intermediate.height : intermediate.width
+                let height = orientation >= 5 && orientation <= 8 ? intermediate.width : intermediate.height
+                context.saveGState()
+                context.scaleBy(x: pixelSize.width / CGFloat(width), y: pixelSize.height / CGFloat(height))
+                drawLocked(intermediate, in: context)
+                context.restoreGState()
+            } else if let image = originalLocked() {
+                drawLocked(image, in: context)
+            }
+        }
+    }
+
+    private func subsampledDetailLocked(scale: CGFloat) -> CGImage? {
+        guard supportsSubsampledDetail,
+              let factor = [8, 4, 2].first(where: { scale <= 1 / CGFloat($0) }) else { return nil }
+        if let intermediate, intermediate.factor <= factor { return intermediate.image }
+        guard detailImage == nil else { return nil }
+        let width = ceil(pixelSize.width / CGFloat(factor))
+        let height = ceil(pixelSize.height / CGFloat(factor))
+        // Bound the single cached intermediate to about 96 MB at four bytes per pixel.
+        guard max(width, height) <= 8192, width * height <= 24_000_000,
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, [
+                kCGImageSourceSubsampleFactor: factor,
+                kCGImageSourceShouldCache: true
+              ] as CFDictionary),
+              max(image.width, image.height) <= 8192,
+              Double(image.width) * Double(image.height) <= 24_000_000 else { return nil }
+        intermediate = (image, factor)
+        return image
     }
 
     /// A lazy CGImage; decoding is deferred until pixels are actually consumed.
@@ -180,13 +233,7 @@ final class LargeImageTileLayer: CATiledLayer {
 
     override func draw(in context: CGContext) {
         guard activity.isActive, let source else { return }
-        // Stale low-resolution draws must never start a full decode after reset.
-        let scale = hypot(context.ctm.a, context.ctm.c)
-        if scale <= CGFloat(source.preview.width) / source.pixelSize.width {
-            context.draw(source.preview, in: CGRect(origin: .zero, size: source.pixelSize))
-        } else {
-            let activity = activity
-            source.draw(in: context, isCurrent: { activity.isActive })
-        }
+        let activity = activity
+        source.drawTile(in: context, isCurrent: { activity.isActive })
     }
 }

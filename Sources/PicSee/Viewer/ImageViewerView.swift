@@ -795,7 +795,7 @@ struct ViewerBottomControlsLayout: Layout {
     }
 }
 
-private struct UpdatePromptView: View {
+struct UpdatePromptView: View {
     @ObservedObject private var language = LanguageSettings.shared
     @ObservedObject var updateChecker: UpdateChecker
     let isCheckingFromMenu: Bool
@@ -817,7 +817,12 @@ private struct UpdatePromptView: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(L10n.text("正在检查更新…"))
         } else if let update = updateChecker.availableUpdate {
-            details(for: update)
+            if updateChecker.status == .failed {
+                details(for: update)
+                    .fixedSize()
+            } else {
+                details(for: update)
+            }
         }
     }
 

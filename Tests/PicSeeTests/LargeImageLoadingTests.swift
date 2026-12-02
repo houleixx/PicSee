@@ -27,8 +27,8 @@ struct LargeImageLoadingTests {
         #expect(original.width == 64)
         #expect(original.height == 32768)
     }
-    @Test(arguments: Array(1...8))
-    func tilesMatchOrientedPreviewAndCropsKeepNativeDetail(orientation: Int) throws {
+    @Test(arguments: Array(1...8), [UTType.png.identifier, UTType.jpeg.identifier])
+    func tilesMatchOrientedPreviewAndCropsKeepNativeDetail(orientation: Int, type: String) throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
         let context = try #require(CGContext(data: nil, width: 64, height: 9000, bitsPerComponent: 8,
@@ -43,7 +43,7 @@ struct LargeImageLoadingTests {
         // A native-pixel mark too small to survive the fitted preview.
         context.setFillColor(CGColor(red: 1, green: 0, blue: 1, alpha: 1))
         context.fill(CGRect(x: 4, y: 4, width: 4, height: 4))
-        let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
+        let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, type as CFString, 1, nil))
         CGImageDestinationAddImage(destination, try #require(context.makeImage()),
                                   [kCGImagePropertyOrientation: orientation] as CFDictionary)
         #expect(CGImageDestinationFinalize(destination))
@@ -51,6 +51,12 @@ struct LargeImageLoadingTests {
         let source = try #require(loaded.image.largeImageSource)
         let expectedSize = orientation >= 5 ? CGSize(width:9000,height:64) : CGSize(width:64,height:9000)
         #expect(loaded.pixelSize == expectedSize)
+        let tileWidth = Int(expectedSize.width) / 4
+        let tileHeight = Int(expectedSize.height) / 4
+        let tile = try #require(CGContext(data: nil, width: tileWidth, height: tileHeight, bitsPerComponent: 8,
+            bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        tile.scaleBy(x: 0.25, y: 0.25)
+        source.drawTile(in: tile)
         let actual = try #require(CGContext(data:nil,width:128,height:128,bitsPerComponent:8,bytesPerRow:0,
             space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue))
         actual.scaleBy(x: 128 / expectedSize.width, y: 128 / expectedSize.height)
@@ -60,14 +66,19 @@ struct LargeImageLoadingTests {
         expected.draw(source.preview, in: CGRect(x:0,y:0,width:128,height:128))
         let actualPixels = NSBitmapImageRep(cgImage: try #require(actual.makeImage()))
         let expectedPixels = NSBitmapImageRep(cgImage: try #require(expected.makeImage()))
+        let tilePixels = NSBitmapImageRep(cgImage: try #require(tile.makeImage()))
         for (x,y) in [(32,32),(96,32),(32,96),(96,96)] {
             let a = try #require(actualPixels.colorAt(x:x,y:y)?.usingColorSpace(.deviceRGB))
             let e = try #require(expectedPixels.colorAt(x:x,y:y)?.usingColorSpace(.deviceRGB))
-            for (a,e) in zip([a.redComponent,a.greenComponent,a.blueComponent], [e.redComponent,e.greenComponent,e.blueComponent]) {
-                #expect(abs(a-e) < 0.05)
+            let t = try #require(tilePixels.colorAt(x: x * tileWidth / 128, y: y * tileHeight / 128)?.usingColorSpace(.deviceRGB))
+            for (native, detail, preview) in [(a.redComponent, t.redComponent, e.redComponent),
+                                              (a.greenComponent, t.greenComponent, e.greenComponent),
+                                              (a.blueComponent, t.blueComponent, e.blueComponent)] {
+                #expect(abs(native - preview) < 0.05)
+                #expect(abs(detail - preview) < 0.05)
             }
         }
-        if orientation == 1 {
+        if orientation == 1 && type == UTType.png.identifier {
             let document = try ScreenshotDocument(image: loaded.image, rotationDegrees: 0)
             document.state.selection = CGRect(x:4,y:4,width:4,height:4)
             let cropped = try document.renderedImage()

@@ -382,7 +382,6 @@ struct ImageViewerView: View {
         )) {
             Button(L10n.text("好")) { screenshotError = nil }
         } message: { Text(screenshotError ?? "") }
-        .frame(minWidth: 480, minHeight: 320)
         .animation(.easeInOut(duration: navigationFadeDuration), value: toolbarEffectivelyVisible)
         .task {
             if let updateChecker {
@@ -801,7 +800,7 @@ private struct UpdatePromptView: View {
     @ObservedObject var updateChecker: UpdateChecker
     let isCheckingFromMenu: Bool
     private var detailWidth: CGFloat {
-        if updateChecker.status == .failed { return 240 }
+        if updateChecker.status == .failed { return 272 }
         return L10n.languageCode == "zh-Hans" ? 192 : 216
     }
 
@@ -865,7 +864,7 @@ private struct UpdatePromptView: View {
         }
         .font(.system(size: 12))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 12)
+        .padding(.vertical, updateChecker.status == .failed ? 10 : 12)
         .padding(.horizontal, updateChecker.status == .failed ? 12 : 10)
         .frame(width: detailWidth)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))

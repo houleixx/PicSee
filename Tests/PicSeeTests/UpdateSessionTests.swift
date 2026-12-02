@@ -5,6 +5,31 @@ import XCTest
 
 @MainActor
 final class UpdateSessionTests: XCTestCase {
+    func testViewerCanvasFitsManuallyResizedWindow() throws {
+        _ = NSApplication.shared
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Fixtures/ocr-test.png")
+        let model = ImageViewerViewModel(loadingMode: .immediate, imageURL: fixture)
+        let host = NSHostingView(rootView: ImageViewerView(viewModel: model, updateChecker: nil,
+            onTitleBarVisibilityChanged: { _ in }, onFixedWindowChanged: { _ in }, onRequestDeletion: {}))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 220),
+            styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.close() }
+        window.setContentSize(NSSize(width: 320, height: 220))
+        host.layoutSubtreeIfNeeded()
+
+        func canvas(in view: NSView) -> CanvasNSView? {
+            (view as? CanvasNSView) ?? view.subviews.lazy.compactMap { canvas(in: $0) }.first
+        }
+
+        let canvasView = try XCTUnwrap(canvas(in: host))
+        XCTAssertEqual(canvasView.bounds.width, 320, accuracy: 1)
+        XCTAssertEqual(canvasView.bounds.height, 220, accuracy: 1)
+    }
+
     func testTallUpdateCardStaysAboveWindowBottomWhenBesideToolbar() async throws {
         _ = NSApplication.shared
         let measured = expectation(description: "Update card layout")

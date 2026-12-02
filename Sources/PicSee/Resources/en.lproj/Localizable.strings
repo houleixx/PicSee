@@ -85,6 +85,7 @@
 "创建日期" = "Date Created";
 "修改日期" = "Date Modified";
 "添加日期" = "Date Added";
+"文件名" = "File Name";
 "文件大小" = "File Size";
 "种类" = "Kind";
 "%1$@%2$@" = "%1$@ — %2$@";
@@ -350,3 +351,5 @@
 "预计大小:" = "Estimated size:";
 "计算中…" = "Calculating…";
 "无法计算" = "Unavailable";
+
+"图片信息" = "Image Info";

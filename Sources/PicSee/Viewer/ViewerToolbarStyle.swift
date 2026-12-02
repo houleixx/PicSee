@@ -3,6 +3,7 @@ import SwiftUI
 /// Logical points shared by the viewing and screenshot toolbars.
 enum ViewerToolbarMetrics {
     static let iconSize: CGFloat = 17
+    static let imageInfoIconSize: CGFloat = 18
     static let strokeWidth: CGFloat = 2
     static let buttonSize: CGFloat = 34
     static let buttonHeight: CGFloat = buttonSize
@@ -14,7 +15,7 @@ enum ViewerToolbarMetrics {
     static let horizontalPadding: CGFloat = 8
     static let viewerHorizontalPadding: CGFloat = 7
     static let viewerDividerPadding: CGFloat = 3
-    static let viewerWidth = buttonSize * 10 + spacing * 10 + 1
+    static let viewerWidth = buttonSize * 11 + spacing * 11 + 1
         + viewerDividerPadding * 2 + viewerHorizontalPadding * 2
     static let editorWidth = buttonSize * 15 + editorSpacing * 12
         + editorGroupSpacing * 4 + 2 + horizontalPadding * 2

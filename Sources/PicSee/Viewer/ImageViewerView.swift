@@ -183,24 +183,11 @@ struct ImageViewerView: View {
                     }
                 }
                 .overlay(alignment: .trailing) {
-                    if screenshotDocument == nil, slideshowChromeVisible, imageParametersVisible, let imageParametersText = viewModel.imageParametersText {
-                        ImageParametersPanel(
-                            usesFlatStyle: !titleBarVisible,
-                            text: imageParametersText,
-                            onClose: {
-                                imageParametersVisible = false
-                                ViewerOverlayPreference.setImageParametersVisible(false)
-                            }
-                        )
-                            .padding(
-                                .trailing,
-                                ImageParametersPanelLayout.trailingPadding
-                            )
-                            .offset(
-                                y: ImageParametersPanelLayout.verticalOffset(
-                                    viewerHeight: viewerHeight
-                                )
-                            )
+                    if screenshotDocument == nil, slideshowChromeVisible, imageParametersVisible {
+                        imageInfoPanel
+                            .frame(maxHeight: max(0, viewerHeight / 2 - hudPadding))
+                            .padding(.trailing, ImageParametersPanelLayout.trailingPadding)
+                            .offset(y: ImageParametersPanelLayout.verticalOffset(viewerHeight: viewerHeight))
                     }
                 }
                 .overlay {
@@ -403,8 +390,7 @@ struct ImageViewerView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: ViewerOverlayPreference.toggleImageParametersNotification)) { _ in
-            imageParametersVisible.toggle()
-            ViewerOverlayPreference.setImageParametersVisible(imageParametersVisible)
+            setImageParametersVisible(!imageParametersVisible)
         }
         // Initial @State values are read directly from defaults. A cached shared
         // snapshot must not overwrite newer values when a viewer first opens.
@@ -439,6 +425,24 @@ struct ImageViewerView: View {
         slideshowActivityID += 1
     }
 
+    private func setImageParametersVisible(_ visible: Bool) {
+        imageParametersVisible = visible
+        ViewerOverlayPreference.setImageParametersVisible(visible)
+    }
+
+    private var imageInfoPanel: some View {
+        let fileSizeLabel = L10n.text("文件大小")
+        let fileSize = viewModel.fileSizeText.map { "\(fileSizeLabel): \($0)" }
+        let pixelSizeLabel = L10n.text("像素尺寸")
+        let details = viewModel.imageParametersText ?? viewModel.imagePixelSizeText.map { "\(pixelSizeLabel): \($0)" }
+        return ImageParametersPanel(
+            usesFlatStyle: !titleBarVisible,
+            filename: viewModel.currentFilename,
+            text: [fileSize, details].compactMap { $0 }.joined(separator: "\n"),
+            onClose: { setImageParametersVisible(false) }
+        )
+    }
+
     @ViewBuilder
     private var viewerControls: some View {
         if viewModel.slideshow.isActive {
@@ -467,6 +471,8 @@ struct ImageViewerView: View {
                 onCopy: copyCurrentImage,
                 onScreenshot: beginScreenshot,
                 onSlideshow: viewModel.startSlideshow,
+                imageParametersVisible: imageParametersVisible,
+                onToggleImageParameters: { setImageParametersVisible(!imageParametersVisible) },
                 isAlwaysOnTop: preferences.snapshot.alwaysOnTopEnabled,
                 onToggleAlwaysOnTop: {
                     preferences.set(\.alwaysOnTopEnabled, to: !preferences.snapshot.alwaysOnTopEnabled)
@@ -613,6 +619,8 @@ struct ImageToolBar: View {
     let onCopy: () -> Void
     let onScreenshot: () -> Void
     let onSlideshow: () -> Void
+    let imageParametersVisible: Bool
+    let onToggleImageParameters: () -> Void
     let isAlwaysOnTop: Bool
     let onToggleAlwaysOnTop: () -> Void
 
@@ -649,6 +657,19 @@ struct ImageToolBar: View {
             .help(isAlwaysOnTop ? L10n.text("取消置顶（⌃⌘T）") : L10n.text("窗口置顶（⌃⌘T）"))
             toolbarButton(.play, label: L10n.text("播放幻灯片"), action: onSlideshow)
                 .help(L10n.text("播放当前文件夹中的图片"))
+            Button(action: onToggleImageParameters) {
+                Image(nsImage: PhosphorImages.image(named: "info"))
+                    .resizable()
+                    .renderingMode(.template)
+                    .scaledToFit()
+                    .frame(width: ViewerToolbarMetrics.imageInfoIconSize, height: ViewerToolbarMetrics.imageInfoIconSize)
+                    .frame(width: ViewerToolbarMetrics.buttonSize, height: ViewerToolbarMetrics.viewerButtonHeight)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(ViewerToolbarButtonStyle(selected: imageParametersVisible, foreground: .white.opacity(0.95)))
+            .accessibilityLabel(L10n.text("图片信息"))
+            .accessibilityValue(imageParametersVisible ? L10n.text("已开启") : L10n.text("已关闭"))
+            .help(imageParametersVisible ? L10n.text("关闭图片参数") : L10n.text("显示图片参数"))
             ViewerToolbarDivider(color: .white)
                 .padding(.horizontal, ViewerToolbarMetrics.viewerDividerPadding)
             toolbarButton(.crop, label: L10n.text("截图与标注"), action: onScreenshot)
@@ -671,22 +692,38 @@ struct ImageToolBar: View {
 private struct ImageParametersPanel: View {
     @ObservedObject private var language = LanguageSettings.shared
     let usesFlatStyle: Bool
+    let filename: String
     let text: String
     let onClose: () -> Void
 
-    var body: some View {
-        ZStack(alignment: .topTrailing) {
-            Text(text)
-                .font(.system(size: 12, weight: .medium, design: .monospaced))
-                .foregroundStyle(.white.opacity(0.9))
-                .lineSpacing(3)
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, 10)
-                .padding(.leading, 10)
-                .padding(.trailing, 26)
-                .padding(.bottom, 10)
+    private var details: some View {
+        let filenameLabel = L10n.text("文件名")
+        return VStack(alignment: .leading, spacing: 3) {
+            Text("\(filenameLabel): \(filename)")
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(filename)
+            if !text.isEmpty {
+                Text(text)
+            }
+        }
+            .font(.system(size: 12, weight: .medium, design: .monospaced))
+            .foregroundStyle(.white.opacity(0.9))
+            .lineSpacing(3)
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 10)
+            .padding(.leading, 10)
+            .padding(.trailing, 26)
+            .padding(.bottom, 10)
+    }
 
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            details.fixedSize(horizontal: false, vertical: true)
+            ScrollView { details }
+        }
+        .overlay(alignment: .topTrailing) {
             Button(action: onClose) {
                 Image(systemName: "xmark")
                     .font(.system(size: 10, weight: .bold))

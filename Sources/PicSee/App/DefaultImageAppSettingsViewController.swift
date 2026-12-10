@@ -8,6 +8,7 @@ final class DefaultImageAppSettingsViewController: NSViewController {
     private static let formatColumnWidth: CGFloat = 203
     private static let extensionSpacing: CGFloat = 6
     private static let optionLeadingInset: CGFloat = 15
+    private static let contentInset: CGFloat = 24
 
     private let handler: DefaultImageAppHandling
     private var checkboxes: [(format: DefaultImageFormat, button: NSButton)] = []
@@ -49,20 +50,23 @@ final class DefaultImageAppSettingsViewController: NSViewController {
         let header = buildHeaderView()
         let settingsCard = buildSettingsCard()
         let footer = buildFooterView()
+        footer.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(footer)
 
         stack.addArrangedSubview(header)
         stack.setCustomSpacing(20, after: header)
         stack.addArrangedSubview(settingsCard)
-        stack.addArrangedSubview(footer)
 
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 24),
-            stack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -24),
+            stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: Self.contentInset),
+            stack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -Self.contentInset),
             stack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 16),
-            stack.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -16),
             header.widthAnchor.constraint(equalTo: stack.widthAnchor),
             settingsCard.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            footer.widthAnchor.constraint(equalTo: stack.widthAnchor)
+            footer.leadingAnchor.constraint(equalTo: stack.leadingAnchor),
+            footer.trailingAnchor.constraint(equalTo: stack.trailingAnchor),
+            footer.topAnchor.constraint(greaterThanOrEqualTo: stack.bottomAnchor, constant: 12),
+            footer.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -Self.contentInset)
         ])
 
         return contentView
@@ -118,22 +122,12 @@ final class DefaultImageAppSettingsViewController: NSViewController {
 
         let header = buildCardHeaderView()
         cardContent.addArrangedSubview(header)
-        cardContent.addArrangedSubview(buildFormatGridView())
+        let grid = buildFormatGridView()
+        cardContent.addArrangedSubview(grid)
+        cardContent.setCustomSpacing(8, after: grid)
+        cardContent.addArrangedSubview(buildSelectionActionsView())
 
         return insetCard(cardContent, horizontal: 18, vertical: 18)
-    }
-
-    private func buildFooterView() -> NSView {
-        let footer = NSStackView()
-        footer.orientation = .vertical
-        footer.alignment = .width
-        footer.spacing = 14
-        let tip = buildTipView()
-        footer.addArrangedSubview(tip)
-        tip.widthAnchor.constraint(equalTo: footer.widthAnchor).isActive = true
-        footer.addArrangedSubview(buildSeparatorView())
-        footer.addArrangedSubview(buildFormatActionsView())
-        return footer
     }
 
     private func buildCardHeaderView() -> NSView {
@@ -232,7 +226,7 @@ final class DefaultImageAppSettingsViewController: NSViewController {
         format.label == "RAW" ? L10n.text("dng, cr2, cr3 等") : format.extensions
     }
 
-    private func buildFormatActionsView() -> NSView {
+    private func buildSelectionActionsView() -> NSView {
         let row = NSStackView()
         row.orientation = .horizontal
         row.alignment = .centerY
@@ -246,11 +240,22 @@ final class DefaultImageAppSettingsViewController: NSViewController {
         LanguageSettings.bind(clearButton) { $0.title = L10n.text("清除") }
         clearButton.bezelStyle = .rounded
 
+        row.addArrangedSubview(selectAllButton)
+        row.addArrangedSubview(clearButton)
+        row.addArrangedSubview(flexibleSpacer())
+        return row
+    }
+
+    private func buildFooterView() -> NSView {
+        let row = NSStackView()
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 12
+
         statusLabel.font = .systemFont(ofSize: 12)
         secondaryLabels.append(statusLabel)
         statusLabel.lineBreakMode = .byTruncatingTail
         statusLabel.maximumNumberOfLines = 1
-        statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         let applyButton = NSButton(
             title: L10n.text("设为默认"),
@@ -261,19 +266,14 @@ final class DefaultImageAppSettingsViewController: NSViewController {
         applyButton.bezelStyle = .rounded
         applyButton.keyEquivalent = "\r"
         applyButton.setAccessibilityIdentifier("set-default-image-formats")
+        applyButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        row.addArrangedSubview(selectAllButton)
-        row.addArrangedSubview(clearButton)
+        row.addArrangedSubview(applyButton)
+        row.setCustomSpacing(16, after: applyButton)
+        row.addArrangedSubview(buildTipView())
         row.addArrangedSubview(flexibleSpacer())
         row.addArrangedSubview(statusLabel)
-        row.addArrangedSubview(applyButton)
         return row
-    }
-
-    private func buildSeparatorView() -> NSView {
-        let separator = NSBox()
-        separator.boxType = .separator
-        return separator
     }
 
     private func dottedExtensions(_ extensions: String) -> String {
@@ -288,15 +288,9 @@ final class DefaultImageAppSettingsViewController: NSViewController {
         LanguageSettings.bind(label) { $0.stringValue = DefaultImageAppSettings.fallbackInstructions }
         label.font = .systemFont(ofSize: 11)
         label.alignment = .left
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         secondaryLabels.append(label)
-
-        let tip = insetView(label, horizontal: 0, vertical: 0)
-
-        NSLayoutConstraint.activate([
-            tip.widthAnchor.constraint(greaterThanOrEqualToConstant: 1)
-        ])
-
-        return tip
+        return label
     }
 
     private func insetCard(_ content: NSView, horizontal: CGFloat, vertical: CGFloat) -> NSView {
@@ -319,21 +313,6 @@ final class DefaultImageAppSettingsViewController: NSViewController {
         ])
 
         return card
-    }
-
-    private func insetView(_ content: NSView, horizontal: CGFloat, vertical: CGFloat) -> NSView {
-        let wrapper = NSView()
-        content.translatesAutoresizingMaskIntoConstraints = false
-        wrapper.addSubview(content)
-
-        NSLayoutConstraint.activate([
-            content.leadingAnchor.constraint(equalTo: wrapper.leadingAnchor, constant: horizontal),
-            content.trailingAnchor.constraint(equalTo: wrapper.trailingAnchor, constant: -horizontal),
-            content.topAnchor.constraint(equalTo: wrapper.topAnchor, constant: vertical),
-            content.bottomAnchor.constraint(equalTo: wrapper.bottomAnchor, constant: -vertical)
-        ])
-
-        return wrapper
     }
 
     private func cardBackgroundColor(for appearance: NSAppearance) -> NSColor {

@@ -852,17 +852,17 @@ struct UpdatePromptView: View {
                 }
 
                 HStack(spacing: 8) {
+                    Button(L10n.text("忽略"), action: updateChecker.ignoreAvailableUpdate)
+                        .buttonStyle(.link)
+
+                    Spacer(minLength: 0)
+
                     Button {
                         Task { await updateChecker.downloadAvailableUpdate() }
                     } label: {
                         Text(updateChecker.status == .failed ? L10n.text("重试") : L10n.text("下载并安装"))
                     }
                     .buttonStyle(.borderedProminent)
-
-                    Spacer(minLength: 0)
-
-                    Button(L10n.text("忽略"), action: updateChecker.ignoreAvailableUpdate)
-                        .buttonStyle(.link)
                 }
                 .controlSize(.regular)
             }

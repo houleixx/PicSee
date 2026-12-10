@@ -30,7 +30,7 @@ struct DefaultImageAppApplyTests {
         #expect(result.completed == formats)
         #expect(result.failures.isEmpty)
         #expect(result.statusMessage == L10n.text("已设置 %1$@ 种格式。", "2"))
-        #expect(formats.allSatisfy { handler.isDefaultViewer(for: $0) })
+        #expect(formats.allSatisfy { handler.isDefaultApp(for: $0) })
     }
 
     @Test @MainActor func errorAlertPreservesFormatAndErrorCode() throws {
@@ -61,11 +61,11 @@ private final class RecordingDefaultHandler: DefaultImageAppHandling {
         self.failures = failures
     }
 
-    func isDefaultViewer(for format: DefaultImageFormat) -> Bool {
+    func isDefaultApp(for format: DefaultImageFormat) -> Bool {
         defaults.contains(format.id)
     }
 
-    func setDefaultViewer(for format: DefaultImageFormat) throws {
+    func setDefaultApp(for format: DefaultImageFormat) throws {
         attempted.append(format.id)
         if let status = failures[format.id] {
             throw DefaultImageAppError.launchServicesFailed(status, format.contentType)

@@ -350,8 +350,8 @@ final class UpdateSessionTests: XCTestCase {
     }
 
     private struct ReadOnlyDefaultAppHandler: DefaultImageAppHandling {
-        func isDefaultViewer(for format: DefaultImageFormat) -> Bool { false }
-        func setDefaultViewer(for format: DefaultImageFormat) throws { XCTFail("Must not change associations") }
+        func isDefaultApp(for format: DefaultImageFormat) -> Bool { false }
+        func setDefaultApp(for format: DefaultImageFormat) throws { XCTFail("Must not change associations") }
     }
 
     func testEmptySessionDoesNotOpenSettingsAndSettingsSessionRestoresPage() throws {

@@ -53,8 +53,8 @@ enum DefaultImageAppSettings {
         var failures: [DefaultImageAppApplyResult.Failure] = []
         for format in formats {
             do {
-                if !handler.isDefaultViewer(for: format) {
-                    try handler.setDefaultViewer(for: format)
+                if !handler.isDefaultApp(for: format) {
+                    try handler.setDefaultApp(for: format)
                 }
                 completed.append(format)
             } catch {
@@ -99,8 +99,8 @@ struct DefaultImageAppApplyResult {
 }
 
 protocol DefaultImageAppHandling {
-    func isDefaultViewer(for format: DefaultImageFormat) -> Bool
-    func setDefaultViewer(for format: DefaultImageFormat) throws
+    func isDefaultApp(for format: DefaultImageFormat) -> Bool
+    func setDefaultApp(for format: DefaultImageFormat) throws
 }
 
 enum DefaultImageAppError: LocalizedError {
@@ -128,11 +128,11 @@ struct LaunchServicesDefaultImageAppHandler: DefaultImageAppHandling {
         self.bundleIdentifier = bundleIdentifier
     }
 
-    func isDefaultViewer(for format: DefaultImageFormat) -> Bool {
+    func isDefaultApp(for format: DefaultImageFormat) -> Bool {
         guard
             let handler = LSCopyDefaultRoleHandlerForContentType(
                 format.contentType as CFString,
-                LSRolesMask.viewer
+                LSRolesMask.all
             )?.takeRetainedValue() as String?
         else {
             return false
@@ -141,10 +141,10 @@ struct LaunchServicesDefaultImageAppHandler: DefaultImageAppHandling {
         return handler == bundleIdentifier
     }
 
-    func setDefaultViewer(for format: DefaultImageFormat) throws {
+    func setDefaultApp(for format: DefaultImageFormat) throws {
         let status = LSSetDefaultRoleHandlerForContentType(
             format.contentType as CFString,
-            LSRolesMask.viewer,
+            LSRolesMask.all,
             bundleIdentifier as CFString
         )
 

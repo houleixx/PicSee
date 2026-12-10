@@ -165,7 +165,7 @@ final class DefaultImageAppSettingsViewController: NSViewController {
         grid.rowSpacing = 2
         grid.columnSpacing = 12
 
-        let hasExistingDefaults = DefaultImageAppSettings.formats.contains { handler.isDefaultViewer(for: $0) }
+        let hasExistingDefaults = DefaultImageAppSettings.formats.contains { handler.isDefaultApp(for: $0) }
         let rows = stride(
             from: 0,
             to: DefaultImageAppSettings.formats.count,
@@ -218,7 +218,7 @@ final class DefaultImageAppSettingsViewController: NSViewController {
             target: nil,
             action: nil
         )
-        button.state = (hasExistingDefaults ? handler.isDefaultViewer(for: format) : true) ? .on : .off
+        button.state = (hasExistingDefaults ? handler.isDefaultApp(for: format) : true) ? .on : .off
         button.controlSize = .small
         button.font = .systemFont(ofSize: 13, weight: .medium)
         button.lineBreakMode = .byTruncatingTail
@@ -460,7 +460,7 @@ final class DefaultImageAppSettingsViewController: NSViewController {
         statusText = { result.statusMessage }
         statusLabel.stringValue = statusText()
         for checkbox in checkboxes {
-            checkbox.button.state = handler.isDefaultViewer(for: checkbox.format) ? .on : .off
+            checkbox.button.state = handler.isDefaultApp(for: checkbox.format) ? .on : .off
         }
         if !result.failures.isEmpty {
             Self.makeFailureAlert(for: result).runPicSeeModal()

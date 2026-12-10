@@ -5,16 +5,10 @@ import Testing
 @Suite(.serialized)
 @MainActor
 struct SingleWindowTests {
-    @Test func routesOnlyFirstImageWithoutSpawning() {
+    @Test func routesOnlyFirstImageInSingleWindowMode() {
         let urls = [URL(fileURLWithPath: "/tmp/a.png"), URL(fileURLWithPath: "/tmp/b.png")]
-        for hasViewer in [true, false] {
-            let route = ImageOpenRouting.route(urls: urls, hasOpenViewer: hasViewer, singleWindowEnabled: true)
-            #expect(route.currentProcessURL == urls[0])
-            #expect(route.spawnedProcessURLs.isEmpty)
-        }
-        let empty = ImageOpenRouting.route(urls: [], hasOpenViewer: true, singleWindowEnabled: true)
-        #expect(empty.currentProcessURL == nil)
-        #expect(empty.spawnedProcessURLs.isEmpty)
+        #expect(ImageOpenRouting.urlsToOpen(urls, singleWindowEnabled: true) == [urls[0]])
+        #expect(ImageOpenRouting.urlsToOpen([], singleWindowEnabled: true).isEmpty)
     }
 
     @Test func receiverHonorsChoiceAndRecoversFromExitOrPIDReuse() {

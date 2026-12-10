@@ -4,12 +4,35 @@ import Combine
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let windowManager: WindowManager
+    private var additionalViewers: [WindowManager] = []
     private let successTip = SuccessTipPresenter()
     private var updateObservation: AnyCancellable?
     private var languageObservation: AnyCancellable?
     private var dockIconObservation: AnyCancellable?
     private var didReceiveOpenRequest = false
     private var settingsWindowController: SettingsWindowController?
+
+    private var viewerManagers: [WindowManager] { [windowManager] + additionalViewers }
+
+    private var activeViewer: WindowManager? {
+        let managers = viewerManagers
+        for window in [NSApp.keyWindow, NSApp.mainWindow].compactMap({ $0 }) + NSApp.orderedWindows {
+            if let manager = managers.first(where: { $0.currentWindow === window }) {
+                return manager
+            }
+        }
+        return managers.last(where: \.hasOpenViewer)
+    }
+
+    private func managerForNewViewer() -> WindowManager {
+        if !windowManager.hasOpenViewer { return windowManager }
+        let manager = WindowManager(updateChecker: windowManager.updateChecker)
+        manager.onViewerClosed = { [weak self, weak manager] in
+            self?.additionalViewers.removeAll { $0 === manager }
+        }
+        additionalViewers.append(manager)
+        return manager
+    }
 
     init(settingsWindowController: SettingsWindowController? = nil, windowManager: WindowManager? = nil) {
         self.windowManager = windowManager ?? WindowManager()
@@ -71,7 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         return
                     }
                     let preferredWindow = session.settingsInFront ? self.settingsWindowController?.window
-                        : self.windowManager.currentWindow ?? self.settingsWindowController?.window
+                        : self.activeViewer?.currentWindow ?? self.settingsWindowController?.window
                     guard let anchor = preferredWindow,
                           SuccessTipPresenter.canPresent(in: anchor) else {
                         if !self.hasOpenWindows { NSApp.terminate(nil) }
@@ -97,7 +120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if sender.isHidden { sender.unhide(nil) }
         // AppKit counts minimized windows as visible in the delegate argument.
         guard !sender.windows.contains(where: { $0.isVisible && $0.canBecomeKey }) else { return true }
-        let windows = [windowManager.currentWindow, settingsWindowController?.window]
+        let windows = viewerManagers.reversed().map(\.currentWindow) + [settingsWindowController?.window]
         guard let window = windows.compactMap({ $0 }).first(where: \.isMiniaturized) else { return true }
         // AppKit orders the window forward as part of deminiaturization.
         window.deminiaturize(nil)
@@ -130,14 +153,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var hasOpenWindows: Bool {
-        windowManager.hasOpenViewer || settingsWindowController?.window.map { $0.isVisible || $0.isMiniaturized } == true
+        activeViewer != nil || settingsWindowController?.window.map { $0.isVisible || $0.isMiniaturized } == true
     }
 
     func captureUpdateSession() -> UpdateSession {
         let settings = settingsWindowController?.window
         let settingsOpen = settings.map { $0.isVisible || $0.isMiniaturized } == true
+        let activeViewer = activeViewer
+        let otherViewers = viewerManagers.filter { $0 !== activeViewer }.compactMap { $0.captureUpdateViewer() }
         return UpdateSession(
-            viewer: windowManager.captureUpdateViewer(),
+            viewer: activeViewer?.captureUpdateViewer(),
+            additionalViewers: otherViewers.isEmpty ? nil : otherViewers,
             settingsPage: settingsOpen ? settingsWindowController?.navigation.page.rawValue : nil,
             settingsFrame: settingsOpen ? settings?.frame : nil,
             settingsMinimized: settingsOpen && settings?.isMiniaturized == true,
@@ -146,14 +172,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func restoreUpdateSession(_ session: UpdateSession, completion: @escaping @MainActor () -> Void = {}) {
-        var waitsForViewer = false
-        if !didReceiveOpenRequest, let viewer = session.viewer,
-           FileManager.default.isReadableFile(atPath: viewer.url.path) {
-            waitsForViewer = true
-            windowManager.restoreUpdateViewer(viewer) { [weak self] in
-                self?.focusRestoredWindows(session)
-                // Let SwiftUI lay out the loaded image before showing the nonmodal tip.
-                DispatchQueue.main.async(execute: completion)
+        let viewers = [session.viewer].compactMap { $0 } + (session.additionalViewers ?? [])
+        let restores = DispatchGroup()
+        var preferredViewer: WindowManager?
+        if !didReceiveOpenRequest {
+            for viewer in viewers where FileManager.default.isReadableFile(atPath: viewer.url.path) {
+                let manager = managerForNewViewer()
+                if preferredViewer == nil { preferredViewer = manager }
+                restores.enter()
+                manager.restoreUpdateViewer(viewer) { restores.leave() }
             }
         }
         if let rawPage = session.settingsPage, let page = SettingsPage(rawValue: rawPage) {
@@ -161,35 +188,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let frame = session.settingsFrame { settingsWindowController?.window?.setFrame(frame, display: true) }
             if session.settingsMinimized { settingsWindowController?.window?.miniaturize(nil) }
         }
-        focusRestoredWindows(session)
         // A removed image falls back to settings; an intentionally empty session stays empty.
-        if session.viewer != nil, !hasOpenWindows { showSettings(page: .about) }
-        if !waitsForViewer { DispatchQueue.main.async(execute: completion) }
-    }
-
-    private func focusRestoredWindows(_ session: UpdateSession) {
-        NSRunningApplication.current.activate(options: [.activateAllWindows])
-        if session.settingsInFront, !session.settingsMinimized {
-            if let window = settingsWindowController?.window {
-                window.orderFrontRegardless()
-                window.makeKey()
-            }
-        } else if session.viewer?.minimized == false {
-            if let window = windowManager.currentWindow {
-                window.orderFrontRegardless()
-                window.makeKey()
-            }
-        }
-
-        DispatchQueue.main.async { [weak self] in
+        if !viewers.isEmpty, !hasOpenWindows { showSettings(page: .about) }
+        restores.notify(queue: .main) { [weak self, weak preferredViewer] in
             guard let self else { return }
             NSApp.activate(ignoringOtherApps: true)
             NSRunningApplication.current.activate(options: [.activateAllWindows])
-            if session.settingsInFront, !session.settingsMinimized {
-                self.settingsWindowController?.window?.makeKey()
-            } else if session.viewer?.minimized == false {
-                self.windowManager.currentWindow?.makeKey()
+            let window = session.settingsInFront
+                ? self.settingsWindowController?.window : preferredViewer?.currentWindow
+            if let window, !window.isMiniaturized {
+                window.orderFrontRegardless()
+                window.makeKey()
             }
+            completion()
         }
     }
 
@@ -203,7 +214,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 do {
                     try SingleWindowRouter.forward(url, to: receiver)
                     // A newly launched forwarding instance has no reason to stay alive.
-                    if !windowManager.hasOpenViewer, settingsWindowController == nil {
+                    if !hasOpenWindows {
                         NSApp.terminate(nil)
                     }
                     return
@@ -223,35 +234,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
-        let routing = ImageOpenRouting.route(
-            urls: imageURLs, hasOpenViewer: windowManager.hasOpenViewer,
-            singleWindowEnabled: singleWindow
-        )
-
-        if let currentProcessURL = routing.currentProcessURL {
+        for url in ImageOpenRouting.urlsToOpen(imageURLs, singleWindowEnabled: singleWindow) {
             if singleWindow {
-                windowManager.openInExistingViewer(for: currentProcessURL)
+                (activeViewer ?? windowManager).openInExistingViewer(for: url)
             } else {
-                windowManager.openViewer(for: currentProcessURL)
+                managerForNewViewer().openViewer(for: url)
             }
-        }
-
-        for spawnedURL in routing.spawnedProcessURLs {
-            spawnNewProcess(for: spawnedURL)
-        }
-    }
-
-    private func spawnNewProcess(for url: URL) {
-        guard let bundleIdentifier = Bundle.main.bundleIdentifier else { return }
-
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        process.arguments = ["-n", "-b", bundleIdentifier, url.path]
-
-        do {
-            try process.run()
-        } catch {
-            NSSound.beep()
         }
     }
 
@@ -268,7 +256,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let controller = try settingsWindowController ?? SettingsWindowController(
                 updateChecker: windowManager.updateChecker,
                 defaultAppHandler: LaunchServicesDefaultImageAppHandler(),
-                captureFixedWindowFrame: { [weak self] in self?.windowManager.captureFixedWindowFrame() }
+                captureFixedWindowFrame: { [weak self] in self?.activeViewer?.captureFixedWindowFrame() }
             )
             settingsWindowController = controller
             controller.show(page: page)
@@ -287,7 +275,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func showSettingsWindowAfterDirectLaunchIfNeeded() {
         guard DefaultImageAppSettings.shouldShowSettingsWindowAfterLaunch(
             didReceiveOpenRequest: didReceiveOpenRequest,
-            hasOpenViewer: windowManager.hasOpenViewer
+            hasOpenViewer: activeViewer != nil
         ) else {
             return
         }

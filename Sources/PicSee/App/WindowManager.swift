@@ -165,6 +165,8 @@ final class WindowManager {
     typealias ScreenGeometry = (visibleFrame: NSRect, backingScale: CGFloat)
 
     let updateChecker: UpdateChecker?
+    var onViewerClosed: (() -> Void)?
+    private var updateRestoreCompletion: (() -> Void)?
     private var updateRestoreObserver: AnyCancellable?
     private var updateViewerRestoreURL: URL?
     private(set) var currentWindow: NSWindow?
@@ -247,7 +249,11 @@ final class WindowManager {
 
     func restoreUpdateViewer(_ state: UpdateSession.Viewer, completion: @escaping @MainActor () -> Void = {}) {
         openViewer(for: state.url, presentsWindow: false)
-        guard let window = currentWindow, let model = currentViewModel else { return }
+        guard let window = currentWindow, let model = currentViewModel else {
+            completion()
+            return
+        }
+        updateRestoreCompletion = completion
         let restoreURL = state.url.standardizedFileURL
         updateViewerRestoreURL = restoreURL
         initialImageObserver = nil
@@ -258,7 +264,7 @@ final class WindowManager {
             defer {
                 self.updateViewerRestoreURL = nil
                 self.updateRestoreObserver = nil
-                completion()
+                self.finishUpdateRestore()
             }
             guard model.currentURL == restoreURL else { return }
             window.setFrame(state.frame, display: true)
@@ -277,6 +283,12 @@ final class WindowManager {
                 DispatchQueue.main.async(execute: restore)
             }
         }
+    }
+
+    private func finishUpdateRestore() {
+        let completion = updateRestoreCompletion
+        updateRestoreCompletion = nil
+        completion?()
     }
 
     func openInExistingViewer(for url: URL) {
@@ -571,6 +583,8 @@ final class WindowManager {
                 self?.hasPresentedInitialImage = false
                 self?.automaticResizeRevision += 1
                 self?.isApplyingAutomaticFrame = false
+                self?.finishUpdateRestore()
+                self?.onViewerClosed?()
             },
             onExitFullScreen: { [weak self, weak window] in
                 guard let self, let window else { return }

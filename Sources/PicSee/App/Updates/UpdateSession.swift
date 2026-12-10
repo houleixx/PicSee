@@ -14,6 +14,7 @@ struct UpdateSession: Codable, Equatable {
     }
 
     var viewer: Viewer?
+    var additionalViewers: [Viewer]?
     var settingsPage: String?
     var settingsFrame: CGRect?
     var settingsMinimized = false

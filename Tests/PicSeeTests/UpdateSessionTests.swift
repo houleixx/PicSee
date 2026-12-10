@@ -5,6 +5,73 @@ import XCTest
 
 @MainActor
 final class UpdateSessionTests: XCTestCase {
+    func testFailedUpdateCardStaysAboveOverlappingToolbar() async throws {
+        _ = NSApplication.shared
+        let suite = "PicSee.FailedUpdateLayout.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let version = try XCTUnwrap(AppVersion("0.2.105"))
+        let release = GitHubRelease(tagName: "v0.2.105", version: version,
+            dmgURL: GitHubReleaseClient.dmgDownloadURL(for: version))
+        let checker = UpdateChecker(currentVersion: try XCTUnwrap(AppVersion("0.2.104")), defaults: defaults,
+            fetchLatestRelease: { release },
+            downloadAndOpen: { _, _ in throw UpdateInstaller.Failure.unsupportedInstalledSignature })
+        await checker.checkForUpdates()
+        await checker.downloadAvailableUpdate()
+        XCTAssertEqual(checker.status, .failed)
+
+        let height: CGFloat = 220
+        let width: CGFloat = 320
+        let measured = expectation(description: "Failure card above toolbar")
+        let host = NSHostingView(rootView: ViewerBottomControlsLayout(inset: 12) {
+            ZStack {
+                UpdatePromptView(updateChecker: checker, isCheckingFromMenu: false)
+                    .onGeometryChange(for: CGRect.self) {
+                        $0.frame(in: .named("viewer"))
+                    } action: { frame in
+                        XCTAssertEqual(frame.maxY, height - 38 - 24, accuracy: 1)
+                        XCTAssertGreaterThanOrEqual(frame.minY, 0)
+                        measured.fulfill()
+                    }
+            }
+            Color.clear.frame(width: width, height: 38)
+        }
+        .frame(width: width, height: height)
+        .coordinateSpace(name: "viewer"))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height),
+            styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.close() }
+        await fulfillment(of: [measured], timeout: 2)
+    }
+
+    func testViewerCanvasFitsManuallyResizedWindow() throws {
+        _ = NSApplication.shared
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Fixtures/ocr-test.png")
+        let model = ImageViewerViewModel(loadingMode: .immediate, imageURL: fixture)
+        let host = NSHostingView(rootView: ImageViewerView(viewModel: model, updateChecker: nil,
+            onTitleBarVisibilityChanged: { _ in }, onFixedWindowChanged: { _ in }, onRequestDeletion: {}))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 220),
+            styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.close() }
+        window.setContentSize(NSSize(width: 320, height: 220))
+        host.layoutSubtreeIfNeeded()
+
+        func canvas(in view: NSView) -> CanvasNSView? {
+            (view as? CanvasNSView) ?? view.subviews.lazy.compactMap { canvas(in: $0) }.first
+        }
+
+        let canvasView = try XCTUnwrap(canvas(in: host))
+        XCTAssertEqual(canvasView.bounds.width, 320, accuracy: 1)
+        XCTAssertEqual(canvasView.bounds.height, 220, accuracy: 1)
+    }
+
     func testTallUpdateCardStaysAboveWindowBottomWhenBesideToolbar() async throws {
         _ = NSApplication.shared
         let measured = expectation(description: "Update card layout")
@@ -283,8 +350,8 @@ final class UpdateSessionTests: XCTestCase {
     }
 
     private struct ReadOnlyDefaultAppHandler: DefaultImageAppHandling {
-        func isDefaultViewer(for format: DefaultImageFormat) -> Bool { false }
-        func setDefaultViewer(for format: DefaultImageFormat) throws { XCTFail("Must not change associations") }
+        func isDefaultApp(for format: DefaultImageFormat) -> Bool { false }
+        func setDefaultApp(for format: DefaultImageFormat) throws { XCTFail("Must not change associations") }
     }
 
     func testEmptySessionDoesNotOpenSettingsAndSettingsSessionRestoresPage() throws {

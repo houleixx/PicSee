@@ -9,6 +9,8 @@ DerivedData/
 .superpowers/
 .worktrees/
 .claude/
+/local/
+/AGENTS.md
 
 # Local Xiaohongshu promotional assets
 /output/xiaohongshu/

@@ -5,8 +5,8 @@ import XCTest
 @MainActor
 final class SettingsWindowTests: XCTestCase {
     private struct ReadOnlyDefaultAppHandler: DefaultImageAppHandling {
-        func isDefaultViewer(for format: DefaultImageFormat) -> Bool { format.label == "PNG" }
-        func setDefaultViewer(for format: DefaultImageFormat) throws {
+        func isDefaultApp(for format: DefaultImageFormat) -> Bool { format.label == "PNG" }
+        func setDefaultApp(for format: DefaultImageFormat) throws {
             XCTFail("Opening settings must not change file associations")
         }
     }

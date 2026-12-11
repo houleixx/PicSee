@@ -100,7 +100,7 @@ PicSee 提供简洁的无边框看图界面，可直接查看图片信息，并�
 
 右键选择“设为桌面壁纸”，将当前图片设置为看图窗口所在屏幕的壁纸，并沿用该屏幕的系统显示方式。原生全屏下操作会先退出全屏，待看图窗口所在桌面激活后再设置壁纸；操作完成后保持普通窗口。壁纸副本会保存在应用支持目录，移动或删除原图不影响壁纸；动态图会转为静态壁纸。
 
-“打开方式”页可选择图片格式后点击“设为默认”；取消勾选只会排除本次设置，不会撤销已有文件关联。“关于”页可查看版本并手动检查更新，检查结果在设置内显示。自动检查可选择每天（默认）、每周、每月或从不，按本地自然日、周一开始的自然周和自然月计算。打开图片窗口或应用回到前台时判断是否到期；手动检查不受频率限制，成功后计入当前周期。自动检查失败后冷却一小时，不会显示“已经是最新版本了”提示。
+“打开方式”页可选择图片格式后点击“设为默认”；应用时，勾选的格式改用 PicSee，本次取消勾选且默认用 PicSee 的格式改用“预览”。“关于”页可查看版本并手动检查更新，检查结果在设置内显示。自动检查可选择每天（默认）、每周、每月或从不，按本地自然日、周一开始的自然周和自然月计算。打开图片窗口或应用回到前台时判断是否到期；手动检查不受频率限制，成功后计入当前周期。自动检查失败后冷却一小时，不会显示“已经是最新版本了”提示。
 
 “关于”页右下角提供固定的“问题反馈”链接，检查更新和滚动内容时位置保持不变。点击后通过官网的 `/feedback` 地址跳转至小红书反馈帖；以后更换反馈帖只需更新网站跳转配置。
 
@@ -172,7 +172,7 @@ PICSEE_SKIP_LOCAL_INSTALL=1 Scripts/build-app.sh
 指定版本号构建：
 
 ```bash
-PICSEE_VERSION=0.2.106 PICSEE_BUILD_NUMBER=106 Scripts/build-app.sh
+PICSEE_VERSION=0.2.107 PICSEE_BUILD_NUMBER=107 Scripts/build-app.sh
 ```
 
 ## 生成 DMG 安装包
@@ -189,15 +189,15 @@ Scripts/build-dmg.sh
 
 构建完成后会得到：
 
-- DMG: `build/dmg/PicSee-0.2.106.dmg`
+- DMG: `build/dmg/PicSee-0.2.107.dmg`
 
 同样可以指定版本号：
 
 ```bash
-PICSEE_VERSION=0.2.106 Scripts/build-dmg.sh
+PICSEE_VERSION=0.2.107 Scripts/build-dmg.sh
 ```
 
-可运行 `bash Tests/build-dmg-tests.sh` 检查打包参数传递，运行 `bash Tests/verify-dmg.sh build/dmg/PicSee-0.2.106.dmg` 挂载并验证实际安装包的应用签名、应用内容与构建产物一致、Applications 链接、背景和图标布局。GitHub Actions 会在公证前执行安装包验证。
+可运行 `bash Tests/build-dmg-tests.sh` 检查打包参数传递，运行 `bash Tests/verify-dmg.sh build/dmg/PicSee-0.2.107.dmg` 挂载并验证实际安装包的应用签名、应用内容与构建产物一致、Applications 链接、背景和图标布局。GitHub Actions 会在公证前执行安装包验证。
 
 ## 使用方式
 
@@ -331,14 +331,14 @@ git push origin master
 再创建版本标签并推送：
 
 ```bash
-git tag v0.2.106
-git push origin v0.2.106
+git tag v0.2.107
+git push origin v0.2.107
 ```
 
 工作流会自动生成：
 
-- Release: `v0.2.106`
-- Asset: `PicSee-0.2.106.dmg`
+- Release: `v0.2.107`
+- Asset: `PicSee-0.2.107.dmg`
 
 ## Release 说明
 

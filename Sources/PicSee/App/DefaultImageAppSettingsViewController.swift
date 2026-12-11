@@ -9,18 +9,22 @@ final class DefaultImageAppSettingsViewController: NSViewController {
     private static let extensionSpacing: CGFloat = 6
     private static let optionLeadingInset: CGFloat = 15
     private static let contentInset: CGFloat = 24
+    private static let selectionDefaultsKey = "PicSee.DefaultImageAppSelectedFormats"
 
     private let handler: DefaultImageAppHandling
+    private let defaults: UserDefaults
     private var checkboxes: [(format: DefaultImageFormat, button: NSButton)] = []
+    private var deselectedFormatIDs: Set<String> = []
     private var primaryLabels: [NSTextField] = []
     private var secondaryLabels: [NSTextField] = []
     private weak var contentBackgroundLayer: CALayer?
     private var cardLayers: [CALayer] = []
-    private var statusText: () -> String = { "" }
-    private let statusLabel = NSTextField(labelWithString: "")
+    private let successTip = SuccessTipPresenter()
+    private let selectionHint = NSTextField(labelWithString: "")
 
-    init(handler: DefaultImageAppHandling) {
+    init(handler: DefaultImageAppHandling, defaults: UserDefaults = .standard) {
         self.handler = handler
+        self.defaults = defaults
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -30,9 +34,13 @@ final class DefaultImageAppSettingsViewController: NSViewController {
     override func loadView() {
         view = buildContentView()
         LanguageSettings.bind(self) { controller in
-            controller.statusLabel.stringValue = controller.statusText()
             controller.applyTheme(ViewerTheme.current())
         }
+    }
+
+    func setPageActive(_ isActive: Bool) {
+        view.isHidden = !isActive
+        if !isActive { successTip.dismiss() }
     }
 
     private func buildContentView() -> NSView {
@@ -96,8 +104,8 @@ final class DefaultImageAppSettingsViewController: NSViewController {
         title.font = .systemFont(ofSize: 22, weight: .semibold)
         primaryLabels.append(title)
 
-        let subtitle = wrappingLabel(L10n.text("选择双击时使用 PicSee 打开的图片格式。已设为默认的格式会自动勾选。"))
-        LanguageSettings.bind(subtitle) { $0.stringValue = L10n.text("选择双击时使用 PicSee 打开的图片格式。已设为默认的格式会自动勾选。") }
+        let subtitle = wrappingLabel(L10n.text("应用时，勾选的格式改用 PicSee，本次取消勾选且默认用 PicSee 的格式改用“预览”。"))
+        LanguageSettings.bind(subtitle) { $0.stringValue = L10n.text("应用时，勾选的格式改用 PicSee，本次取消勾选且默认用 PicSee 的格式改用“预览”。") }
         secondaryLabels.append(subtitle)
 
         textStack.addArrangedSubview(title)
@@ -159,14 +167,21 @@ final class DefaultImageAppSettingsViewController: NSViewController {
         grid.rowSpacing = 2
         grid.columnSpacing = 12
 
-        let hasExistingDefaults = DefaultImageAppSettings.formats.contains { handler.isDefaultApp(for: $0) }
+        let selectedFormatIDs: Set<String>
+        if let savedSelection = defaults.stringArray(forKey: Self.selectionDefaultsKey) {
+            selectedFormatIDs = Set(savedSelection)
+        } else {
+            let formats = DefaultImageAppSettings.formats
+            let existingDefaults = formats.filter { handler.isDefaultApp(for: $0) }
+            selectedFormatIDs = Set((existingDefaults.isEmpty ? formats : existingDefaults).map(\.id))
+        }
         let rows = stride(
             from: 0,
             to: DefaultImageAppSettings.formats.count,
             by: Self.formatColumnCount
         ).map { index in
             (0..<Self.formatColumnCount).map {
-                formatCell(at: index + $0, hasExistingDefaults: hasExistingDefaults)
+                formatCell(at: index + $0, selectedFormatIDs: selectedFormatIDs)
             }
         }
 
@@ -201,7 +216,7 @@ final class DefaultImageAppSettingsViewController: NSViewController {
         return container
     }
 
-    private func formatCell(at index: Int, hasExistingDefaults: Bool) -> NSView {
+    private func formatCell(at index: Int, selectedFormatIDs: Set<String>) -> NSView {
         guard index < DefaultImageAppSettings.formats.count else {
             return NSView()
         }
@@ -209,10 +224,10 @@ final class DefaultImageAppSettingsViewController: NSViewController {
         let format = DefaultImageAppSettings.formats[index]
         let button = NSButton(
             checkboxWithTitle: "\(format.label)  \(dottedExtensions(displayExtensions(for: format)))",
-            target: nil,
-            action: nil
+            target: self,
+            action: #selector(formatSelectionChanged(_:))
         )
-        button.state = (hasExistingDefaults ? handler.isDefaultApp(for: format) : true) ? .on : .off
+        button.state = selectedFormatIDs.contains(format.id) ? .on : .off
         button.controlSize = .small
         button.font = .systemFont(ofSize: 13, weight: .medium)
         button.lineBreakMode = .byTruncatingTail
@@ -252,10 +267,12 @@ final class DefaultImageAppSettingsViewController: NSViewController {
         row.alignment = .centerY
         row.spacing = 12
 
-        statusLabel.font = .systemFont(ofSize: 12)
-        secondaryLabels.append(statusLabel)
-        statusLabel.lineBreakMode = .byTruncatingTail
-        statusLabel.maximumNumberOfLines = 1
+        selectionHint.font = .systemFont(ofSize: 12)
+        selectionHint.isHidden = true
+        selectionHint.lineBreakMode = .byTruncatingTail
+        selectionHint.maximumNumberOfLines = 1
+        LanguageSettings.bind(selectionHint) { $0.stringValue = L10n.text("请至少勾选或取消勾选一种图片格式。") }
+        secondaryLabels.append(selectionHint)
 
         let applyButton = NSButton(
             title: L10n.text("设为默认"),
@@ -272,7 +289,7 @@ final class DefaultImageAppSettingsViewController: NSViewController {
         row.setCustomSpacing(16, after: applyButton)
         row.addArrangedSubview(buildTipView())
         row.addArrangedSubview(flexibleSpacer())
-        row.addArrangedSubview(statusLabel)
+        row.addArrangedSubview(selectionHint)
         return row
     }
 
@@ -411,38 +428,58 @@ final class DefaultImageAppSettingsViewController: NSViewController {
         }
     }
 
+    @objc private func formatSelectionChanged(_ sender: NSButton) {
+        guard let format = checkboxes.first(where: { $0.button === sender })?.format else { return }
+        if sender.state == .on {
+            deselectedFormatIDs.remove(format.id)
+        } else {
+            deselectedFormatIDs.insert(format.id)
+        }
+    }
+
     @objc private func selectAllFormats(_ sender: Any?) {
         for checkbox in checkboxes {
             checkbox.button.state = .on
         }
+        deselectedFormatIDs.removeAll()
     }
 
     @objc private func clearSelectedFormats(_ sender: Any?) {
-        for checkbox in checkboxes {
+        for checkbox in checkboxes where checkbox.button.state == .on {
             checkbox.button.state = .off
+            deselectedFormatIDs.insert(checkbox.format.id)
         }
     }
 
     @objc private func applySelectedFormats(_ sender: Any?) {
-        let selectedFormats = checkboxes
-            .filter { $0.button.state == .on }
-            .map(\.format)
+        successTip.dismiss()
+        let selected = checkboxes.filter { $0.button.state == .on }
+        let deselected = checkboxes.filter {
+            $0.button.state == .off && deselectedFormatIDs.contains($0.format.id)
+        }
 
-        guard !selectedFormats.isEmpty else {
+        let hasFormatsToApply = !selected.isEmpty || !deselected.isEmpty
+        selectionHint.isHidden = hasFormatsToApply
+        guard hasFormatsToApply else {
             NSSound.beep()
-            statusText = { L10n.text("请至少选择一种图片格式。") }
-            statusLabel.stringValue = statusText()
             return
         }
 
-        let result = DefaultImageAppSettings.apply(selectedFormats, using: handler)
-        statusText = { result.statusMessage }
-        statusLabel.stringValue = statusText()
-        for checkbox in checkboxes {
+        let result = DefaultImageAppSettings.apply(
+            selected.map(\.format), deselected: deselected.map(\.format), using: handler
+        )
+        for checkbox in selected {
             checkbox.button.state = handler.isDefaultApp(for: checkbox.format) ? .on : .off
         }
+        deselectedFormatIDs.formIntersection(result.failures.map(\.format.id))
+        let appliedSelection = checkboxes.filter {
+            $0.button.state == .on || deselectedFormatIDs.contains($0.format.id)
+        }.map(\.format.id)
+        defaults.set(appliedSelection, forKey: Self.selectionDefaultsKey)
         if !result.failures.isEmpty {
             Self.makeFailureAlert(for: result).runPicSeeModal()
+        } else if let window = view.window, SuccessTipPresenter.canPresent(in: window) {
+            successTip.show(message: result.statusMessage, in: window)
         }
     }
 
@@ -450,13 +487,12 @@ final class DefaultImageAppSettingsViewController: NSViewController {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = result.completed.isEmpty ? L10n.text("设置默认打开方式失败") : L10n.text("部分格式设置失败")
-        alert.informativeText = result.statusMessage + "\n\n" + result.failureDetails
-            + L10n.text("\n\n可在 Finder 的“显示简介”→“打开方式”中选择 PicSee，并点“全部更改…”。")
+        let fallback = { L10n.text("\n\n可在 Finder 的“显示简介”→“打开方式”中选择所需应用，并点“全部更改…”。") }
+        alert.informativeText = result.statusMessage + "\n\n" + result.failureDetails + fallback()
         alert.addButton(withTitle: L10n.text("好"))
         LanguageSettings.bind(alert) {
             $0.messageText = result.completed.isEmpty ? L10n.text("设置默认打开方式失败") : L10n.text("部分格式设置失败")
-            $0.informativeText = result.statusMessage + "\n\n" + result.failureDetails
-                + L10n.text("\n\n可在 Finder 的“显示简介”→“打开方式”中选择 PicSee，并点“全部更改…”。")
+            $0.informativeText = result.statusMessage + "\n\n" + result.failureDetails + fallback()
             $0.buttons.first?.title = L10n.text("好")
         }
         return alert

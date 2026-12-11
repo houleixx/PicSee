@@ -35,8 +35,7 @@ final class SuccessTipPresenter {
     private var panel: NSPanel?
     private var dismissal: Task<Void, Never>?
 
-    func show(message: String, in window: NSWindow?, completion: @escaping @MainActor () -> Void) {
-        dismissal?.cancel()
+    func show(message: String, in window: NSWindow?, completion: @escaping @MainActor () -> Void = {}) {
         dismiss()
         let content = NSHostingView(rootView: SuccessTip(message: message))
         let size = content.fittingSize
@@ -64,7 +63,9 @@ final class SuccessTipPresenter {
         }
     }
 
-    private func dismiss() {
+    func dismiss() {
+        dismissal?.cancel()
+        dismissal = nil
         if let panel { panel.parent?.removeChildWindow(panel) }
         panel?.orderOut(nil)
         panel = nil

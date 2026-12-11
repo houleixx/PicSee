@@ -215,7 +215,7 @@ struct WindowPinningTests {
 
     private struct ReadOnlyDefaultAppHandler: DefaultImageAppHandling {
         func isDefaultApp(for format: DefaultImageFormat) -> Bool { false }
-        func setDefaultApp(for format: DefaultImageFormat) throws {
+        func setDefaultApp(for format: DefaultImageFormat, to app: DefaultImageApp) throws {
             Issue.record("Opening settings must not change file associations")
         }
     }

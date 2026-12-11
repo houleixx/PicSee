@@ -509,7 +509,7 @@ private struct DefaultAppsSettingsView: NSViewControllerRepresentable {
     func updateNSViewController(_ controller: DefaultImageAppSettingsViewController, context: Context) {
         controller.applyTheme(theme)
         // Hidden AppKit controls must not handle Return from another settings page.
-        controller.view.isHidden = !isActive
+        controller.setPageActive(isActive)
     }
 }
 

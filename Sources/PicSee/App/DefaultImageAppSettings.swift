@@ -46,16 +46,25 @@ enum DefaultImageAppSettings {
     }
 
     static func apply(
-        _ formats: [DefaultImageFormat],
+        _ selected: [DefaultImageFormat],
+        deselected: [DefaultImageFormat],
         using handler: any DefaultImageAppHandling
     ) -> DefaultImageAppApplyResult {
         var completed: [DefaultImageFormat] = []
         var failures: [DefaultImageAppApplyResult.Failure] = []
-        for format in formats {
+        for format in selected {
             do {
                 if !handler.isDefaultApp(for: format) {
-                    try handler.setDefaultApp(for: format)
+                    try handler.setDefaultApp(for: format, to: .picSee)
                 }
+                completed.append(format)
+            } catch {
+                failures.append(.init(format: format, error: error))
+            }
+        }
+        for format in deselected where handler.isDefaultApp(for: format) {
+            do {
+                try handler.setDefaultApp(for: format, to: .preview)
                 completed.append(format)
             } catch {
                 failures.append(.init(format: format, error: error))
@@ -88,7 +97,7 @@ struct DefaultImageAppApplyResult {
 
     var statusMessage: String {
         if failures.isEmpty {
-            return L10n.text("已设置 %1$@ 种格式。", String(describing: completed.count))
+            return L10n.text("默认打开方式设置完成")
         }
         return L10n.text("已完成 %1$@ 种，%2$@ 种失败。", String(describing: completed.count), String(describing: failures.count))
     }
@@ -98,9 +107,14 @@ struct DefaultImageAppApplyResult {
     }
 }
 
+enum DefaultImageApp {
+    case picSee
+    case preview
+}
+
 protocol DefaultImageAppHandling {
     func isDefaultApp(for format: DefaultImageFormat) -> Bool
-    func setDefaultApp(for format: DefaultImageFormat) throws
+    func setDefaultApp(for format: DefaultImageFormat, to app: DefaultImageApp) throws
 }
 
 enum DefaultImageAppError: LocalizedError {
@@ -141,11 +155,15 @@ struct LaunchServicesDefaultImageAppHandler: DefaultImageAppHandling {
         return handler == bundleIdentifier
     }
 
-    func setDefaultApp(for format: DefaultImageFormat) throws {
+    func setDefaultApp(for format: DefaultImageFormat, to app: DefaultImageApp) throws {
+        let targetBundleIdentifier = switch app {
+        case .picSee: bundleIdentifier
+        case .preview: "com.apple.Preview"
+        }
         let status = LSSetDefaultRoleHandlerForContentType(
             format.contentType as CFString,
             LSRolesMask.all,
-            bundleIdentifier as CFString
+            targetBundleIdentifier as CFString
         )
 
         guard status == noErr else {

@@ -6,7 +6,7 @@ import XCTest
 final class SettingsWindowTests: XCTestCase {
     private struct ReadOnlyDefaultAppHandler: DefaultImageAppHandling {
         func isDefaultApp(for format: DefaultImageFormat) -> Bool { format.label == "PNG" }
-        func setDefaultApp(for format: DefaultImageFormat) throws {
+        func setDefaultApp(for format: DefaultImageFormat, to app: DefaultImageApp) throws {
             XCTFail("Opening settings must not change file associations")
         }
     }
@@ -141,6 +141,67 @@ final class SettingsWindowTests: XCTestCase {
         XCTAssertTrue(menu.displayOptionsItems.contains { $0.title == "显示标题栏" })
         XCTAssertEqual(png.state, .off)
         window.close()
+    }
+
+    func testSettingDefaultFormatsRestoresSelectionAfterReopeningAndShowsTemporaryToast() async throws {
+        _ = NSApplication.shared
+        let suite = "PicSee.DefaultImageAppSelectionTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let formats = DefaultImageAppSettings.formats
+        let pngFormat = try XCTUnwrap(formats.first { $0.label == "PNG" })
+        let jpegFormat = try XCTUnwrap(formats.first { $0.label == "JPEG" })
+        let handler = RecordingDefaultHandler(defaults: [pngFormat.id, jpegFormat.id])
+        let controller = DefaultImageAppSettingsViewController(handler: handler, defaults: defaults)
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: SettingsWindowController.contentSize),
+            styleMask: [.titled, .closable], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentViewController = controller
+        window.makeKeyAndOrderFront(nil)
+
+        func buttons(in view: NSView) -> [NSButton] {
+            (view as? NSButton).map { [$0] } ?? view.subviews.flatMap(buttons)
+        }
+
+        let controls = buttons(in: try XCTUnwrap(window.contentView))
+        let png = try XCTUnwrap(controls.first { $0.title.hasPrefix("PNG ") })
+        XCTAssertEqual(png.state, .on)
+        png.performClick(nil)
+        let button = try XCTUnwrap(controls.first { $0.accessibilityIdentifier() == "set-default-image-formats" })
+        button.performClick(nil)
+
+        XCTAssertEqual(png.state, .off)
+        let toast = try XCTUnwrap(window.childWindows?.first)
+        XCTAssertTrue(toast.ignoresMouseEvents)
+        XCTAssertEqual(toast.frame.midX, window.frame.midX, accuracy: 1)
+        XCTAssertEqual(toast.frame.midY, window.frame.midY, accuracy: 1)
+
+        try await Task.sleep(for: .milliseconds(2200))
+        XCTAssertFalse(toast.isVisible)
+        XCTAssertTrue(window.childWindows?.isEmpty ?? true)
+
+        window.close()
+        let reopenedDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let reopened = DefaultImageAppSettingsViewController(handler: handler, defaults: reopenedDefaults)
+        window.contentViewController = reopened
+        window.makeKeyAndOrderFront(nil)
+
+        let reopenedControls = buttons(in: reopened.view)
+        XCTAssertEqual(try XCTUnwrap(reopenedControls.first { $0.title.hasPrefix("PNG ") }).state, .off)
+        XCTAssertEqual(try XCTUnwrap(reopenedControls.first { $0.title.hasPrefix("JPEG ") }).state, .on)
+        XCTAssertEqual(handler.previewAttempts, [pngFormat.id])
+
+        let jpeg = try XCTUnwrap(reopenedControls.first { $0.title.hasPrefix("JPEG ") })
+        jpeg.performClick(nil)
+        let reopenedApply = try XCTUnwrap(reopenedControls.first {
+            $0.accessibilityIdentifier() == "set-default-image-formats"
+        })
+        reopenedApply.performClick(nil)
+        XCTAssertEqual(handler.previewAttempts, [pngFormat.id, jpegFormat.id])
+        reopened.setPageActive(false)
     }
 
     func testDefaultAppCardBorderResolvesUsingSelectedTheme() throws {

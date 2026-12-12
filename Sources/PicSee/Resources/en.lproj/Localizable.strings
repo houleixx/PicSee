@@ -355,3 +355,4 @@
 "无法计算" = "Unavailable";
 
 "图片信息" = "Image Info";
+"系统未确认默认打开方式更改（%1$@）。" = "The system did not confirm the default app change (%1$@).";

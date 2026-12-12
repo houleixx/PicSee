@@ -5,8 +5,8 @@ import XCTest
 @MainActor
 final class SettingsWindowTests: XCTestCase {
     private struct ReadOnlyDefaultAppHandler: DefaultImageAppHandling {
-        func isDefaultApp(for format: DefaultImageFormat) -> Bool { format.label == "PNG" }
-        func setDefaultApp(for format: DefaultImageFormat, to app: DefaultImageApp) throws {
+        func defaultApp(for contentType: String) -> DefaultImageApp { contentType == "public.png" ? .picSee : .other }
+        func setDefaultApp(for contentType: String, to app: DefaultImageApp) throws {
             XCTFail("Opening settings must not change file associations")
         }
     }
@@ -171,8 +171,18 @@ final class SettingsWindowTests: XCTestCase {
         XCTAssertEqual(png.state, .on)
         png.performClick(nil)
         let button = try XCTUnwrap(controls.first { $0.accessibilityIdentifier() == "set-default-image-formats" })
+        let initialFrame = window.frame
         button.performClick(nil)
+        let submission = try XCTUnwrap(controller.applyTask)
+        XCTAssertTrue(controls.allSatisfy(\.isEnabled))
+        png.performClick(nil)
+        XCTAssertEqual(png.state, .off)
+        button.performClick(nil)
+        XCTAssertEqual(controller.applyTask, submission)
+        await submission.value
 
+        XCTAssertEqual(window.frame, initialFrame)
+        XCTAssertEqual(handler.previewAttempts, [pngFormat.id])
         XCTAssertEqual(png.state, .off)
         let toast = try XCTUnwrap(window.childWindows?.first)
         XCTAssertTrue(toast.ignoresMouseEvents)
@@ -185,6 +195,8 @@ final class SettingsWindowTests: XCTestCase {
 
         window.close()
         let reopenedDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        // A stale selection must not override the current system associations.
+        reopenedDefaults.set([pngFormat.id], forKey: "PicSee.DefaultImageAppSelectedFormats")
         let reopened = DefaultImageAppSettingsViewController(handler: handler, defaults: reopenedDefaults)
         window.contentViewController = reopened
         window.makeKeyAndOrderFront(nil)
@@ -200,8 +212,46 @@ final class SettingsWindowTests: XCTestCase {
             $0.accessibilityIdentifier() == "set-default-image-formats"
         })
         reopenedApply.performClick(nil)
+        await reopened.applyTask?.value
         XCTAssertEqual(handler.previewAttempts, [pngFormat.id, jpegFormat.id])
         reopened.setPageActive(false)
+        reopened.setPageActive(true)
+        XCTAssertEqual(jpeg.state, .off)
+        XCTAssertEqual(try XCTUnwrap(reopenedControls.first { $0.title.hasPrefix("PNG ") }).state, .off)
+    }
+
+    func testPartialAssociationIsUntouchedUntilExplicitlyCleared() async throws {
+        _ = NSApplication.shared
+        let photoshop = try XCTUnwrap(DefaultImageAppSettings.formats.first { $0.label == "Photoshop" })
+        let handler = RecordingDefaultHandler(defaults: [photoshop.id, "public.png"])
+        let suite = "PicSee.PartialAssociationTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let controller = DefaultImageAppSettingsViewController(handler: handler, defaults: defaults)
+        let window = NSWindow(contentViewController: controller)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.makeKeyAndOrderFront(nil)
+        func buttons(_ view: NSView) -> [NSButton] {
+            (view as? NSButton).map { [$0] } ?? view.subviews.flatMap(buttons)
+        }
+        let controls = buttons(controller.view)
+        let group = try XCTUnwrap(controls.first { $0.title.hasPrefix("Photoshop ") })
+        let apply = try XCTUnwrap(controls.first { $0.accessibilityIdentifier() == "set-default-image-formats" })
+        XCTAssertEqual(group.state, .mixed)
+        apply.performClick(nil)
+        await controller.applyTask?.value
+        XCTAssertTrue(handler.attempted.isEmpty)
+        XCTAssertTrue(handler.previewAttempts.isEmpty)
+        XCTAssertEqual(group.state, .mixed)
+
+        group.performClick(nil)
+        if group.state == .on { group.performClick(nil) }
+        XCTAssertEqual(group.state, .off)
+        apply.performClick(nil)
+        await controller.applyTask?.value
+        XCTAssertEqual(handler.previewAttempts, [photoshop.id])
+        XCTAssertEqual(group.state, .off)
     }
 
     func testDefaultAppCardBorderResolvesUsingSelectedTheme() throws {

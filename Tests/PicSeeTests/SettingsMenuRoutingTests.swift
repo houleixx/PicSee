@@ -5,8 +5,8 @@ import XCTest
 @MainActor
 final class SettingsMenuRoutingTests: XCTestCase {
     private struct ReadOnlyDefaultAppHandler: DefaultImageAppHandling {
-        func isDefaultApp(for format: DefaultImageFormat) -> Bool { false }
-        func setDefaultApp(for format: DefaultImageFormat, to app: DefaultImageApp) throws {
+        func defaultApp(for contentType: String) -> DefaultImageApp { .other }
+        func setDefaultApp(for contentType: String, to app: DefaultImageApp) throws {
             XCTFail("Menu navigation must not change file associations")
         }
     }

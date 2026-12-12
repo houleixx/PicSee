@@ -26,6 +26,12 @@ PicSee 提供简洁的无边框看图界面，可直接查看图片信息，并�
   <img src="Images/preview.png" alt="PicSee 实际图片查看界面，底部工具栏包含旋转、复制、置顶图钉、播放幻灯片和截图按钮" width="800">
 </p>
 
+### 混合浏览照片和视频
+
+从 Finder 打开照片后，用方向键翻页可按现有顺序浏览同一文件夹里的 MP4、MOV 和 M4V。视频在当前窗口内按比例自动播放，支持系统播放控件。按空格暂停或继续，按方向键切换文件，按 `F` 切换全屏，按 `Esc` 先退出全屏，在普通窗口下关闭。删除和撤销删除仍可用。切换文件或关闭窗口时停止播放。
+
+视频播放能力取决于 macOS 原生解码支持。无法播放时可继续翻页。幻灯片跳过视频。PicSee 不注册视频文件关联，也不更改默认视频播放器。
+
 ### 打印图片
 
 按 `⌘P` 或右键选择“打印…”，打开 macOS 系统打印面板，可选择打印机、纸张、方向与份数，也可存储为 PDF。“预览”分组提供自动旋转、缩放百分比、缩放以适合（打印整个图像 / 填满纸张）与每页份数（1–16）。默认使用四边各 12 点（约 4.2 毫米）的对称纸张留白作为边界，按整张纸居中，自动选择更适合纸张的图片方向，等比适应一页并居中；关闭自动旋转后保留查看时的旋转方向。指定比例按图片实际尺寸（包含像素密度）计算，超出可打印区域的部分裁切；填满纸张会等比放大并裁切超出部分。每页份数将同一图片重复排在一张纸上，与系统的打印份数和“布局 → 每张页数”独立。修改设置实时更新系统预览；缩放百分比在输入有效数值时立即生效，无需回车。存储为 PDF 使用相同排版。打印使用原图像素，不包含工具栏、文字选框或屏幕缩放效果。动态图打印静态图像。截图编辑、文字输入及弹窗期间不触发打印快捷键；打印会暂停幻灯片。超过现有位图内存预算的图片会提示错误。
@@ -174,7 +180,7 @@ PICSEE_SKIP_LOCAL_INSTALL=1 Scripts/build-app.sh
 指定版本号构建：
 
 ```bash
-PICSEE_VERSION=0.2.109 PICSEE_BUILD_NUMBER=109 Scripts/build-app.sh
+PICSEE_VERSION=0.2.110 PICSEE_BUILD_NUMBER=110 Scripts/build-app.sh
 ```
 
 ## 生成 DMG 安装包
@@ -191,15 +197,15 @@ Scripts/build-dmg.sh
 
 构建完成后会得到：
 
-- DMG: `build/dmg/PicSee-0.2.109.dmg`
+- DMG: `build/dmg/PicSee-0.2.110.dmg`
 
 同样可以指定版本号：
 
 ```bash
-PICSEE_VERSION=0.2.109 Scripts/build-dmg.sh
+PICSEE_VERSION=0.2.110 Scripts/build-dmg.sh
 ```
 
-可运行 `bash Tests/build-dmg-tests.sh` 检查打包参数传递，运行 `bash Tests/verify-dmg.sh build/dmg/PicSee-0.2.109.dmg` 挂载并验证实际安装包的应用签名、应用内容与构建产物一致、Applications 链接、背景和图标布局。GitHub Actions 会在公证前执行安装包验证。
+可运行 `bash Tests/build-dmg-tests.sh` 检查打包参数传递，运行 `bash Tests/verify-dmg.sh build/dmg/PicSee-0.2.110.dmg` 挂载并验证实际安装包的应用签名、应用内容与构建产物一致、Applications 链接、背景和图标布局。GitHub Actions 会在公证前执行安装包验证。
 
 ## 使用方式
 
@@ -334,14 +340,14 @@ git push origin master
 再创建版本标签并推送：
 
 ```bash
-git tag v0.2.109
-git push origin v0.2.109
+git tag v0.2.110
+git push origin v0.2.110
 ```
 
 工作流会自动生成：
 
-- Release: `v0.2.109`
-- Asset: `PicSee-0.2.109.dmg`
+- Release: `v0.2.110`
+- Asset: `PicSee-0.2.110.dmg`
 
 ## Release 说明
 

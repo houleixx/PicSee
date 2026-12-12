@@ -472,7 +472,9 @@ final class WindowManager {
                 if let restoreURL = self?.updateViewerRestoreURL, viewModel?.currentURL == restoreURL { return }
                 DispatchQueue.main.async { [weak self, weak window] in
                     guard let self, let window, self.currentWindow === window else { return }
-                    self.resizeWindowToImage(image, in: window, animate: shouldAnimate)
+                    if self.currentViewModel?.image === image {
+                        self.resizeWindowToImage(image, in: window, animate: shouldAnimate)
+                    }
                     if deferInitialPresentation && !window.isVisible {
                         if presentsWindow { self.bringViewerToFront(window) }
                     }
@@ -505,6 +507,7 @@ final class WindowManager {
                 .sink { [weak self, weak window] image in
                     DispatchQueue.main.async { [weak self, weak window] in
                         guard let self, let window, self.currentWindow === window,
+                              self.currentViewModel?.image === image,
                               window.frame == initialWindowFrame,
                               !AutomaticWindowSizePreference.isEnabled(),
                               !WindowFramePreference.isFixedEnabled(),
@@ -575,6 +578,7 @@ final class WindowManager {
                     self?.keyEventMonitor = nil
                 }
                 self?.currentWindow = nil
+                self?.currentViewModel?.closeViewer()
                 self?.currentViewModel = nil
                 self?.sheetObserver = nil
                 self?.pendingOpenURL = nil
@@ -836,6 +840,7 @@ final class WindowManager {
                 charactersIgnoringModifiers: event.charactersIgnoringModifiers,
                 isRepeat: event.isARepeat,
                 slideshowActive: viewModel?.slideshow.isActive == true,
+                videoActive: viewModel?.isVideo == true,
                 isFullScreen: window.styleMask.contains(.fullScreen)
                     || (window as? ViewerWindow)?.isTemporaryDesktopFullScreenActive == true
             ) {
@@ -873,6 +878,10 @@ final class WindowManager {
                 guard viewModel?.image != nil else { return event }
                 viewModel?.zoomOut()
                 return nil
+            case .toggleVideoPause:
+                // Consume repeats as well so AVPlayerView cannot toggle a second time.
+                if !event.isARepeat { viewModel?.video?.togglePause() }
+                return nil
             case .toggleSlideshowPause:
                 viewModel?.slideshow.togglePause()
                 return nil
@@ -897,6 +906,7 @@ final class WindowManager {
                 window.toggleFullScreen(nil)
                 return nil
             case .toggleImageParameters:
+                guard viewModel?.image != nil else { return nil }
                 NotificationCenter.default.post(name: ViewerOverlayPreference.toggleImageParametersNotification, object: window)
                 return nil
             case .printImage:
@@ -906,6 +916,7 @@ final class WindowManager {
                                      title: viewModel.currentURL.lastPathComponent, in: window)
                 return nil
             case .screenshot:
+                guard viewModel?.image != nil else { return nil }
                 NotificationCenter.default.post(name: ViewerOverlayPreference.beginScreenshotNotification, object: window)
                 return nil
             case .none:

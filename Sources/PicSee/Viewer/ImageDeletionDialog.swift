@@ -2,7 +2,10 @@ import AppKit
 
 @MainActor
 final class ImageDeletionDialog: NSPanel {
-    var messageText: String { L10n.text("将图片移到废纸篓？") }
+    var messageText: String {
+        FolderImageNavigator.isSupportedVideo(URL(fileURLWithPath: filename))
+            ? L10n.text("将视频移到废纸篓？") : L10n.text("将图片移到废纸篓？")
+    }
     let filename: String
     let suppressionButton = NSButton(checkboxWithTitle: L10n.text("以后不再询问"), target: nil, action: nil)
     private(set) var buttons: [NSButton] = []

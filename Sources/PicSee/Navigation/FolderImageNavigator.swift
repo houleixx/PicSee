@@ -38,7 +38,7 @@ final class FolderImageNavigator {
 
         let sortedImages = folderContents
             .map { $0.standardizedFileURL }
-            .filter { Self.isSupportedImage($0) && Self.isRegularFile($0) }
+            .filter { Self.isBrowsableMedia($0) && Self.isRegularFile($0) }
             .sorted { lhs, rhs in
                 lhs.lastPathComponent.localizedStandardCompare(rhs.lastPathComponent) == .orderedAscending
             }
@@ -70,6 +70,17 @@ final class FolderImageNavigator {
     static func isSupportedImage(_ url: URL) -> Bool {
         let pathExtension = url.pathExtension.lowercased()
         return !pathExtension.isEmpty && supportedExtensions.contains(pathExtension)
+    }
+
+    static func isSupportedVideo(_ url: URL) -> Bool {
+        switch url.pathExtension.lowercased() {
+        case "mp4", "mov", "m4v": true
+        default: false
+        }
+    }
+
+    static func isBrowsableMedia(_ url: URL) -> Bool {
+        isSupportedImage(url) || isSupportedVideo(url)
     }
 
     func previousURL() -> URL? {
@@ -139,7 +150,7 @@ final class FolderImageNavigator {
             let standardizedURL = url.standardizedFileURL
             guard
                 standardizedURL.deletingLastPathComponent() == standardizedFolder,
-                isSupportedImage(standardizedURL),
+                isBrowsableMedia(standardizedURL),
                 isRegularFile(standardizedURL),
                 seen.insert(standardizedURL).inserted
             else {

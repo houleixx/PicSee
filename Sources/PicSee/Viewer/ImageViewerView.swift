@@ -185,30 +185,6 @@ struct ImageViewerView: View {
                             .offset(y: ImageParametersPanelLayout.verticalOffset(viewerHeight: viewerHeight))
                     }
                 }
-                .overlay {
-                    GeometryReader { geometry in
-                        imageNavigationControls(viewerWidth: geometry.size.width)
-                            .opacity(screenshotDocument == nil && slideshowChromeVisible ? 1 : 0)
-                            .allowsHitTesting(screenshotDocument == nil && slideshowChromeVisible)
-                            .onAppear { viewerHeight = geometry.size.height }
-                            .onChange(of: geometry.size.height) { _, newValue in
-                                viewerHeight = newValue
-                            }
-                    }
-                }
-                .onContinuousHover { phase in
-                    let pointerX: CGFloat?
-                    switch phase {
-                    case .active(let location):
-                        revealSlideshowControls()
-                        pointerX = location.x
-                    case .ended:
-                        pointerX = nil
-                    }
-                    withAnimation(.easeInOut(duration: navigationFadeDuration)) {
-                        navigationPointerX = pointerX
-                    }
-                }
                 .onContinuousHover(coordinateSpace: .local) { phase in
                     switch phase {
                     case .active(let location):
@@ -221,9 +197,17 @@ struct ImageViewerView: View {
                         }
                     }
                 }
-                .task {
-                    await presentNavigationDiscoveryIfNeeded()
-                }
+            } else if let video = viewModel.video {
+                VideoPlayerView(playback: video)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(.black)
+                    .contextMenu {
+                        Button(isFullScreen ? L10n.text("退出全屏") : L10n.text("全屏播放"), action: onToggleFullScreen)
+                        Button(L10n.text("移到废纸篓"), action: onRequestDeletion)
+                            .disabled(!viewModel.canTrashCurrentImage)
+                        Button(L10n.text("撤销移到废纸篓"), action: viewModel.undoDeletion)
+                            .disabled(!viewModel.canUndoDeletion)
+                    }
             } else if viewModel.isImageLoading {
                 ProgressView().controlSize(.small)
             } else if viewModel.isFolderEmpty {
@@ -247,7 +231,7 @@ struct ImageViewerView: View {
                 .padding(32)
             } else {
                 VStack(spacing: 12) {
-                    Text(L10n.text("无法打开图片"))
+                    Text(viewModel.isVideo ? L10n.text("无法打开视频") : L10n.text("无法打开图片"))
                         .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(.primary)
                     Text(viewModel.errorMessage ?? L10n.text("PicSee 无法打开此文件。"))
@@ -260,6 +244,27 @@ struct ImageViewerView: View {
                 .padding(32)
             }
         }
+        .overlay {
+            if viewModel.image != nil || viewModel.isVideo {
+                GeometryReader { geometry in
+                    imageNavigationControls(viewerWidth: geometry.size.width)
+                        .opacity(screenshotDocument == nil && slideshowChromeVisible ? 1 : 0)
+                        .allowsHitTesting(screenshotDocument == nil && slideshowChromeVisible)
+                        .onAppear { viewerHeight = geometry.size.height }
+                        .onChange(of: geometry.size.height) { _, height in viewerHeight = height }
+                }
+                .task { await presentNavigationDiscoveryIfNeeded() }
+            }
+        }
+        .onContinuousHover { phase in
+            switch phase {
+            case .active(let location):
+                revealSlideshowControls()
+                navigationPointerX = location.x
+            case .ended:
+                navigationPointerX = nil
+            }
+        }
         .overlay(alignment: closeButtonOnLeft ? .topLeading : .topTrailing) {
             if !titleBarVisible && screenshotDocument == nil && slideshowChromeVisible {
                 Button(action: onCloseViewer) {
@@ -270,7 +275,7 @@ struct ImageViewerView: View {
                         .background(.black.opacity(0.42), in: Circle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(L10n.text("关闭图片"))
+                .accessibilityLabel(viewModel.isVideo ? L10n.text("关闭视频") : L10n.text("关闭图片"))
                 .padding(.top, hudPadding)
                 .padding(closeButtonOnLeft ? .leading : .trailing, hudPadding)
             }

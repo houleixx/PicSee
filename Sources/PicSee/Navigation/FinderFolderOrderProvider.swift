@@ -307,7 +307,7 @@ struct FinderFolderOrderProvider: FinderFolderOrderProviding {
         return urls.compactMap { url in
             let standardizedURL = url.standardizedFileURL
             guard
-                FolderImageNavigator.isSupportedImage(standardizedURL),
+                FolderImageNavigator.isBrowsableMedia(standardizedURL),
                 (try? standardizedURL.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
             else {
                 return nil

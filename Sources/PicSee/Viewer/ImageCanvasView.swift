@@ -1707,6 +1707,8 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
             if image != nil { onZoomIn?() }
         case .zoomOut:
             if image != nil { onZoomOut?() }
+        case .toggleVideoPause:
+            break
         case .toggleSlideshowPause:
             slideshow?.togglePause()
         case .endSlideshow:

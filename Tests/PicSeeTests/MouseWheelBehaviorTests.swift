@@ -107,6 +107,41 @@ final class MouseWheelBehaviorTests: XCTestCase {
         XCTAssertEqual(canvas.zoomScale, 2)
     }
 
+    private func smoothScroll(pid: Int64, x: Int32 = 0, y: Int32 = 15, momentum: Bool = false) throws -> NSEvent {
+        let event = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
+                                          wheel1: y, wheel2: x, wheel3: 0))
+        event.setIntegerValueField(.eventSourceUnixProcessID, value: pid)
+        event.setIntegerValueField(momentum ? .scrollWheelEventMomentumPhase : .scrollWheelEventScrollPhase, value: 1)
+        let scroll = try XCTUnwrap(NSEvent(cgEvent: event))
+        XCTAssertTrue(scroll.hasPreciseScrollingDeltas)
+        XCTAssertFalse(scroll.phase.isEmpty && scroll.momentumPhase.isEmpty)
+        return scroll
+    }
+
+    func testLogitechScrollZoomsWithoutChangingOtherSourcesOrHorizontalGestures() throws {
+        let canvas = makeCanvas()
+        canvas.scrollSourcePath = { pid in
+            pid == 12345 ? "/LogiOptionsPlus/logioptionsplus_agent.app/Contents/MacOS/logioptionsplus_agent" : nil
+        }
+        canvas.zoomScale = 1
+        canvas.scrollWheel(with: try smoothScroll(pid: 12345))
+        let zoom = canvas.zoomScale
+        XCTAssertGreaterThan(zoom, 1)
+        canvas.scrollWheel(with: try smoothScroll(pid: 0))
+        canvas.scrollWheel(with: try smoothScroll(pid: 12346))
+        canvas.scrollWheel(with: try smoothScroll(pid: 12345, x: 15, y: 0))
+        XCTAssertEqual(canvas.zoomScale, zoom)
+    }
+
+    func testLogitechMomentumUsesVerticalScrollPreference() throws {
+        MouseWheelPreference.setBehavior(.scroll, in: defaults)
+        let canvas = makeCanvas()
+        canvas.scrollSourcePath = { _ in "/LogiOptionsPlus/logioptionsplus_agent.app/Contents/MacOS/logioptionsplus_agent" }
+        canvas.scrollWheel(with: try smoothScroll(pid: 12345, x: 2, momentum: true))
+        XCTAssertEqual(canvas.panOffset, CGSize(width: 0, height: -15))
+        XCTAssertEqual(canvas.zoomScale, 3)
+    }
+
     func testCompatibilityRoutesPhasedScrollingToZoomOnFittedImage() {
         let preferences = ViewerPreferences(defaults: defaults)
         XCTAssertFalse(preferences.snapshot.mouseWheelCompatibilityEnabled)

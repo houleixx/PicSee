@@ -658,6 +658,12 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
     private var smallImageMode: FullScreenSmallImageMode = .original
     private var maximumSmallImageScale: Double = 2
     var navigationTime: () -> CFTimeInterval = { CACurrentMediaTime() }
+    var scrollSourcePath: (pid_t) -> String? = { pid in
+        var path = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        let length = proc_pidpath(pid, &path, UInt32(path.count))
+        guard length > 0 else { return nil }
+        return String(decoding: path.prefix(Int(length)), as: UTF8.self)
+    }
     var navigationDirection: Int?
     var motionPreference: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     private var reduceMotion: Bool { motionPreference() }
@@ -1387,13 +1393,23 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         cursorForPoint(convert(event.locationInWindow, from: nil)).set()
     }
 
+    private func isLogitechWheelScroll(_ event: NSEvent) -> Bool {
+        // Check the sender of this event only. A trackpad can be in use alongside the mouse.
+        guard event.type == .scrollWheel,
+              abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX),
+              let source = event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID),
+              let pid = pid_t(exactly: source), pid > 0,
+              let path = scrollSourcePath(pid) else { return false }
+        return path.hasSuffix("/logioptionsplus_agent.app/Contents/MacOS/logioptionsplus_agent")
+    }
+
     override func scrollWheel(with event: NSEvent) {
         slideshow?.pause()
         interruptMotion()
         let settings = preferences.snapshot
         // Smooth wheel input can carry the same phases as a two-finger swipe.
         let phasedScroll = event.hasPreciseScrollingDeltas && (event.phase != [] || event.momentumPhase != [])
-        if phasedScroll && !settings.mouseWheelCompatibilityEnabled {
+        if phasedScroll && !settings.mouseWheelCompatibilityEnabled && !isLogitechWheelScroll(event) {
             let geometry = currentGeometry()
             guard geometry.canPan else { return }
             let constrained = geometry.constrainedPan(

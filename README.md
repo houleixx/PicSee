@@ -96,7 +96,9 @@ PicSee 提供简洁的无边框看图界面，可直接查看图片信息，并�
 
 “显示设置 → 语言”可选择“跟随系统”“简体中文”或“English”，切换立即生效、无需重启，并同步到其他 PicSee 进程。切换保留当前图片、缩放、旋转和截图编辑状态。菜单、应用弹窗、导出选项和工具提示均支持中英文；macOS 自身管理的文件面板导航及权限提示遵循系统语言设置。
 
-右键菜单采用统一的系统图标，图片操作集中在顶部；标题栏、缩略图、文件信息、底部工具栏和图片参数开关收进“显示选项”子菜单。底部提供“设置…”、“检查更新”与“关于…”；“关于…”直接打开设置的关于页。
+在“显示设置”或右键菜单的“显示选项”中，可将“底部工具栏”设为“始终显示”“自动隐藏”或“始终隐藏”。选择“自动隐藏”后，鼠标移入普通窗口底部 64 点范围时工具栏显示，移出后隐藏。全屏时，除“始终隐藏”外，工具栏仍在鼠标进入底部 20% 区域时显示。
+
+右键菜单采用统一的系统图标，图片操作集中在顶部；标题栏、缩略图、文件信息、底部工具栏和图片参数设置收进“显示选项”子菜单。底部提供“设置…”、“检查更新”与“关于…”；“关于…”直接打开设置的关于页。
 
 右键选择“设为桌面壁纸”，将当前图片设置为看图窗口所在屏幕的壁纸，并沿用该屏幕的系统显示方式。原生全屏下操作会先退出全屏，待看图窗口所在桌面激活后再设置壁纸；操作完成后保持普通窗口。壁纸副本会保存在应用支持目录，移动或删除原图不影响壁纸；动态图会转为静态壁纸。
 
@@ -172,7 +174,7 @@ PICSEE_SKIP_LOCAL_INSTALL=1 Scripts/build-app.sh
 指定版本号构建：
 
 ```bash
-PICSEE_VERSION=0.2.108 PICSEE_BUILD_NUMBER=108 Scripts/build-app.sh
+PICSEE_VERSION=0.2.109 PICSEE_BUILD_NUMBER=109 Scripts/build-app.sh
 ```
 
 ## 生成 DMG 安装包
@@ -189,15 +191,15 @@ Scripts/build-dmg.sh
 
 构建完成后会得到：
 
-- DMG: `build/dmg/PicSee-0.2.108.dmg`
+- DMG: `build/dmg/PicSee-0.2.109.dmg`
 
 同样可以指定版本号：
 
 ```bash
-PICSEE_VERSION=0.2.108 Scripts/build-dmg.sh
+PICSEE_VERSION=0.2.109 Scripts/build-dmg.sh
 ```
 
-可运行 `bash Tests/build-dmg-tests.sh` 检查打包参数传递，运行 `bash Tests/verify-dmg.sh build/dmg/PicSee-0.2.108.dmg` 挂载并验证实际安装包的应用签名、应用内容与构建产物一致、Applications 链接、背景和图标布局。GitHub Actions 会在公证前执行安装包验证。
+可运行 `bash Tests/build-dmg-tests.sh` 检查打包参数传递，运行 `bash Tests/verify-dmg.sh build/dmg/PicSee-0.2.109.dmg` 挂载并验证实际安装包的应用签名、应用内容与构建产物一致、Applications 链接、背景和图标布局。GitHub Actions 会在公证前执行安装包验证。
 
 ## 使用方式
 
@@ -332,14 +334,14 @@ git push origin master
 再创建版本标签并推送：
 
 ```bash
-git tag v0.2.108
-git push origin v0.2.108
+git tag v0.2.109
+git push origin v0.2.109
 ```
 
 工作流会自动生成：
 
-- Release: `v0.2.108`
-- Asset: `PicSee-0.2.108.dmg`
+- Release: `v0.2.109`
+- Asset: `PicSee-0.2.109.dmg`
 
 ## Release 说明
 

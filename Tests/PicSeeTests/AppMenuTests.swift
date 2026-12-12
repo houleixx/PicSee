@@ -181,8 +181,11 @@ final class AppMenuTests: XCTestCase {
         let view = CanvasNSView(frame: .zero, backend: .vision)
         let menu = view.menu(for: rightClickEvent())!
         let items = menu.displayOptionsItems
-        XCTAssertEqual(items.map(\.title), ["显示标题栏", "显示缩略图", "显示文件信息", "显示底部工具栏", "显示图片参数"].map { L10n.text($0) })
-        XCTAssertTrue(items.allSatisfy { $0.image == nil && $0.target === view })
+        XCTAssertEqual(items.map(\.title), ["显示标题栏", "显示缩略图", "显示文件信息", "底部工具栏", "显示图片参数"].map { L10n.text($0) })
+        XCTAssertTrue(items.allSatisfy { $0.image == nil })
+        let actions = items.flatMap { $0.submenu?.items ?? [$0] }
+        XCTAssertEqual(actions.count, 7)
+        XCTAssertTrue(actions.allSatisfy { $0.image == nil && $0.target === view })
         XCTAssertFalse(menu.items.contains { $0.action == #selector(CanvasNSView.toggleMinimapForMenu(_:)) })
         XCTAssertEqual(items.last?.keyEquivalent, "i")
         XCTAssertEqual(items.last?.keyEquivalentModifierMask, .command)
@@ -369,30 +372,26 @@ final class AppMenuTests: XCTestCase {
         XCTAssertFalse(secondView.debugFileInfoVisible)
     }
 
-    func testImageContextMenuTogglesToolbarVisibilityPreference() {
+    func testImageContextMenuSelectsToolbarMode() {
         let suiteName = "PicSee.AppMenuToolbarTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let firstView = CanvasNSView(frame: .zero, backend: .vision, defaults: defaults)
-        var observedValues: [Bool] = []
-        firstView.onToolbarVisibilityChanged = { observedValues.append($0) }
-
-        var menu = firstView.menu(for: rightClickEvent())
-        let firstItem = menu?.displayOptionsItems.first { $0.title == L10n.text("显示底部工具栏") }
-        XCTAssertEqual(firstItem?.state, .on)
-        XCTAssertTrue(firstView.debugToolbarVisible)
-
-        firstView.toggleToolbarForMenu(firstItem)
-
-        menu = firstView.menu(for: rightClickEvent())
-        let secondItem = menu?.displayOptionsItems.first { $0.title == L10n.text("显示底部工具栏") }
-        XCTAssertEqual(secondItem?.state, .off)
-        XCTAssertFalse(firstView.debugToolbarVisible)
-        XCTAssertEqual(observedValues, [false])
-
-        let secondView = CanvasNSView(frame: .zero, backend: .vision, defaults: defaults)
-        XCTAssertFalse(secondView.debugToolbarVisible)
+        var observedValues: [ToolbarMode] = []
+        firstView.onToolbarModeChanged = { observedValues.append($0) }
+        XCTAssertEqual(firstView.toolbarMode, .always)
+        for mode in [ToolbarMode.autoHide, .hidden, .always] {
+            let menu = firstView.menu(for: rightClickEvent())
+            let items = menu?.displayOptionsItems.first { $0.title == L10n.text("底部工具栏") }?.submenu?.items ?? []
+            XCTAssertEqual(items.map(\.title), ToolbarMode.allCases.map(\.displayName))
+            XCTAssertEqual(items.filter { $0.state == .on }.map(\.title), [firstView.toolbarMode.displayName])
+            guard let item = items.first(where: { $0.title == mode.displayName }) else { return XCTFail() }
+            firstView.selectToolbarModeForMenu(item)
+            XCTAssertEqual(firstView.toolbarMode, mode)
+            XCTAssertEqual(CanvasNSView(frame: .zero, backend: .vision, defaults: defaults).toolbarMode, mode)
+        }
+        XCTAssertEqual(observedValues, [.autoHide, .hidden, .always])
     }
 
     func testImageContextMenuTogglesImageParametersVisibilityPreference() {
@@ -493,7 +492,7 @@ final class AppMenuTests: XCTestCase {
         XCTAssertNotNil(menu.displayOptionsItems.first { $0.title == L10n.text("显示缩略图") })
         XCTAssertNotNil(menu.displayOptionsItems.first { $0.title == L10n.text("显示标题栏") })
         XCTAssertNotNil(menu.displayOptionsItems.first { $0.title == L10n.text("显示文件信息") })
-        XCTAssertNotNil(menu.displayOptionsItems.first { $0.title == L10n.text("显示底部工具栏") })
+        XCTAssertNotNil(menu.displayOptionsItems.first { $0.title == L10n.text("底部工具栏") })
         XCTAssertNotNil(menu.displayOptionsItems.first { $0.title == L10n.text("显示图片参数") })
         XCTAssertNotNil(menu.items.first { $0.title == L10n.text("固定窗口大小和位置") })
         XCTAssertNil(menu.items.first { $0.title == L10n.text("默认打开方式…") })

@@ -293,7 +293,22 @@ private struct BrowsingSettingsView: View {
                     Divider()
                     preferenceRow(L10n.text("显示文件信息"), detail: L10n.text("隐藏标题栏时，在关闭按钮的另一侧显示文件信息。"), keyPath: \.fileInfoVisible)
                     Divider()
-                    preferenceRow(L10n.text("显示底部工具栏"), keyPath: \.toolbarVisible)
+                    HStack {
+                        Text(L10n.text("底部工具栏")).font(.system(size: 13, weight: .medium))
+                        Spacer()
+                        Picker(L10n.text("底部工具栏"), selection: Binding(
+                            get: { preferences.snapshot.toolbarMode },
+                            set: { preferences.setToolbarMode($0) }
+                        )) {
+                            ForEach(ToolbarMode.allCases, id: \.rawValue) { mode in
+                                Text(mode.displayName).tag(mode)
+                            }
+                        }
+                        .labelsHidden()
+                        .id(language.revision)
+                        .frame(width: 200)
+                    }
+                    .padding(.vertical, 4)
                     Divider()
                     preferenceRow(L10n.text("显示图片参数"), detail: L10n.text("在窗口右侧显示图片的详细参数。"), keyPath: \.imageParametersVisible)
                 }

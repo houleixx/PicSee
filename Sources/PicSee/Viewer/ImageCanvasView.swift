@@ -30,11 +30,11 @@ struct ImageCanvasView: NSViewRepresentable {
     let onDisplayScaleChanged: (CGFloat) -> Void
     let titleBarVisible: Bool
     let fileInfoVisible: Bool
-    let toolbarVisible: Bool
+    let toolbarMode: ToolbarMode
     let imageParametersVisible: Bool
     let onTitleBarVisibilityChanged: (Bool) -> Void
     let onFileInfoVisibilityChanged: (Bool) -> Void
-    let onToolbarVisibilityChanged: (Bool) -> Void
+    let onToolbarModeChanged: (ToolbarMode) -> Void
     let onImageParametersVisibilityChanged: (Bool) -> Void
     let fixedWindowEnabled: Bool
     let onFixedWindowChanged: (Bool) -> Void
@@ -55,7 +55,7 @@ struct ImageCanvasView: NSViewRepresentable {
         view.setImage(image, url: imageURL)
         view.titleBarVisible = titleBarVisible
         view.fileInfoVisible = fileInfoVisible
-        view.toolbarVisible = toolbarVisible
+        view.toolbarMode = toolbarMode
         view.imageParametersVisible = imageParametersVisible
         view.fixedWindowEnabled = fixedWindowEnabled
         view.rotationDegrees = rotationDegrees
@@ -74,7 +74,7 @@ struct ImageCanvasView: NSViewRepresentable {
         view.onPanChanged = { panOffset = $0 }
         view.onTitleBarVisibilityChanged = onTitleBarVisibilityChanged
         view.onFileInfoVisibilityChanged = onFileInfoVisibilityChanged
-        view.onToolbarVisibilityChanged = onToolbarVisibilityChanged
+        view.onToolbarModeChanged = onToolbarModeChanged
         view.onImageParametersVisibilityChanged = onImageParametersVisibilityChanged
         view.onFixedWindowChanged = onFixedWindowChanged
         view.onCheckForUpdates = onCheckForUpdates
@@ -108,12 +108,12 @@ struct ImageCanvasView: NSViewRepresentable {
         nsView.onDisplayScaleChanged = onDisplayScaleChanged
         nsView.titleBarVisible = titleBarVisible
         nsView.fileInfoVisible = fileInfoVisible
-        nsView.toolbarVisible = toolbarVisible
+        nsView.toolbarMode = toolbarMode
         nsView.imageParametersVisible = imageParametersVisible
         nsView.fixedWindowEnabled = fixedWindowEnabled
         nsView.onTitleBarVisibilityChanged = onTitleBarVisibilityChanged
         nsView.onFileInfoVisibilityChanged = onFileInfoVisibilityChanged
-        nsView.onToolbarVisibilityChanged = onToolbarVisibilityChanged
+        nsView.onToolbarModeChanged = onToolbarModeChanged
         nsView.onImageParametersVisibilityChanged = onImageParametersVisibilityChanged
         nsView.onFixedWindowChanged = onFixedWindowChanged
         nsView.onCheckForUpdates = onCheckForUpdates
@@ -820,7 +820,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
     var onDisplayScaleChanged: ((CGFloat) -> Void)?
     var onTitleBarVisibilityChanged: ((Bool) -> Void)?
     var onFileInfoVisibilityChanged: ((Bool) -> Void)?
-    var onToolbarVisibilityChanged: ((Bool) -> Void)?
+    var onToolbarModeChanged: ((ToolbarMode) -> Void)?
     var onImageParametersVisibilityChanged: ((Bool) -> Void)?
     var onFixedWindowChanged: ((Bool) -> Void)?
     var onCheckForUpdates: (() -> Void)?
@@ -915,7 +915,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         }
     }
     var fileInfoVisible: Bool
-    var toolbarVisible: Bool
+    var toolbarMode: ToolbarMode
     var imageParametersVisible: Bool
     var fixedWindowEnabled: Bool {
         didSet {
@@ -947,7 +947,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         self.minimapEnabled = Self.defaultMinimapEnabled(in: defaults)
         self.titleBarVisible = ViewerTitleBarPreference.isVisible(in: defaults)
         self.fileInfoVisible = ViewerOverlayPreference.isFileInfoVisible(in: defaults)
-        self.toolbarVisible = ViewerOverlayPreference.isToolbarVisible(in: defaults)
+        self.toolbarMode = ViewerOverlayPreference.toolbarMode(in: defaults)
         self.imageParametersVisible = ViewerOverlayPreference.isImageParametersVisible(in: defaults)
         self.fixedWindowEnabled = WindowFramePreference.isFixedEnabled(in: defaults)
         super.init(frame: frameRect)
@@ -966,7 +966,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         self.minimapEnabled = Self.defaultMinimapEnabled(in: .standard)
         self.titleBarVisible = ViewerTitleBarPreference.isVisible(in: .standard)
         self.fileInfoVisible = ViewerOverlayPreference.isFileInfoVisible(in: .standard)
-        self.toolbarVisible = ViewerOverlayPreference.isToolbarVisible(in: .standard)
+        self.toolbarMode = ViewerOverlayPreference.toolbarMode(in: .standard)
         self.imageParametersVisible = ViewerOverlayPreference.isImageParametersVisible(in: .standard)
         self.fixedWindowEnabled = WindowFramePreference.isFixedEnabled(in: .standard)
         super.init(coder: coder)
@@ -999,7 +999,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         titleBarVisible = snapshot.titleBarVisible
         minimapEnabled = snapshot.minimapEnabled
         fileInfoVisible = snapshot.fileInfoVisible
-        toolbarVisible = snapshot.toolbarVisible
+        toolbarMode = snapshot.toolbarMode
         imageParametersVisible = snapshot.imageParametersVisible
         fixedWindowEnabled = snapshot.fixedWindowEnabled
         closeGestureEnabled = snapshot.rightMouseCloseGestureEnabled
@@ -1792,7 +1792,6 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
             #selector(toggleTitleBarForMenu(_:)): snapshot.titleBarVisible,
             #selector(toggleMinimapForMenu(_:)): snapshot.minimapEnabled,
             #selector(toggleFileInfoForMenu(_:)): snapshot.fileInfoVisible,
-            #selector(toggleToolbarForMenu(_:)): snapshot.toolbarVisible,
             #selector(toggleImageParametersForMenu(_:)): snapshot.imageParametersVisible,
             #selector(toggleSingleWindowForMenu(_:)): snapshot.singleWindowEnabled,
             #selector(toggleAlwaysOnTopForMenu(_:)): snapshot.alwaysOnTopEnabled,
@@ -1800,6 +1799,9 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         ]
         if let action = menuItem.action, let enabled = toggles[action] {
             menuItem.state = enabled ? .on : .off
+        }
+        if menuItem.action == #selector(selectToolbarModeForMenu(_:)) {
+            menuItem.state = menuItem.representedObject as? String == snapshot.toolbarMode.rawValue ? .on : .off
         }
         if menuItem.action == #selector(selectTheme(_:)) {
             menuItem.state = menuItem.representedObject as? Int == snapshot.theme.rawValue ? .on : .off
@@ -1914,10 +1916,11 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         onFileInfoVisibilityChanged?(fileInfoVisible)
     }
 
-    @objc func toggleToolbarForMenu(_ sender: Any?) {
-        toolbarVisible = !ViewerOverlayPreference.isToolbarVisible(in: defaults)
-        ViewerOverlayPreference.setToolbarVisible(toolbarVisible, in: defaults)
-        onToolbarVisibilityChanged?(toolbarVisible)
+    @objc func selectToolbarModeForMenu(_ sender: NSMenuItem) {
+        guard let value = sender.representedObject as? String, let mode = ToolbarMode(rawValue: value) else { return }
+        toolbarMode = mode
+        ViewerOverlayPreference.setToolbarMode(mode, in: defaults)
+        onToolbarModeChanged?(mode)
     }
 
     @objc func toggleImageParametersForMenu(_ sender: Any?) {
@@ -2062,7 +2065,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         let shouldAddTitleBarItem = menu.items.first(where: { $0.action == #selector(toggleTitleBarForMenu(_:)) }) == nil
         let shouldAddMinimapItem = menu.items.first(where: { $0.action == #selector(toggleMinimapForMenu(_:)) }) == nil
         let shouldAddFileInfoItem = menu.items.first(where: { $0.action == #selector(toggleFileInfoForMenu(_:)) }) == nil
-        let shouldAddToolbarItem = menu.items.first(where: { $0.action == #selector(toggleToolbarForMenu(_:)) }) == nil
+        let shouldAddToolbarItem = menu.items.first(where: { $0.submenu?.items.first?.action == #selector(selectToolbarModeForMenu(_:)) }) == nil
         let shouldAddImageParametersItem = menu.items.first(where: { $0.action == #selector(toggleImageParametersForMenu(_:)) }) == nil
         let shouldAddFixedWindowItem = menu.items.first(where: { $0.action == #selector(toggleFixedWindowForMenu(_:)) }) == nil
 
@@ -2122,10 +2125,18 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         }
 
         if shouldAddToolbarItem {
-            let toolbarItem = NSMenuItem(title: L10n.text("显示底部工具栏"), action: #selector(toggleToolbarForMenu(_:)), keyEquivalent: "")
-            LanguageSettings.bind(toolbarItem) { $0.title = L10n.text("显示底部工具栏") }
-            toolbarItem.target = self
-            toolbarItem.state = toolbarVisible ? .on : .off
+            let toolbarItem = NSMenuItem(title: L10n.text("底部工具栏"), action: nil, keyEquivalent: "")
+            LanguageSettings.bind(toolbarItem) { $0.title = L10n.text("底部工具栏") }
+            let submenu = NSMenu(title: toolbarItem.title)
+            for mode in ToolbarMode.allCases {
+                let item = NSMenuItem(title: mode.displayName, action: #selector(selectToolbarModeForMenu(_:)), keyEquivalent: "")
+                LanguageSettings.bind(item) { $0.title = mode.displayName }
+                item.target = self
+                item.representedObject = mode.rawValue
+                item.state = toolbarMode == mode ? .on : .off
+                submenu.addItem(item)
+            }
+            toolbarItem.submenu = submenu
             displayMenu.addItem(toolbarItem)
         }
 
@@ -3039,7 +3050,6 @@ extension CanvasNSView {
 
     var debugFileInfoVisible: Bool { fileInfoVisible }
 
-    var debugToolbarVisible: Bool { toolbarVisible }
 
     var debugImageParametersVisible: Bool { imageParametersVisible }
 

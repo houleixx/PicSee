@@ -24,7 +24,7 @@ struct ScreenshotShortcutTests {
             return parent.subviews.lazy.compactMap { findCanvas($0) }.first
         }
         let canvas = try #require(findCanvas(host))
-        canvas.toolbarVisible = false
+        canvas.toolbarMode = .hidden
         let originalZoom = model.zoomScale
         func press(_ keyCode: UInt16, modifiers: NSEvent.ModifierFlags, expectedZoom: CGFloat) async throws {
             let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero,
@@ -64,7 +64,7 @@ struct ScreenshotShortcutTests {
             return parent.subviews.lazy.compactMap { findCanvas($0) }.first
         }
         let canvas = try #require(findCanvas(host))
-        canvas.toolbarVisible = false
+        canvas.toolbarMode = .hidden
         func press(_ keyCode: UInt16) throws {
             let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero,
                 modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
@@ -117,7 +117,7 @@ struct ScreenshotShortcutTests {
             return parent.subviews.lazy.compactMap { find($0) as T? }.first
         }
         let canvas: CanvasNSView = try #require(find(host))
-        #expect(!canvas.debugToolbarVisible)
+        #expect(canvas.toolbarMode == .hidden)
         let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero,
             modifierFlags: [.command, .shift], timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: window.windowNumber, context: nil, characters: "A",

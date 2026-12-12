@@ -7,13 +7,13 @@ import XCTest
 final class ScreenshotNavigationInteractionTests: XCTestCase {
     func testToolbarImageInfoButtonTogglesExistingPreference() throws {
         let originalDetails = ViewerOverlayPreference.isImageParametersVisible()
-        let originalToolbar = ViewerOverlayPreference.isToolbarVisible()
+        let originalToolbar = ViewerOverlayPreference.toolbarMode()
         defer {
             ViewerOverlayPreference.setImageParametersVisible(originalDetails)
-            ViewerOverlayPreference.setToolbarVisible(originalToolbar)
+            ViewerOverlayPreference.setToolbarMode(originalToolbar)
         }
         ViewerOverlayPreference.setImageParametersVisible(false)
-        ViewerOverlayPreference.setToolbarVisible(true)
+        ViewerOverlayPreference.setToolbarMode(.always)
         let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("Fixtures/ocr-test.png")
         let model = ImageViewerViewModel(loadingMode: .immediate, imageURL: fixture)

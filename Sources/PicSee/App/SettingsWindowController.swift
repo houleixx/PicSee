@@ -337,17 +337,13 @@ private struct BrowsingSettingsView: View {
                             .id(language.revision)
                             .frame(width: 200)
                         }
-                        Text(L10n.text("图片高度超出窗口时，才能上下滚动。"))
+                        Text(preferences.snapshot.mouseWheelBehavior == .scroll
+                            ? L10n.text("图片高度超出窗口时才能上下滚动。请先放大图片，或将长图设为“适合宽度”。")
+                            : L10n.text("若滚轮无法缩放图片，请尝试关闭鼠标软件中的“平滑滚动”。"))
                             .font(.system(size: 11)).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.vertical, 4)
-                    Divider()
-                    preferenceRow(
-                        L10n.text("滚轮兼容模式"),
-                        detail: L10n.text("如果鼠标滚轮没有反应，请尝试开启。开启后，触控板双指滑动也会使用上方的滚轮设置。"),
-                        keyPath: \.mouseWheelCompatibilityEnabled
-                    )
                     Divider()
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {

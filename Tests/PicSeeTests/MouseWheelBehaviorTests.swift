@@ -171,38 +171,12 @@ final class MouseWheelBehaviorTests: XCTestCase {
         XCTAssertEqual(canvas.zoomScale, 3)
     }
 
-    func testCompatibilityRoutesPhasedScrollingToZoomOnFittedImage() {
-        let preferences = ViewerPreferences(defaults: defaults)
-        XCTAssertFalse(preferences.snapshot.mouseWheelCompatibilityEnabled)
+    func testLegacyWheelOverrideDoesNotChangeTrackpadPanning() {
+        defaults.set(true, forKey: "PicSee.MouseWheelCompatibilityEnabled")
         let canvas = makeCanvas()
-        canvas.zoomScale = 1
-        let event = WheelEvent(y: 3, precise: true, phase: .changed)
-        canvas.scrollWheel(with: event)
-        XCTAssertEqual(canvas.zoomScale, 1)
-
-        preferences.set(\.mouseWheelCompatibilityEnabled, to: true)
-        XCTAssertTrue(ViewerPreferences(defaults: defaults).snapshot.mouseWheelCompatibilityEnabled)
-        canvas.debugReloadGesturePreferences()
-        canvas.scrollWheel(with: event)
-        XCTAssertGreaterThan(canvas.zoomScale, 1)
-
-        preferences.set(\.mouseWheelCompatibilityEnabled, to: false)
-        canvas.debugReloadGesturePreferences()
-        canvas.zoomScale = 1
-        canvas.scrollWheel(with: event)
-        XCTAssertEqual(canvas.zoomScale, 1)
-    }
-
-    func testCompatibilityUsesVerticalWheelBehaviorForMomentum() {
-        let preferences = ViewerPreferences(defaults: defaults)
-        preferences.set(\.mouseWheelCompatibilityEnabled, to: true)
-        preferences.setMouseWheelBehavior(.scroll)
-        let canvas = makeCanvas()
-        canvas.scrollWheel(with: WheelEvent(y: 3, x: 2, precise: true, momentum: .changed))
-        XCTAssertEqual(canvas.panOffset, CGSize(width: 0, height: -3))
+        canvas.scrollWheel(with: WheelEvent(y: 3, x: 2, precise: true, phase: .changed))
+        XCTAssertEqual(canvas.panOffset, CGSize(width: 2, height: -3))
         XCTAssertEqual(canvas.zoomScale, 3)
-        canvas.magnify(with: WheelEvent(y: 0))
-        XCTAssertGreaterThan(canvas.zoomScale, 3)
     }
 
     func testSettingsUpdateExistingCanvasAndPersist() async {

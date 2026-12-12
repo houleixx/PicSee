@@ -293,9 +293,8 @@
 "打开或切换图片时使用所选方式。适合宽度便于阅读长图，固定窗口时同样适用。" = "Use this view when opening or switching images. Fit to Width makes long images easier to read and also works with fixed windows.";
 "缩放图片" = "Zoom Image";
 "上下滚动" = "Scroll Vertically";
-"图片高度超出窗口时，才能上下滚动。" = "You can scroll vertically only when the image is taller than the window.";
-"滚轮兼容模式" = "Mouse Wheel Compatibility Mode";
-"如果鼠标滚轮没有反应，请尝试开启。开启后，触控板双指滑动也会使用上方的滚轮设置。" = "Try this if your mouse wheel doesn’t respond. Two-finger scrolling on the trackpad will also use the mouse wheel setting above.";
+"若滚轮无法缩放图片，请尝试关闭鼠标软件中的“平滑滚动”。" = "If the wheel doesn’t zoom the image, try turning off smooth scrolling in your mouse software.";
+"图片高度超出窗口时才能上下滚动。请先放大图片，或将长图设为“适合宽度”。" = "You can scroll vertically when the image is taller than the window. Zoom in or choose Fit to Width for tall images.";
 "无法退出全屏，请退出全屏后重试。" = "Couldn’t leave full screen. Exit full screen and try again.";
 "向左旋转 90 度（⌘←）" = "Rotate Left 90° (⌘←)";
 "向右旋转 90 度（⌘→）" = "Rotate Right 90° (⌘→)";

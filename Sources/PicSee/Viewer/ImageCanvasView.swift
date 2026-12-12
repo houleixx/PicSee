@@ -1416,7 +1416,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         let settings = preferences.snapshot
         // Smooth wheel input can carry the same phases as a two-finger swipe.
         let phasedScroll = event.hasPreciseScrollingDeltas && (event.phase != [] || event.momentumPhase != [])
-        if phasedScroll && !settings.mouseWheelCompatibilityEnabled && !isKnownSmoothWheelScroll(event) {
+        if phasedScroll && !isKnownSmoothWheelScroll(event) {
             let geometry = currentGeometry()
             guard geometry.canPan else { return }
             let constrained = geometry.constrainedPan(

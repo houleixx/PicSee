@@ -107,15 +107,44 @@ final class MouseWheelBehaviorTests: XCTestCase {
         XCTAssertEqual(canvas.zoomScale, 2)
     }
 
-    private func smoothScroll(pid: Int64, x: Int32 = 0, y: Int32 = 15, momentum: Bool = false) throws -> NSEvent {
+    private func smoothScroll(pid: Int64, x: Int32 = 0, y: Int32 = 15,
+                              momentum: Bool = false, marker: Int64 = 0) throws -> NSEvent {
         let event = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
                                           wheel1: y, wheel2: x, wheel3: 0))
         event.setIntegerValueField(.eventSourceUnixProcessID, value: pid)
+        event.setIntegerValueField(.eventSourceUserData, value: marker)
         event.setIntegerValueField(momentum ? .scrollWheelEventMomentumPhase : .scrollWheelEventScrollPhase, value: 1)
         let scroll = try XCTUnwrap(NSEvent(cgEvent: event))
         XCTAssertTrue(scroll.hasPreciseScrollingDeltas)
         XCTAssertFalse(scroll.phase.isEmpty && scroll.momentumPhase.isEmpty)
         return scroll
+    }
+
+    func testSmoothWheelSourcesDoNotChangeInterleavedTrackpadGestures() throws {
+        let canvas = makeCanvas()
+        canvas.scrollSourcePath = { pid in
+            pid == 12345 ? "/Apps/Mac Mouse Fix Helper.app/Contents/MacOS/Mac Mouse Fix Helper"
+                         : "/Apps/Other.app/Contents/MacOS/Other"
+        }
+        let mosMarker: Int64 = 0x4D4F53534D4F4F54
+        for wheel in [
+            try smoothScroll(pid: 0, marker: mosMarker),
+            try smoothScroll(pid: 12345, momentum: true)
+        ] {
+            canvas.zoomScale = 1
+            canvas.scrollWheel(with: wheel)
+            XCTAssertGreaterThan(canvas.zoomScale, 1)
+
+            canvas.zoomScale = 3
+            canvas.panOffset = .zero
+            canvas.scrollWheel(with: try smoothScroll(pid: 0))
+            canvas.scrollWheel(with: try smoothScroll(pid: 12346, momentum: true, marker: 42))
+            canvas.scrollWheel(with: try smoothScroll(pid: 0, x: 10, y: 0, marker: mosMarker))
+            XCTAssertEqual(canvas.zoomScale, 3)
+            XCTAssertEqual(canvas.panOffset, CGSize(width: 10, height: -30))
+            canvas.magnify(with: WheelEvent(y: 0))
+            XCTAssertGreaterThan(canvas.zoomScale, 3)
+        }
     }
 
     func testLogitechScrollZoomsWithoutChangingOtherSourcesOrHorizontalGestures() throws {

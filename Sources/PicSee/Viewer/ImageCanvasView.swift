@@ -1393,14 +1393,21 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         cursorForPoint(convert(event.locationInWindow, from: nil)).set()
     }
 
-    private func isLogitechWheelScroll(_ event: NSEvent) -> Bool {
+    private func isKnownSmoothWheelScroll(_ event: NSEvent) -> Bool {
         // Check the sender of this event only. A trackpad can be in use alongside the mouse.
         guard event.type == .scrollWheel,
               abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX),
-              let source = event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID),
-              let pid = pid_t(exactly: source), pid > 0,
+              let scroll = event.cgEvent else { return false }
+
+        // Mos marks its synthetic smooth scrolls even when the source PID is unavailable.
+        let mosSmoothMarker: Int64 = 0x4D4F53534D4F4F54 // "MOSSMOOT" in Mos/ScrollCore/ScrollUtils.swift
+        if scroll.getIntegerValueField(.eventSourceUserData) == mosSmoothMarker { return true }
+
+        let source = scroll.getIntegerValueField(.eventSourceUnixProcessID)
+        guard let pid = pid_t(exactly: source), pid > 0,
               let path = scrollSourcePath(pid) else { return false }
         return path.hasSuffix("/logioptionsplus_agent.app/Contents/MacOS/logioptionsplus_agent")
+            || path.hasSuffix("/Mac Mouse Fix Helper.app/Contents/MacOS/Mac Mouse Fix Helper")
     }
 
     override func scrollWheel(with event: NSEvent) {
@@ -1409,7 +1416,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         let settings = preferences.snapshot
         // Smooth wheel input can carry the same phases as a two-finger swipe.
         let phasedScroll = event.hasPreciseScrollingDeltas && (event.phase != [] || event.momentumPhase != [])
-        if phasedScroll && !settings.mouseWheelCompatibilityEnabled && !isLogitechWheelScroll(event) {
+        if phasedScroll && !settings.mouseWheelCompatibilityEnabled && !isKnownSmoothWheelScroll(event) {
             let geometry = currentGeometry()
             guard geometry.canPan else { return }
             let constrained = geometry.constrainedPan(

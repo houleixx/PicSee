@@ -96,7 +96,7 @@ final class ViewerPreferencesTests: XCTestCase {
         preferences.set(\.titleBarVisible, to: true)
         preferences.set(\.minimapEnabled, to: false)
         preferences.set(\.fileInfoVisible, to: false)
-        preferences.set(\.toolbarVisible, to: false)
+        preferences.setToolbarMode(.hidden)
         preferences.set(\.imageParametersVisible, to: true)
         preferences.setTheme(.dark)
         preferences.set(\.fixedWindowEnabled, to: true)
@@ -106,7 +106,7 @@ final class ViewerPreferencesTests: XCTestCase {
         XCTAssertTrue(canvas.titleBarVisible)
         XCTAssertFalse(canvas.debugMinimapEnabled)
         XCTAssertFalse(canvas.fileInfoVisible)
-        XCTAssertFalse(canvas.toolbarVisible)
+        XCTAssertEqual(canvas.toolbarMode, .hidden)
         XCTAssertTrue(canvas.imageParametersVisible)
         XCTAssertTrue(canvas.fixedWindowEnabled)
 
@@ -131,7 +131,9 @@ final class ViewerPreferencesTests: XCTestCase {
         canvas.toggleTitleBarForMenu(nil)
         canvas.toggleMinimapForMenu(nil)
         canvas.toggleFileInfoForMenu(nil)
-        canvas.toggleToolbarForMenu(nil)
+        let toolbar = NSMenuItem()
+        toolbar.representedObject = ToolbarMode.autoHide.rawValue
+        canvas.selectToolbarModeForMenu(toolbar)
         canvas.toggleImageParametersForMenu(nil)
         canvas.toggleFixedWindowForMenu(nil)
         let dark = NSMenuItem()
@@ -142,9 +144,26 @@ final class ViewerPreferencesTests: XCTestCase {
         XCTAssertTrue(preferences.snapshot.titleBarVisible)
         XCTAssertFalse(preferences.snapshot.minimapEnabled)
         XCTAssertFalse(preferences.snapshot.fileInfoVisible)
-        XCTAssertFalse(preferences.snapshot.toolbarVisible)
+        XCTAssertEqual(preferences.snapshot.toolbarMode, .autoHide)
         XCTAssertTrue(preferences.snapshot.imageParametersVisible)
         XCTAssertTrue(preferences.snapshot.fixedWindowEnabled)
+    }
+
+    func testToolbarVisibilityInWindowAndFullScreen() {
+        defaults.set(true, forKey: ViewerOverlayPreference.toolbarVisibleDefaultsKey)
+        XCTAssertEqual(ViewerOverlayPreference.toolbarMode(in: defaults), .always)
+        for mode in ToolbarMode.allCases {
+            for fullScreen in [false, true] {
+                let persistent = mode == .always && !fullScreen
+                for height: CGFloat in [300, 800] {
+                    let edge = height - (fullScreen ? height * 0.20 : 64)
+                    XCTAssertEqual(mode.isVisible(isFullScreen: fullScreen, pointerY: nil, viewerHeight: height), persistent)
+                    XCTAssertEqual(mode.isVisible(isFullScreen: fullScreen, pointerY: edge - 1, viewerHeight: height), persistent)
+                    XCTAssertEqual(mode.isVisible(isFullScreen: fullScreen, pointerY: edge, viewerHeight: height), mode != .hidden)
+                    XCTAssertEqual(mode.isVisible(isFullScreen: fullScreen, pointerY: height, viewerHeight: height), mode != .hidden)
+                }
+            }
+        }
     }
 
     func testExistingPreferencesAreReadWithoutMigration() {
@@ -160,7 +179,7 @@ final class ViewerPreferencesTests: XCTestCase {
         XCTAssertTrue(preferences.snapshot.titleBarVisible)
         XCTAssertFalse(preferences.snapshot.minimapEnabled)
         XCTAssertFalse(preferences.snapshot.fileInfoVisible)
-        XCTAssertFalse(preferences.snapshot.toolbarVisible)
+        XCTAssertEqual(preferences.snapshot.toolbarMode, .hidden)
         XCTAssertTrue(preferences.snapshot.imageParametersVisible)
         XCTAssertTrue(preferences.snapshot.fixedWindowEnabled)
         XCTAssertEqual(preferences.snapshot.theme, .light)
@@ -171,12 +190,13 @@ final class ViewerPreferencesTests: XCTestCase {
         let menu = NSMenu()
         canvas.debugAppendPicSeeContextMenuItems(to: menu)
         let preferences = ViewerPreferences(defaults: defaults)
-        preferences.set(\.toolbarVisible, to: false)
+        preferences.setToolbarMode(.hidden)
         preferences.setTheme(.dark)
 
-        let toolbar = menu.displayOptionsItems.first { $0.title == L10n.text("显示底部工具栏") }!
-        XCTAssertTrue(canvas.validateMenuItem(toolbar))
-        XCTAssertEqual(toolbar.state, .off)
+        let toolbar = menu.displayOptionsItems.first { $0.title == L10n.text("底部工具栏") }!
+        let modes = toolbar.submenu!.items
+        for item in modes { XCTAssertTrue(canvas.validateMenuItem(item)) }
+        XCTAssertEqual(modes.filter { $0.state == .on }.map(\.title), [ToolbarMode.hidden.displayName])
         let themes = menu.items.first { $0.title == L10n.text("主题") }!.submenu!.items
         for item in themes { _ = canvas.validateMenuItem(item) }
         XCTAssertEqual(themes.filter { $0.state == .on }.count, 1)

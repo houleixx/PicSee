@@ -15,7 +15,7 @@ struct ImageViewerView: View {
     @State private var titleBarVisible = ViewerTitleBarPreference.isVisible()
     @State private var closeButtonOnLeft = ViewerCloseButtonPreference.isOnLeft()
     @State private var fileInfoVisible = ViewerOverlayPreference.isFileInfoVisible()
-    @State private var toolbarVisible = ViewerOverlayPreference.isToolbarVisible()
+    @State private var toolbarMode = ViewerOverlayPreference.toolbarMode()
     @State private var imageParametersVisible = ViewerOverlayPreference.isImageParametersVisible()
     @State private var fixedWindowEnabled = WindowFramePreference.isFixedEnabled()
     @State private var navigationPointerX: CGFloat?
@@ -48,15 +48,10 @@ struct ImageViewerView: View {
     }
     private let hudPadding: CGFloat = 12
     private let navigationFadeDuration = 0.18
-    private let toolbarEdgeFraction: CGFloat = 0.20
     private let navigationDiscoveryDuration = 1.2
 
     private var toolbarEffectivelyVisible: Bool {
-        guard toolbarVisible else { return false }
-        guard isFullScreen else { return true }
-        guard let toolbarPointerY, viewerHeight > 0 else { return false }
-        let fraction = 1 - toolbarPointerY / viewerHeight
-        return fraction >= 0 && fraction <= toolbarEdgeFraction
+        toolbarMode.isVisible(isFullScreen: isFullScreen, pointerY: toolbarPointerY, viewerHeight: viewerHeight)
     }
 
     var body: some View {
@@ -92,7 +87,7 @@ struct ImageViewerView: View {
                     },
                     titleBarVisible: titleBarVisible,
                     fileInfoVisible: fileInfoVisible,
-                    toolbarVisible: toolbarVisible,
+                    toolbarMode: toolbarMode,
                     imageParametersVisible: imageParametersVisible,
                     onTitleBarVisibilityChanged: { visible in
                         titleBarVisible = visible
@@ -101,8 +96,8 @@ struct ImageViewerView: View {
                     onFileInfoVisibilityChanged: { visible in
                         fileInfoVisible = visible
                     },
-                    onToolbarVisibilityChanged: { visible in
-                        toolbarVisible = visible
+                    onToolbarModeChanged: { mode in
+                        toolbarMode = mode
                     },
                     onImageParametersVisibilityChanged: { visible in
                         imageParametersVisible = visible
@@ -404,7 +399,7 @@ struct ImageViewerView: View {
             }
             fileInfoVisible = snapshot.fileInfoVisible
             closeButtonOnLeft = snapshot.closeButtonOnLeft
-            toolbarVisible = snapshot.toolbarVisible
+            toolbarMode = snapshot.toolbarMode
             imageParametersVisible = snapshot.imageParametersVisible
         }
         .onReceive(NotificationCenter.default.publisher(for: ViewerOverlayPreference.didEnterFullScreenNotification)) { _ in

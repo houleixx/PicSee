@@ -1,5 +1,28 @@
 import Foundation
 
+enum ToolbarMode: String, CaseIterable {
+    case always, autoHide, hidden
+
+    var displayName: String {
+        switch self {
+        case .always: L10n.text("始终显示")
+        case .autoHide: L10n.text("自动隐藏")
+        case .hidden: L10n.text("始终隐藏")
+        }
+    }
+
+    func isVisible(isFullScreen: Bool, pointerY: CGFloat?, viewerHeight: CGFloat) -> Bool {
+        guard self != .hidden else { return false }
+        guard isFullScreen || self == .autoHide else { return true }
+        guard let pointerY, viewerHeight > 0 else { return false }
+        if !isFullScreen {
+            return pointerY >= 0 && (0...64).contains(viewerHeight - pointerY)
+        }
+        let fraction = 1 - pointerY / viewerHeight
+        return fraction >= 0 && fraction <= 0.20
+    }
+}
+
 enum ViewerOverlayPreference {
     static let minimapEnabledDefaultsKey = "PicSee.MinimapEnabled"
     static let fileInfoVisibleDefaultsKey = "PicSee.FileInfoVisible"
@@ -20,13 +43,16 @@ enum ViewerOverlayPreference {
         ViewerPreferenceChange.post(in: defaults)
     }
 
-    static func isToolbarVisible(in defaults: UserDefaults = .standard) -> Bool {
-        defaults.object(forKey: toolbarVisibleDefaultsKey) as? Bool ?? true
+    static func toolbarMode(in defaults: UserDefaults = .standard) -> ToolbarMode {
+        let value = defaults.object(forKey: toolbarVisibleDefaultsKey)
+        // Earlier versions stored a Boolean under this key.
+        if let visible = value as? Bool { return visible ? .always : .hidden }
+        return (value as? String).flatMap(ToolbarMode.init(rawValue:)) ?? .always
     }
 
-    static func setToolbarVisible(_ visible: Bool, in defaults: UserDefaults = .standard) {
-        guard visible != isToolbarVisible(in: defaults) else { return }
-        defaults.set(visible, forKey: toolbarVisibleDefaultsKey)
+    static func setToolbarMode(_ mode: ToolbarMode, in defaults: UserDefaults = .standard) {
+        guard mode != toolbarMode(in: defaults) else { return }
+        defaults.set(mode.rawValue, forKey: toolbarVisibleDefaultsKey)
         ViewerPreferenceChange.post(in: defaults)
     }
 

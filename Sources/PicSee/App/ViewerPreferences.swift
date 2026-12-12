@@ -39,7 +39,7 @@ struct ViewerPreferencesSnapshot: Equatable {
     var closeButtonOnLeft: Bool
     var minimapEnabled: Bool
     var fileInfoVisible: Bool
-    var toolbarVisible: Bool
+    var toolbarMode: ToolbarMode
     var imageParametersVisible: Bool
     var alwaysOnTopEnabled: Bool
     var singleWindowEnabled: Bool
@@ -60,7 +60,7 @@ struct ViewerPreferencesSnapshot: Equatable {
         closeButtonOnLeft = ViewerCloseButtonPreference.isOnLeft(in: defaults)
         minimapEnabled = ViewerOverlayPreference.isMinimapEnabled(in: defaults)
         fileInfoVisible = ViewerOverlayPreference.isFileInfoVisible(in: defaults)
-        toolbarVisible = ViewerOverlayPreference.isToolbarVisible(in: defaults)
+        toolbarMode = ViewerOverlayPreference.toolbarMode(in: defaults)
         imageParametersVisible = ViewerOverlayPreference.isImageParametersVisible(in: defaults)
         alwaysOnTopEnabled = WindowPinningPreference.isEnabled(in: defaults)
         singleWindowEnabled = SingleWindowPreference.isEnabled(in: defaults)
@@ -112,6 +112,11 @@ final class ViewerPreferences: ObservableObject {
         if latest != snapshot { snapshot = latest }
     }
 
+    func setToolbarMode(_ mode: ToolbarMode) {
+        ViewerOverlayPreference.setToolbarMode(mode, in: defaults)
+        reload()
+    }
+
     func setTheme(_ theme: ViewerTheme) {
         ViewerTheme.set(theme, in: defaults)
         reload()
@@ -144,7 +149,6 @@ final class ViewerPreferences: ObservableObject {
         case \.closeButtonOnLeft: ViewerCloseButtonPreference.setOnLeft(value, in: defaults)
         case \.minimapEnabled: ViewerOverlayPreference.setMinimapEnabled(value, in: defaults)
         case \.fileInfoVisible: ViewerOverlayPreference.setFileInfoVisible(value, in: defaults)
-        case \.toolbarVisible: ViewerOverlayPreference.setToolbarVisible(value, in: defaults)
         case \.imageParametersVisible: ViewerOverlayPreference.setImageParametersVisible(value, in: defaults)
         case \.alwaysOnTopEnabled: WindowPinningPreference.setEnabled(value, in: defaults)
         case \.singleWindowEnabled: SingleWindowPreference.setEnabled(value, in: defaults)

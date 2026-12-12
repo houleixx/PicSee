@@ -337,11 +337,17 @@ private struct BrowsingSettingsView: View {
                             .id(language.revision)
                             .frame(width: 200)
                         }
-                        Text(L10n.text("选择用滚轮缩放图片，或上下滚动查看图片。触控板手势不受影响。"))
+                        Text(L10n.text("图片高度超出窗口时，才能上下滚动。"))
                             .font(.system(size: 11)).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.vertical, 4)
+                    Divider()
+                    preferenceRow(
+                        L10n.text("滚轮兼容模式"),
+                        detail: L10n.text("如果鼠标滚轮没有反应，请尝试开启。开启后，触控板双指滑动也会使用上方的滚轮设置。"),
+                        keyPath: \.mouseWheelCompatibilityEnabled
+                    )
                     Divider()
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {

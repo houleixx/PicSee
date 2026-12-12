@@ -655,7 +655,6 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
     private var pendingNavigationAnimation = false
     private var lastNavigationTime: CFTimeInterval?
     private var navigationAnimationEnabled = true
-    private var mouseWheelBehavior: MouseWheelBehavior = .zoom
     private var smallImageMode: FullScreenSmallImageMode = .original
     private var maximumSmallImageScale: Double = 2
     var navigationTime: () -> CFTimeInterval = { CACurrentMediaTime() }
@@ -981,7 +980,6 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
     }
 
     private func applyPreferences(_ snapshot: ViewerPreferencesSnapshot) {
-        mouseWheelBehavior = snapshot.mouseWheelBehavior
         if smallImageMode != snapshot.fullScreenSmallImageMode || maximumSmallImageScale != snapshot.maximumSmallImageScale {
             interruptMotion()
             smallImageMode = snapshot.fullScreenSmallImageMode
@@ -1392,8 +1390,10 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
     override func scrollWheel(with event: NSEvent) {
         slideshow?.pause()
         interruptMotion()
-        let isTrackpad = event.hasPreciseScrollingDeltas && (event.phase != [] || event.momentumPhase != [])
-        if isTrackpad {
+        let settings = preferences.snapshot
+        // Smooth wheel input can carry the same phases as a two-finger swipe.
+        let phasedScroll = event.hasPreciseScrollingDeltas && (event.phase != [] || event.momentumPhase != [])
+        if phasedScroll && !settings.mouseWheelCompatibilityEnabled {
             let geometry = currentGeometry()
             guard geometry.canPan else { return }
             let constrained = geometry.constrainedPan(
@@ -1409,7 +1409,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
             onPanChanged?(nextPan)
             return
         }
-        if mouseWheelBehavior == .scroll {
+        if settings.mouseWheelBehavior == .scroll {
             let geometry = currentGeometry()
             guard geometry.displaySize.height > geometry.viewportSize.height else { return }
             // Discrete wheel deltas are in lines; precise devices already supply points.

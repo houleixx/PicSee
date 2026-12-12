@@ -14,6 +14,17 @@ enum MouseWheelBehavior: String, CaseIterable, Sendable {
 
 enum MouseWheelPreference {
     static let defaultsKey = "PicSee.MouseWheelBehavior"
+    private static let compatibilityKey = "PicSee.MouseWheelCompatibilityEnabled"
+
+    static func isCompatibilityEnabled(in defaults: UserDefaults) -> Bool {
+        defaults.bool(forKey: compatibilityKey)
+    }
+
+    static func setCompatibilityEnabled(_ enabled: Bool, in defaults: UserDefaults) {
+        guard enabled != isCompatibilityEnabled(in: defaults) else { return }
+        defaults.set(enabled, forKey: compatibilityKey)
+        ViewerPreferenceChange.post(in: defaults)
+    }
 
     static func behavior(in defaults: UserDefaults = .standard) -> MouseWheelBehavior {
         defaults.string(forKey: defaultsKey).flatMap(MouseWheelBehavior.init(rawValue:)) ?? .zoom

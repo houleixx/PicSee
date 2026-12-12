@@ -49,6 +49,7 @@ struct ViewerPreferencesSnapshot: Equatable {
     var rightMouseCloseGestureEnabled: Bool
     var imageNavigationAnimationEnabled: Bool
     var mouseWheelBehavior: MouseWheelBehavior
+    var mouseWheelCompatibilityEnabled: Bool
     var imageDisplayMode: ImageDisplayMode
     var fullScreenSmallImageMode: FullScreenSmallImageMode
     var maximumSmallImageScale: Double
@@ -70,6 +71,7 @@ struct ViewerPreferencesSnapshot: Equatable {
         rightMouseCloseGestureEnabled = ImageCloseGesturePreference.isEnabled(in: defaults)
         imageNavigationAnimationEnabled = ImageNavigationAnimationPreference.isEnabled(in: defaults)
         mouseWheelBehavior = MouseWheelPreference.behavior(in: defaults)
+        mouseWheelCompatibilityEnabled = MouseWheelPreference.isCompatibilityEnabled(in: defaults)
         imageDisplayMode = ImageDisplayPreference.mode(in: defaults)
         fullScreenSmallImageMode = FullScreenSmallImagePreference.mode(in: defaults)
         maximumSmallImageScale = FullScreenSmallImagePreference.maximumScale(in: defaults)
@@ -153,6 +155,7 @@ final class ViewerPreferences: ObservableObject {
         case \.automaticWindowResizeAnimationEnabled: AutomaticWindowResizeAnimationPreference.setEnabled(value, in: defaults)
         case \.rightMouseCloseGestureEnabled: ImageCloseGesturePreference.setEnabled(value, in: defaults)
         case \.imageNavigationAnimationEnabled: ImageNavigationAnimationPreference.setEnabled(value, in: defaults)
+        case \.mouseWheelCompatibilityEnabled: MouseWheelPreference.setCompatibilityEnabled(value, in: defaults)
         default: preconditionFailure("Unknown viewer preference")
         }
         reload()

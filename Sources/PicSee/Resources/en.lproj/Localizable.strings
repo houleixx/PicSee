@@ -293,7 +293,8 @@
 "打开或切换图片时使用所选方式。适合宽度便于阅读长图，固定窗口时同样适用。" = "Use this view when opening or switching images. Fit to Width makes long images easier to read and also works with fixed windows.";
 "缩放图片" = "Zoom Image";
 "上下滚动" = "Scroll Vertically";
-"选择用滚轮缩放图片，或上下滚动查看图片。触控板手势不受影响。" = "Choose whether the mouse wheel zooms the image or scrolls vertically. Trackpad gestures are unaffected.";
+"若滚轮无法缩放图片，请尝试关闭鼠标软件中的“平滑滚动”。" = "If the wheel doesn’t zoom the image, try turning off smooth scrolling in your mouse software.";
+"图片高度超出窗口时才能上下滚动。请先放大图片，或将长图设为“适合宽度”。" = "You can scroll vertically when the image is taller than the window. Zoom in or choose Fit to Width for tall images.";
 "无法退出全屏，请退出全屏后重试。" = "Couldn’t leave full screen. Exit full screen and try again.";
 "向左旋转 90 度（⌘←）" = "Rotate Left 90° (⌘←)";
 "向右旋转 90 度（⌘→）" = "Rotate Right 90° (⌘→)";
@@ -353,3 +354,4 @@
 "无法计算" = "Unavailable";
 
 "图片信息" = "Image Info";
+"系统未确认默认打开方式更改（%1$@）。" = "The system did not confirm the default app change (%1$@).";

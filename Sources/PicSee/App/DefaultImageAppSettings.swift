@@ -1,18 +1,32 @@
-import CoreServices
+import AppKit
 import Foundation
-import OSLog
+import UniformTypeIdentifiers
 
 struct DefaultImageFormat: Equatable, Identifiable {
     let id: String
     let label: String
     let contentType: String
     let extensions: String
+    let contentTypes: [String]
 
     init(label: String, contentType: String, extensions: String) {
         self.id = contentType
         self.label = label
         self.contentType = contentType
         self.extensions = extensions
+
+        // Resolve one specific image type per extension. Avoid catch-all document handlers.
+        let suffixes = extensions.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        var types = [contentType]
+        for suffix in suffixes {
+            guard let type = UTType(filenameExtension: suffix, conformingTo: .image),
+                  type.isDeclared, !types.contains(type.identifier),
+                  let preferred = type.preferredFilenameExtension, suffixes.contains(preferred),
+                  type.tags[.filenameExtension]?.allSatisfy({ suffixes.contains($0.lowercased()) }) == true
+            else { continue }
+            types.append(type.identifier)
+        }
+        self.contentTypes = types
     }
 }
 
@@ -45,55 +59,75 @@ enum DefaultImageAppSettings {
         !didReceiveOpenRequest && !hasOpenViewer
     }
 
+    @MainActor
     static func apply(
         _ selected: [DefaultImageFormat],
         deselected: [DefaultImageFormat],
         using handler: any DefaultImageAppHandling
-    ) -> DefaultImageAppApplyResult {
+    ) async -> DefaultImageAppApplyResult {
         var completed: [DefaultImageFormat] = []
         var failures: [DefaultImageAppApplyResult.Failure] = []
-        for format in selected {
-            do {
-                if !handler.isDefaultApp(for: format) {
-                    try handler.setDefaultApp(for: format, to: .picSee)
+        var states: [String: AssociationState] = [:]
+        let requests = selected.map { ($0, DefaultImageApp.picSee) } + deselected.map { ($0, DefaultImageApp.preview) }
+        for (format, target) in requests {
+            let before = format.contentTypes.map { handler.defaultApp(for: $0) }
+            let changes = zip(format.contentTypes, before).filter { _, current in
+                target == .picSee ? current != .picSee : current == .picSee
+            }
+            guard !changes.isEmpty else {
+                states[format.id] = AssociationState(before)
+                if target == .picSee { completed.append(format) }
+                continue
+            }
+
+            var errors: [Error] = []
+            // Set specific types before their parent so inheritance cannot hide a change.
+            for (type, _) in changes.reversed() {
+                do {
+                    try await handler.setDefaultApp(for: type, to: target)
+                } catch {
+                    errors.append(error)
                 }
+            }
+            let after = format.contentTypes.map { handler.defaultApp(for: $0) }
+            states[format.id] = AssociationState(after)
+            let mismatches = zip(format.contentTypes, after).compactMap { type, actual in
+                let expected = target == .picSee || changes.contains(where: { $0.0 == type })
+                return expected && actual != target ? type : nil
+            }
+            if !mismatches.isEmpty && errors.isEmpty {
+                errors.append(DefaultImageAppError.unverified(mismatches))
+            }
+            if errors.isEmpty {
                 completed.append(format)
-            } catch {
-                failures.append(.init(format: format, error: error))
+            } else {
+                failures.append(.init(format: format, errors: errors))
             }
         }
-        for format in deselected where handler.isDefaultApp(for: format) {
-            do {
-                try handler.setDefaultApp(for: format, to: .preview)
-                completed.append(format)
-            } catch {
-                failures.append(.init(format: format, error: error))
-            }
-        }
-        return DefaultImageAppApplyResult(completed: completed, failures: failures)
+        return DefaultImageAppApplyResult(completed: completed, failures: failures, states: states)
+    }
+}
+
+enum AssociationState {
+    case none, partial, all
+
+    init(_ apps: [DefaultImageApp]) {
+        if apps.allSatisfy({ $0 == .picSee }) { self = .all }
+        else if apps.contains(.picSee) { self = .partial }
+        else { self = .none }
     }
 }
 
 struct DefaultImageAppApplyResult {
     struct Failure {
         let format: DefaultImageFormat
-        private let fallback: String
-        private let error: Error?
-        var message: String { error.map(L10n.errorDescription) ?? fallback }
-        init(format: DefaultImageFormat, message: String) {
-            self.format = format
-            fallback = message
-            error = nil
-        }
-        init(format: DefaultImageFormat, error: Error) {
-            self.format = format
-            self.error = error
-            fallback = ""
-        }
+        let errors: [Error]
+        var message: String { errors.map(L10n.errorDescription).joined(separator: "\n") }
     }
 
     let completed: [DefaultImageFormat]
     let failures: [Failure]
+    let states: [String: AssociationState]
 
     var statusMessage: String {
         if failures.isEmpty {
@@ -110,19 +144,24 @@ struct DefaultImageAppApplyResult {
 enum DefaultImageApp {
     case picSee
     case preview
+    case other
 }
 
+@MainActor
 protocol DefaultImageAppHandling {
-    func isDefaultApp(for format: DefaultImageFormat) -> Bool
-    func setDefaultApp(for format: DefaultImageFormat, to app: DefaultImageApp) throws
+    func defaultApp(for contentType: String) -> DefaultImageApp
+    func setDefaultApp(for contentType: String, to app: DefaultImageApp) async throws
 }
 
 enum DefaultImageAppError: LocalizedError {
     case missingBundleIdentifier
-    case launchServicesFailed(OSStatus, String)
+    case launchServicesFailed(Int, String)
+    case unverified([String])
 
     var errorDescription: String? {
         switch self {
+        case let .unverified(types):
+            return L10n.text("系统未确认默认打开方式更改（%1$@）。", types.joined(separator: ", "))
         case .missingBundleIdentifier:
             return L10n.text("无法读取当前应用的 Bundle ID。")
         case let .launchServicesFailed(status, contentType):
@@ -133,7 +172,7 @@ enum DefaultImageAppError: LocalizedError {
 
 struct LaunchServicesDefaultImageAppHandler: DefaultImageAppHandling {
     private let bundleIdentifier: String
-    private static let logger = Logger(subsystem: "local.picsee.viewer", category: "DefaultImageApp")
+    private static let previewID = "com.apple.Preview"
 
     init(bundleIdentifier: String? = Bundle.main.bundleIdentifier) throws {
         guard let bundleIdentifier, !bundleIdentifier.isEmpty else {
@@ -142,33 +181,28 @@ struct LaunchServicesDefaultImageAppHandler: DefaultImageAppHandling {
         self.bundleIdentifier = bundleIdentifier
     }
 
-    func isDefaultApp(for format: DefaultImageFormat) -> Bool {
-        guard
-            let handler = LSCopyDefaultRoleHandlerForContentType(
-                format.contentType as CFString,
-                LSRolesMask.all
-            )?.takeRetainedValue() as String?
-        else {
-            return false
-        }
-
-        return handler == bundleIdentifier
+    func defaultApp(for contentType: String) -> DefaultImageApp {
+        guard let type = UTType(contentType),
+              let url = NSWorkspace.shared.urlForApplication(toOpen: type),
+              let id = Bundle(url: url)?.bundleIdentifier else { return .other }
+        if id == bundleIdentifier { return .picSee }
+        return id == Self.previewID ? .preview : .other
     }
 
-    func setDefaultApp(for format: DefaultImageFormat, to app: DefaultImageApp) throws {
-        let targetBundleIdentifier = switch app {
-        case .picSee: bundleIdentifier
-        case .preview: "com.apple.Preview"
+    func setDefaultApp(for contentType: String, to app: DefaultImageApp) async throws {
+        let url: URL?
+        switch app {
+        case .picSee: url = Bundle.main.bundleURL
+        case .preview: url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.previewID)
+        case .other: url = nil
         }
-        let status = LSSetDefaultRoleHandlerForContentType(
-            format.contentType as CFString,
-            LSRolesMask.all,
-            targetBundleIdentifier as CFString
-        )
-
-        guard status == noErr else {
-            Self.logger.error("Setting default viewer failed: type=\(format.contentType, privacy: .public), status=\(status)")
-            throw DefaultImageAppError.launchServicesFailed(status, format.contentType)
+        guard let url, let type = UTType(contentType) else {
+            throw DefaultImageAppError.unverified([contentType])
+        }
+        do {
+            try await NSWorkspace.shared.setDefaultApplication(at: url, toOpen: type)
+        } catch {
+            throw DefaultImageAppError.launchServicesFailed((error as NSError).code, contentType)
         }
     }
 }

@@ -337,7 +337,9 @@ private struct BrowsingSettingsView: View {
                             .id(language.revision)
                             .frame(width: 200)
                         }
-                        Text(L10n.text("选择用滚轮缩放图片，或上下滚动查看图片。触控板手势不受影响。"))
+                        Text(preferences.snapshot.mouseWheelBehavior == .scroll
+                            ? L10n.text("图片高度超出窗口时才能上下滚动。请先放大图片，或将长图设为“适合宽度”。")
+                            : L10n.text("若滚轮无法缩放图片，请尝试关闭鼠标软件中的“平滑滚动”。"))
                             .font(.system(size: 11)).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }

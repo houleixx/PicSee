@@ -14,6 +14,9 @@ final class DefaultImageAppSettingsViewController: NSViewController {
     private let handler: DefaultImageAppHandling
     private let defaults: UserDefaults
     private var checkboxes: [(format: DefaultImageFormat, button: NSButton)] = []
+    private var submittedStates: [String: NSControl.StateValue] = [:]
+    private var hasEdits = false
+    private(set) var applyTask: Task<Void, Never>?
     private var deselectedFormatIDs: Set<String> = []
     private var primaryLabels: [NSTextField] = []
     private var secondaryLabels: [NSTextField] = []
@@ -39,8 +42,35 @@ final class DefaultImageAppSettingsViewController: NSViewController {
     }
 
     func setPageActive(_ isActive: Bool) {
+        if isActive && view.isHidden && !hasEdits { refreshAssociations() }
         view.isHidden = !isActive
         if !isActive { successTip.dismiss() }
+    }
+
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        refreshAssociations()
+    }
+
+    private func refreshAssociations() {
+        guard applyTask == nil else { return }
+        hasEdits = false
+        deselectedFormatIDs.removeAll()
+        let states = checkboxes.map { AssociationState($0.format.contentTypes.map(handler.defaultApp)) }
+        // The old saved selection only indicates that the user has applied settings before.
+        let suggestAll = defaults.object(forKey: Self.selectionDefaultsKey) == nil && states.allSatisfy { $0 == .none }
+        for (checkbox, state) in zip(checkboxes, states) {
+            update(checkbox.button, to: suggestAll ? .all : state)
+        }
+    }
+
+    private func update(_ button: NSButton, to state: AssociationState) {
+        button.allowsMixedState = state == .partial
+        switch state {
+        case .all: button.state = .on
+        case .partial: button.state = .mixed
+        case .none: button.state = .off
+        }
     }
 
     private func buildContentView() -> NSView {
@@ -167,21 +197,13 @@ final class DefaultImageAppSettingsViewController: NSViewController {
         grid.rowSpacing = 2
         grid.columnSpacing = 12
 
-        let selectedFormatIDs: Set<String>
-        if let savedSelection = defaults.stringArray(forKey: Self.selectionDefaultsKey) {
-            selectedFormatIDs = Set(savedSelection)
-        } else {
-            let formats = DefaultImageAppSettings.formats
-            let existingDefaults = formats.filter { handler.isDefaultApp(for: $0) }
-            selectedFormatIDs = Set((existingDefaults.isEmpty ? formats : existingDefaults).map(\.id))
-        }
         let rows = stride(
             from: 0,
             to: DefaultImageAppSettings.formats.count,
             by: Self.formatColumnCount
         ).map { index in
             (0..<Self.formatColumnCount).map {
-                formatCell(at: index + $0, selectedFormatIDs: selectedFormatIDs)
+                formatCell(at: index + $0)
             }
         }
 
@@ -216,7 +238,7 @@ final class DefaultImageAppSettingsViewController: NSViewController {
         return container
     }
 
-    private func formatCell(at index: Int, selectedFormatIDs: Set<String>) -> NSView {
+    private func formatCell(at index: Int) -> NSView {
         guard index < DefaultImageAppSettings.formats.count else {
             return NSView()
         }
@@ -227,7 +249,6 @@ final class DefaultImageAppSettingsViewController: NSViewController {
             target: self,
             action: #selector(formatSelectionChanged(_:))
         )
-        button.state = selectedFormatIDs.contains(format.id) ? .on : .off
         button.controlSize = .small
         button.font = .systemFont(ofSize: 13, weight: .medium)
         button.lineBreakMode = .byTruncatingTail
@@ -430,6 +451,13 @@ final class DefaultImageAppSettingsViewController: NSViewController {
 
     @objc private func formatSelectionChanged(_ sender: NSButton) {
         guard let format = checkboxes.first(where: { $0.button === sender })?.format else { return }
+        // AppKit toggles the checkbox before sending its action.
+        if let submitted = submittedStates[format.id] {
+            sender.state = submitted
+            return
+        }
+        hasEdits = true
+        sender.allowsMixedState = false
         if sender.state == .on {
             deselectedFormatIDs.remove(format.id)
         } else {
@@ -438,20 +466,25 @@ final class DefaultImageAppSettingsViewController: NSViewController {
     }
 
     @objc private func selectAllFormats(_ sender: Any?) {
+        guard applyTask == nil else { return }
+        hasEdits = true
         for checkbox in checkboxes {
-            checkbox.button.state = .on
+            update(checkbox.button, to: .all)
         }
         deselectedFormatIDs.removeAll()
     }
 
     @objc private func clearSelectedFormats(_ sender: Any?) {
-        for checkbox in checkboxes where checkbox.button.state == .on {
-            checkbox.button.state = .off
+        guard applyTask == nil else { return }
+        hasEdits = true
+        for checkbox in checkboxes where checkbox.button.state != .off {
+            update(checkbox.button, to: .none)
             deselectedFormatIDs.insert(checkbox.format.id)
         }
     }
 
     @objc private func applySelectedFormats(_ sender: Any?) {
+        guard applyTask == nil else { return }
         successTip.dismiss()
         let selected = checkboxes.filter { $0.button.state == .on }
         let deselected = checkboxes.filter {
@@ -465,17 +498,29 @@ final class DefaultImageAppSettingsViewController: NSViewController {
             return
         }
 
-        let result = DefaultImageAppSettings.apply(
-            selected.map(\.format), deselected: deselected.map(\.format), using: handler
-        )
-        for checkbox in selected {
-            checkbox.button.state = handler.isDefaultApp(for: checkbox.format) ? .on : .off
+        // Keep the form visually stable while the system updates associations.
+        submittedStates = Dictionary(uniqueKeysWithValues: checkboxes.map { ($0.format.id, $0.button.state) })
+        applyTask = Task {
+            defer {
+                submittedStates.removeAll()
+                applyTask = nil
+            }
+            let result = await DefaultImageAppSettings.apply(
+                selected.map(\.format), deselected: deselected.map(\.format), using: handler
+            )
+            finishApplying(result)
         }
-        deselectedFormatIDs.formIntersection(result.failures.map(\.format.id))
-        let appliedSelection = checkboxes.filter {
-            $0.button.state == .on || deselectedFormatIDs.contains($0.format.id)
-        }.map(\.format.id)
-        defaults.set(appliedSelection, forKey: Self.selectionDefaultsKey)
+    }
+
+    private func finishApplying(_ result: DefaultImageAppApplyResult) {
+        for checkbox in checkboxes {
+            if let state = result.states[checkbox.format.id] {
+                update(checkbox.button, to: state)
+            }
+        }
+        hasEdits = false
+        deselectedFormatIDs.removeAll()
+        defaults.set(checkboxes.filter { $0.button.state == .on }.map(\.format.id), forKey: Self.selectionDefaultsKey)
         if !result.failures.isEmpty {
             Self.makeFailureAlert(for: result).runPicSeeModal()
         } else if let window = view.window, SuccessTipPresenter.canPresent(in: window) {

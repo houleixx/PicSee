@@ -2,8 +2,9 @@ import AppKit
 import Testing
 @testable import PicSee
 
+@MainActor
 struct DefaultImageAppApplyTests {
-    @Test func failureDoesNotPreventLaterFormatsFromBeingSet() throws {
+    @Test func failureDoesNotPreventLaterFormatsFromBeingSet() async throws {
         let png = try format("PNG")
         let dds = try format("DDS")
         let exr = try format("OpenEXR")
@@ -11,7 +12,7 @@ struct DefaultImageAppApplyTests {
         let jxl = try format("JPEG XL")
         let handler = RecordingDefaultHandler(defaults: [png.id], failures: [dds.id: -50])
 
-        let result = DefaultImageAppSettings.apply([png, dds, exr, hdr, jxl], deselected: [], using: handler)
+        let result = await DefaultImageAppSettings.apply([png, dds, exr, hdr, jxl], deselected: [], using: handler)
 
         #expect(handler.attempted == [dds.id, exr.id, hdr.id, jxl.id])
         #expect(result.completed == [png, exr, hdr, jxl])
@@ -21,38 +22,38 @@ struct DefaultImageAppApplyTests {
         #expect(result.statusMessage == L10n.text("已完成 %1$@ 种，%2$@ 种失败。", "4", "1"))
     }
 
-    @Test func successfulBatchUsesFixedConfirmation() throws {
+    @Test func successfulBatchUsesFixedConfirmation() async throws {
         let formats = [try format("DDS"), try format("OpenEXR")]
         let handler = RecordingDefaultHandler(defaults: [formats[0].id])
 
-        let result = DefaultImageAppSettings.apply(formats, deselected: [], using: handler)
+        let result = await DefaultImageAppSettings.apply(formats, deselected: [], using: handler)
 
         #expect(result.completed == formats)
         #expect(result.failures.isEmpty)
         #expect(result.statusMessage == L10n.text("默认打开方式设置完成"))
-        #expect(formats.allSatisfy { handler.isDefaultApp(for: $0) })
+        #expect(formats.allSatisfy { handler.defaultApp(for: $0.id) == .picSee })
     }
 
-    @Test func appliesPreviewOnlyToDeselectedFormatsCurrentlyUsingPicSee() throws {
+    @Test func appliesPreviewOnlyToDeselectedFormatsCurrentlyUsingPicSee() async throws {
         let png = try format("PNG")
         let jpeg = try format("JPEG")
         let gif = try format("GIF")
         let tiff = try format("TIFF")
         let handler = RecordingDefaultHandler(defaults: [png.id, jpeg.id, tiff.id])
 
-        let result = DefaultImageAppSettings.apply([jpeg], deselected: [png, gif], using: handler)
+        let result = await DefaultImageAppSettings.apply([jpeg], deselected: [png, gif], using: handler)
 
         #expect(handler.attempted.isEmpty)
         #expect(handler.previewAttempts == [png.id])
-        #expect(handler.isDefaultApp(for: tiff))
+        #expect(handler.defaultApp(for: tiff.id) == .picSee)
         #expect(result.completed == [jpeg, png])
         #expect(result.failures.isEmpty)
     }
 
-    @Test @MainActor func errorAlertPreservesFormatAndErrorCode() throws {
+    @Test @MainActor func errorAlertPreservesFormatAndErrorCode() async throws {
         let dds = try format("DDS")
         let handler = RecordingDefaultHandler(failures: [dds.id: -50])
-        let result = DefaultImageAppSettings.apply([dds], deselected: [], using: handler)
+        let result = await DefaultImageAppSettings.apply([dds], deselected: [], using: handler)
 
         let alert = DefaultImageAppSettingsViewController.makeFailureAlert(for: result)
 
@@ -60,6 +61,53 @@ struct DefaultImageAppApplyTests {
         #expect(alert.informativeText.contains("DDS"))
         #expect(alert.informativeText.contains("-50"))
         #expect(alert.informativeText.contains(L10n.languageCode == "en" ? "Change All" : "全部更改"))
+    }
+
+    @Test func successfulCallWithoutAssociationChangeFailsVerification() async throws {
+        let webp = try format("WebP")
+        let handler = RecordingDefaultHandler()
+        handler.ignored = [webp.id]
+        let result = await DefaultImageAppSettings.apply([webp], deselected: [], using: handler)
+        #expect(result.completed.isEmpty)
+        #expect(result.failures.map(\.format) == [webp])
+        #expect(result.failureDetails.contains(webp.id))
+        #expect(result.states[webp.id] == AssociationState.none)
+    }
+
+    @Test func failedPreviewRestoreKeepsPicSeeChecked() async throws {
+        let png = try format("PNG")
+        let handler = RecordingDefaultHandler(defaults: [png.id])
+        handler.ignored = [png.id]
+        let result = await DefaultImageAppSettings.apply([], deselected: [png], using: handler)
+        #expect(result.completed.isEmpty)
+        #expect(result.failures.map(\.format) == [png])
+        #expect(result.states[png.id] == .all)
+    }
+
+    @Test func groupedFormatsVerifySubtypesAndOnlyRestoreOwnedTypes() async throws {
+        let photoshop = try format("Photoshop")
+        let psb = "com.adobe.photoshop-large-image"
+        try #require(photoshop.contentTypes.contains(psb))
+        let handler = RecordingDefaultHandler(defaults: [photoshop.id])
+        handler.ignored = [psb]
+        let result = await DefaultImageAppSettings.apply([photoshop], deselected: [], using: handler)
+        #expect(handler.attempted == [psb])
+        #expect(result.states[photoshop.id] == .partial)
+        #expect(result.failureDetails.contains(psb))
+        let cleared = await DefaultImageAppSettings.apply([], deselected: [photoshop], using: handler)
+        #expect(handler.previewAttempts == [photoshop.id])
+        #expect(handler.defaultApp(for: psb) == .other)
+        #expect(cleared.states[photoshop.id] == AssociationState.none)
+        #expect(cleared.failures.isEmpty)
+    }
+
+    @Test func rawResolvesSpecificTypesAndAliasesAreDeduplicated() throws {
+        let raw = try format("RAW")
+        #expect(raw.contentTypes.contains("com.adobe.raw-image"))
+        #expect(raw.contentTypes.contains("com.canon.cr2-raw-image"))
+        #expect(raw.contentTypes.count == 8)
+        let jpeg = try format("JPEG")
+        #expect(jpeg.contentTypes == ["public.jpeg"])
     }
 
     private func format(_ label: String) throws -> DefaultImageFormat {
@@ -78,21 +126,29 @@ final class RecordingDefaultHandler: DefaultImageAppHandling {
         self.failures = failures
     }
 
-    func isDefaultApp(for format: DefaultImageFormat) -> Bool {
-        defaults.contains(format.id)
+    var ignored: Set<String> = []
+    private var preview: Set<String> = []
+
+    func defaultApp(for contentType: String) -> DefaultImageApp {
+        if defaults.contains(contentType) { return .picSee }
+        return preview.contains(contentType) ? .preview : .other
     }
 
-    func setDefaultApp(for format: DefaultImageFormat, to app: DefaultImageApp) throws {
+    func setDefaultApp(for contentType: String, to app: DefaultImageApp) throws {
         switch app {
-        case .picSee: attempted.append(format.id)
-        case .preview: previewAttempts.append(format.id)
+        case .picSee: attempted.append(contentType)
+        case .preview: previewAttempts.append(contentType)
+        case .other: Issue.record("Unexpected target")
         }
-        if let status = failures[format.id] {
-            throw DefaultImageAppError.launchServicesFailed(status, format.contentType)
+        if let status = failures[contentType] {
+            throw DefaultImageAppError.launchServicesFailed(Int(status), contentType)
         }
-        switch app {
-        case .picSee: defaults.insert(format.id)
-        case .preview: defaults.remove(format.id)
+        guard !ignored.contains(contentType) else { return }
+        if app == .picSee {
+            defaults.insert(contentType)
+        } else {
+            defaults.remove(contentType)
+            preview.insert(contentType)
         }
     }
 }

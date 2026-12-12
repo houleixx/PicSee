@@ -172,7 +172,7 @@ PICSEE_SKIP_LOCAL_INSTALL=1 Scripts/build-app.sh
 指定版本号构建：
 
 ```bash
-PICSEE_VERSION=0.2.107 PICSEE_BUILD_NUMBER=107 Scripts/build-app.sh
+PICSEE_VERSION=0.2.108 PICSEE_BUILD_NUMBER=108 Scripts/build-app.sh
 ```
 
 ## 生成 DMG 安装包
@@ -189,15 +189,15 @@ Scripts/build-dmg.sh
 
 构建完成后会得到：
 
-- DMG: `build/dmg/PicSee-0.2.107.dmg`
+- DMG: `build/dmg/PicSee-0.2.108.dmg`
 
 同样可以指定版本号：
 
 ```bash
-PICSEE_VERSION=0.2.107 Scripts/build-dmg.sh
+PICSEE_VERSION=0.2.108 Scripts/build-dmg.sh
 ```
 
-可运行 `bash Tests/build-dmg-tests.sh` 检查打包参数传递，运行 `bash Tests/verify-dmg.sh build/dmg/PicSee-0.2.107.dmg` 挂载并验证实际安装包的应用签名、应用内容与构建产物一致、Applications 链接、背景和图标布局。GitHub Actions 会在公证前执行安装包验证。
+可运行 `bash Tests/build-dmg-tests.sh` 检查打包参数传递，运行 `bash Tests/verify-dmg.sh build/dmg/PicSee-0.2.108.dmg` 挂载并验证实际安装包的应用签名、应用内容与构建产物一致、Applications 链接、背景和图标布局。GitHub Actions 会在公证前执行安装包验证。
 
 ## 使用方式
 
@@ -209,7 +209,8 @@ PICSEE_VERSION=0.2.107 Scripts/build-dmg.sh
 
 - 拖动顶部标题区域：移动窗口
 - 鼠标滚轮默认围绕光标放大 / 缩小图片，可在“设置 → 图片浏览 → 鼠标滚轮”切换为“上下滚动”。滚动模式保持当前比例，仅在图片超出窗口高度时上下移动，到边缘停止，不切换图片；选择会保存并同步到其他看图窗口
-- 触控板捏合：围绕光标放大 / 缩小图片。双指滑动只沿图片超出窗口的方向平移，到边缘停止。整张图都在窗口内时，滑动保持画面原样。触控板手势不受鼠标滚轮设置影响
+- 触控板捏合：围绕光标放大 / 缩小图片。默认情况下，双指滑动只沿图片超出窗口的方向平移，到边缘停止。整张图都在窗口内时，滑动保持画面原样。
+- 如果滚轮无法缩放图片，请尝试关闭鼠标软件中的“平滑滚动”。阅读长图时，可将图片显示方式设为“适合宽度”，再用滚轮上下滚动。
 - 工具栏和键盘缩放：仍围绕视口中心
 - `⌘ + ＋`、`⌘ + =` 或 `⌘↑`：放大图片；`⌘ + －` 或 `⌘↓`：缩小图片，也支持数字小键盘。长按可连续缩放，隐藏工具栏时仍可使用；文字输入、截图编辑及弹窗期间不触发。工具栏缩放按钮的悬停提示中会显示快捷键。
 - 双击图片：在适合窗口状态下进入或退出原生全屏；已缩放或平移时恢复适合窗口
@@ -331,14 +332,14 @@ git push origin master
 再创建版本标签并推送：
 
 ```bash
-git tag v0.2.107
-git push origin v0.2.107
+git tag v0.2.108
+git push origin v0.2.108
 ```
 
 工作流会自动生成：
 
-- Release: `v0.2.107`
-- Asset: `PicSee-0.2.107.dmg`
+- Release: `v0.2.108`
+- Asset: `PicSee-0.2.108.dmg`
 
 ## Release 说明
 

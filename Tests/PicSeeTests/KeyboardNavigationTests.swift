@@ -3,6 +3,15 @@ import XCTest
 @testable import PicSee
 
 final class KeyboardNavigationTests: XCTestCase {
+    func testVideoUsesSpaceForPlaybackAndPreservesNavigationAndEscape() {
+        XCTAssertEqual(KeyboardNavigation.action(for: 49), .quit)
+        XCTAssertEqual(KeyboardNavigation.action(for: 49, videoActive: true), .toggleVideoPause)
+        XCTAssertEqual(KeyboardNavigation.action(for: 123, videoActive: true), .previous)
+        XCTAssertEqual(KeyboardNavigation.action(for: 124, videoActive: true), .next)
+        XCTAssertEqual(KeyboardNavigation.action(for: 53, videoActive: true), .quit)
+        XCTAssertEqual(KeyboardNavigation.action(for: 53, videoActive: true, isFullScreen: true), .exitFullScreen)
+    }
+
     func testPrintableZoomShortcutsFollowKeyboardLayout() {
         XCTAssertEqual(KeyboardNavigation.action(for: 30, modifiers: .command, charactersIgnoringModifiers: "+"), .zoomIn)
         XCTAssertEqual(KeyboardNavigation.action(for: 30, modifiers: [.command, .shift], charactersIgnoringModifiers: "+"), .zoomIn)

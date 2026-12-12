@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import ImageIO
 import XCTest
 @testable import PicSee
@@ -16,6 +17,87 @@ final class ImageViewerViewModelTests: XCTestCase {
         if let temporaryDirectory {
             try? FileManager.default.removeItem(at: temporaryDirectory)
         }
+    }
+
+    @MainActor
+    func testMixedFolderSkipsVideoOnlyDuringSlideshow() async throws {
+        let first = try writePNG(named: "01.png", color: .red)
+        let last = try writePNG(named: "03.png", color: .blue)
+        let clip = temporaryDirectory.appendingPathComponent("02.MOV")
+        try Data().write(to: clip)
+        for ext in ["MP4", "mov", "m4v"] {
+            let url = clip.deletingPathExtension().appendingPathExtension(ext)
+            XCTAssertTrue(FolderImageNavigator.isBrowsableMedia(url))
+            XCTAssertFalse(FolderImageNavigator.isSupportedImage(url))
+        }
+        XCTAssertFalse(FolderImageNavigator.isBrowsableMedia(clip.appendingPathExtension("avi")))
+        let model = ImageViewerViewModel(imageURL: first, readImage: { url in
+            XCTAssertFalse(FolderImageNavigator.isSupportedVideo(url))
+            return await ImageLoadWorker.load(url)
+        }, prefetchImage: { url, _ in
+            XCTAssertFalse(FolderImageNavigator.isSupportedVideo(url))
+            return nil
+        })
+        try await waitUntil { model.isNavigationOrderReady && model.image != nil }
+        model.startSlideshow()
+        model.navigateToNext()
+        try await waitUntil { model.currentURL == last.standardizedFileURL }
+        model.slideshow.stop()
+        model.navigateToPrevious()
+        try await waitUntil { model.isVideo && model.errorMessage != nil }
+        XCTAssertNil(model.image)
+        XCTAssertNil(model.video)
+        XCTAssertEqual(model.titleBarText, "02.MOV")
+        model.navigateToNext()
+        try await waitUntil { model.currentURL == last.standardizedFileURL }
+        XCTAssertNotNil(model.image)
+        XCTAssertNil(model.errorMessage)
+    }
+
+    @MainActor
+    func testMoviePlaybackKeepsWindowFrameAndStopsOnNavigationAndClose() async throws {
+        let first = try writePNG(named: "01.png", color: .red)
+        let clip = temporaryDirectory.appendingPathComponent("02.mov")
+        try await Self.writeMovie(to: clip)
+        let manager = WindowManager(updateChecker: nil, finderOrderProvider: FilenameFolderOrderProvider(), loadingMode: .immediate)
+        manager.openViewer(for: first, presentsWindow: false)
+        let window = try XCTUnwrap(manager.currentWindow)
+        defer { if manager.hasOpenViewer { window.close() } }
+        let model = try XCTUnwrap(manager.currentViewModel)
+        let frame = window.frame
+        model.navigateToNext()
+        let playback = try XCTUnwrap(model.video)
+        try await waitUntil { playback.player.timeControlStatus == .playing }
+        XCTAssertEqual(window.frame, frame)
+        playback.togglePause()
+        XCTAssertEqual(playback.player.timeControlStatus, .paused)
+        playback.togglePause()
+        try await waitUntil { playback.player.timeControlStatus == .playing }
+        model.navigateToPrevious()
+        XCTAssertNil(playback.player.currentItem)
+        XCTAssertNotNil(model.image)
+        model.navigateToNext()
+        let second = try XCTUnwrap(model.video)
+        window.close()
+        XCTAssertNil(second.player.currentItem)
+    }
+
+    private static func writeMovie(to url: URL) async throws {
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 128, AVVideoHeightKey: 64
+        ])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
+        writer.add(input)
+        XCTAssertTrue(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+        var buffer: CVPixelBuffer?
+        CVPixelBufferCreate(nil, 128, 64, kCVPixelFormatType_32BGRA, nil, &buffer)
+        XCTAssertTrue(adaptor.append(try XCTUnwrap(buffer), withPresentationTime: .zero))
+        writer.endSession(atSourceTime: CMTime(seconds: 10, preferredTimescale: 600))
+        input.markAsFinished()
+        await writer.finishWriting()
+        XCTAssertEqual(writer.status, .completed)
     }
 
     @MainActor

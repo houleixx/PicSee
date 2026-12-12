@@ -23,6 +23,23 @@ final class ImageDeletionTests: XCTestCase {
         defaults.removePersistentDomain(forName: defaultsSuite)
     }
 
+    func testVideoDeletionAndUndoPreserveMixedOrder() throws {
+        let photo = try writePNG("01.png")
+        let clip = directory.appendingPathComponent("02.m4v")
+        try Data().write(to: clip)
+        let model = ImageViewerViewModel(loadingMode: .immediate, imageURL: photo, imageTrash: trash)
+        model.navigateToNext()
+        XCTAssertTrue(model.canTrashCurrentImage)
+        model.trashCurrentImage()
+        XCTAssertEqual(model.currentURL, photo.standardizedFileURL)
+        XCTAssertNil(model.video)
+        model.undoDeletion()
+        XCTAssertNotNil(model.video)
+        XCTAssertEqual(model.currentURL, clip.standardizedFileURL)
+        XCTAssertEqual(model.nextURL, photo.standardizedFileURL)
+        model.closeViewer()
+    }
+
     func testConfirmationDefaultsToCancelAndDoesNotDeleteUntilConfirmed() throws {
         let url = try writePNG("确认测试.png")
         let model = ImageViewerViewModel(loadingMode: .immediate, imageURL: url, imageTrash: trash)

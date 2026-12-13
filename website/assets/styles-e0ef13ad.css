@@ -413,7 +413,8 @@ a {
 }
 
 /* ========== System Info ========== */
-.system {
+.system,
+.related {
   padding: clamp(40px, 5vw, 64px) 0;
   border-top: 1px solid var(--border);
 }
@@ -430,7 +431,8 @@ a {
   gap: 8px;
 }
 
-.system-item .label {
+.system-item .label,
+.related-title {
   font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.04em;
@@ -442,6 +444,64 @@ a {
   font-size: 15px;
   font-weight: 500;
   color: var(--ink);
+}
+
+/* ========== Related products ========== */
+.related-title {
+  margin-bottom: 16px;
+}
+
+.related-link {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) 22px;
+  align-items: center;
+  gap: clamp(12px, 2vw, 20px);
+  border-radius: var(--radius-sm);
+}
+
+.related-link strong {
+  display: block;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.4;
+  margin-bottom: 3px;
+}
+
+.related-description {
+  display: block;
+  text-wrap: balance;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.related-link svg {
+  color: var(--muted);
+}
+
+.related-link:focus-visible svg {
+  color: var(--primary);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .related-link:hover svg {
+    color: var(--primary);
+  }
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .related-link img,
+  .related-link svg {
+    transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .related-link:hover img {
+    transform: rotate(-6deg) scale(1.06);
+  }
+
+  .related-link:hover svg {
+    transform: translate(3px, -3px);
+  }
 }
 
 /* ========== Footer ========== */

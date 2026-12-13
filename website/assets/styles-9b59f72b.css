@@ -198,6 +198,12 @@ a {
   padding: clamp(36px, 6.25vw, 64px) 0;
 }
 
+@media (min-width: 1024px) {
+  .hero {
+    padding-top: 70px;
+  }
+}
+
 .hero-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);

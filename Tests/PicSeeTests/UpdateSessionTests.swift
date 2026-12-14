@@ -5,6 +5,22 @@ import XCTest
 
 @MainActor
 final class UpdateSessionTests: XCTestCase {
+    func testAutoHiddenToolbarReservesItsFullSizeForUpdateCard() {
+        _ = NSApplication.shared
+        let size = CGSize(width: 320, height: 38)
+        func measuredSize(_ mode: ToolbarMode, pointerY: CGFloat) -> CGSize {
+            let visible = mode.isVisible(isFullScreen: false, pointerY: pointerY, viewerHeight: 220)
+            return NSHostingView(rootView: ZStack {
+                Color.clear.frame(width: size.width, height: size.height)
+                    .modifier(ViewerToolbarVisibility(mode: mode, isVisible: visible))
+            }).fittingSize
+        }
+
+        XCTAssertEqual(measuredSize(.autoHide, pointerY: 155), size)
+        XCTAssertEqual(measuredSize(.autoHide, pointerY: 156), size)
+        XCTAssertEqual(measuredSize(.hidden, pointerY: 156), .zero)
+    }
+
     func testFailedUpdateCardStaysAboveOverlappingToolbar() async throws {
         _ = NSApplication.shared
         let suite = "PicSee.FailedUpdateLayout.\(UUID())"

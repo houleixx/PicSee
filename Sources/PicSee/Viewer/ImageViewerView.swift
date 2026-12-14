@@ -459,7 +459,7 @@ struct ImageViewerView: View {
                     revealSlideshowControls()
                 }
             }
-        } else if toolbarEffectivelyVisible {
+        } else {
             ImageToolBar(
                 onFitToWindow: viewModel.fitToWindow,
                 onShowHundredPercent: viewModel.showActualSize,
@@ -477,6 +477,7 @@ struct ImageViewerView: View {
                     preferences.set(\.alwaysOnTopEnabled, to: !preferences.snapshot.alwaysOnTopEnabled)
                 }
             )
+            .modifier(ViewerToolbarVisibility(mode: toolbarMode, isVisible: toolbarEffectivelyVisible))
         }
     }
 
@@ -761,6 +762,21 @@ enum PicSeeResourceBundle {
         bundles.append(.module)
         bundles.append(.main)
         return bundles
+    }
+}
+
+struct ViewerToolbarVisibility: ViewModifier {
+    let mode: ToolbarMode
+    let isVisible: Bool
+
+    func body(content: Content) -> some View {
+        // Keep the measured toolbar size stable so hovering can't move the update buttons.
+        if mode != .hidden {
+            content
+                .opacity(isVisible ? 1 : 0)
+                .allowsHitTesting(isVisible)
+                .accessibilityHidden(!isVisible)
+        }
     }
 }
 

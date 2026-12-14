@@ -180,7 +180,7 @@ PICSEE_SKIP_LOCAL_INSTALL=1 Scripts/build-app.sh
 指定版本号构建：
 
 ```bash
-PICSEE_VERSION=0.2.110 PICSEE_BUILD_NUMBER=110 Scripts/build-app.sh
+PICSEE_VERSION=0.2.111 PICSEE_BUILD_NUMBER=111 Scripts/build-app.sh
 ```
 
 ## 生成 DMG 安装包
@@ -197,15 +197,15 @@ Scripts/build-dmg.sh
 
 构建完成后会得到：
 
-- DMG: `build/dmg/PicSee-0.2.110.dmg`
+- DMG: `build/dmg/PicSee-0.2.111.dmg`
 
 同样可以指定版本号：
 
 ```bash
-PICSEE_VERSION=0.2.110 Scripts/build-dmg.sh
+PICSEE_VERSION=0.2.111 Scripts/build-dmg.sh
 ```
 
-可运行 `bash Tests/build-dmg-tests.sh` 检查打包参数传递，运行 `bash Tests/verify-dmg.sh build/dmg/PicSee-0.2.110.dmg` 挂载并验证实际安装包的应用签名、应用内容与构建产物一致、Applications 链接、背景和图标布局。GitHub Actions 会在公证前执行安装包验证。
+可运行 `bash Tests/build-dmg-tests.sh` 检查打包参数传递，运行 `bash Tests/verify-dmg.sh build/dmg/PicSee-0.2.111.dmg` 挂载并验证实际安装包的应用签名、应用内容与构建产物一致、Applications 链接、背景和图标布局。GitHub Actions 会在公证前执行安装包验证。
 
 ## 使用方式
 
@@ -340,14 +340,14 @@ git push origin master
 再创建版本标签并推送：
 
 ```bash
-git tag v0.2.110
-git push origin v0.2.110
+git tag v0.2.111
+git push origin v0.2.111
 ```
 
 工作流会自动生成：
 
-- Release: `v0.2.110`
-- Asset: `PicSee-0.2.110.dmg`
+- Release: `v0.2.111`
+- Asset: `PicSee-0.2.111.dmg`
 
 ## Release 说明
 

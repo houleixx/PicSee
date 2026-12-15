@@ -71,7 +71,7 @@ struct SlideshowControls: View {
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)
-        .buttonStyle(ViewerToolbarButtonStyle(foreground: .white.opacity(0.95)))
+        .buttonStyle(ViewerToolbarButtonStyle.viewer())
         .accessibilityLabel(L10n.text("播放间隔"))
         .accessibilityValue(isReady ? L10n.text("%1$@ 秒", String(describing: slideshow.interval)) : L10n.text("准备中"))
         .help(L10n.text("每张图片的展示时间"))
@@ -88,10 +88,7 @@ struct SlideshowControls: View {
                 .frame(width: ViewerToolbarMetrics.buttonSize, height: ViewerToolbarMetrics.viewerButtonHeight)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(ViewerToolbarButtonStyle(
-            selected: selected,
-            foreground: .white.opacity(0.95)
-        ))
+        .buttonStyle(ViewerToolbarButtonStyle.viewer(selected: selected))
         .accessibilityLabel(label)
         .help(label)
     }

@@ -623,6 +623,7 @@ enum TextRecognitionBackend {
 
 final class CanvasNSView: NSView, NSMenuItemValidation {
     private static let rotationAnimationKey = "PicSee.RotationAnimation"
+    private static let pinMenuIdentifier = NSUserInterfaceItemIdentifier("PicSee.PinMenu")
     private static let themeMenuIdentifier = NSUserInterfaceItemIdentifier("PicSee.ThemeMenu")
 
     private let imageView = NSImageView(frame: .zero)
@@ -932,11 +933,6 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
     private let topLeftResizeRegionSize: CGFloat = 44
     private let bottomRightResizeRegionSize: CGFloat = 20
     private let resizeAvoidancePadding: CGFloat = 4
-    private var minimumWindowSize: NSSize {
-        AutomaticWindowSizePreference.isEnabled(in: defaults) && !fixedWindowEnabled
-            ? WindowPlacement.minimumAutomaticContentSize
-            : NSSize(width: 320, height: 220)
-    }
     private let minimapMaxSize = CGSize(width: 140, height: 100)
     private let minimapPadding: CGFloat = 12
 
@@ -1033,6 +1029,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         window?.acceptsMouseMovedEvents = true
         slideshowWindowObservations.removeAll()
         guard let window else { return }
+        (window as? ViewerWindow)?.resizeCanvas = self
         for name in [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
             NotificationCenter.default.publisher(for: name, object: window)
                 .sink { [weak self] _ in
@@ -1286,7 +1283,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         outgoingTransparencyBackground.frame = bounds
         imageMotionView.layer?.anchorPoint = CGPoint(x: 0.5, y: 0.5)
         imageMotionView.layer?.position = CGPoint(x: bounds.midX, y: bounds.midY)
-        imageView.frame = geometry.unrotatedImageRect
+        imageView.frame = imageDrawingRect(for: geometry)
         imageView.layer?.anchorPoint = CGPoint(x: 0.5, y: 0.5)
         imageView.layer?.position = CGPoint(x: geometry.imageRect.midX, y: geometry.imageRect.midY)
         if let tiles = imageDetailLayer, let source = tiles.source {
@@ -1329,6 +1326,24 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         }
         updateMinimap(geometry: geometry)
         reportDisplayScaleIfNeeded(geometry.pixelDisplayScale)
+    }
+
+    private func imageDrawingRect(for geometry: ImageDisplayGeometry) -> CGRect {
+        let rect = geometry.unrotatedImageRect
+        let size = geometry.displaySize
+        // A following window rounds up to whole points. Cover only those
+        // sub-point gaps, keeping the logical zoom and intentional margins intact.
+        func correction(_ length: CGFloat, viewport: CGFloat, offset: CGFloat) -> CGFloat {
+            guard length > 0, length < viewport, ceil(length) == viewport else { return 1 }
+            return (viewport + min(viewport - length, 2 * abs(offset))) / length
+        }
+        let factor = max(correction(size.width, viewport: bounds.width, offset: geometry.panOffset.width),
+                         correction(size.height, viewport: bounds.height, offset: geometry.panOffset.height))
+        guard factor > 1, zoomResizeScreen != nil else { return rect }
+        let width = rect.width * factor
+        let height = rect.height * factor
+        return CGRect(x: rect.midX - width / 2, y: rect.midY - height / 2,
+                      width: width, height: height)
     }
 
     private func prepareDefaultDisplayLayout() {
@@ -1456,7 +1471,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         let multiplier = exp(abs(delta) * step)
         let factor = delta > 0 ? multiplier : 1 / multiplier
         let anchor = zoomAnchor(for: event)
-        guard let screen = zoomResizeScreen else {
+        guard window?.inLiveResize != true, let screen = zoomResizeScreen else {
             applyZoom(multiplier: factor, anchorPoint: anchor)
             return
         }
@@ -1485,7 +1500,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
             return
         }
         pendingWheelZoom = nil
-        applyZoom(multiplier: pending.factor, anchorPoint: pending.anchor)
+        applyZoom(multiplier: pending.factor, anchorPoint: pending.anchor, isWheelZoom: true)
     }
 
     override func magnify(with event: NSEvent) {
@@ -1516,7 +1531,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         return CGPoint(x: point.x - bounds.minX, y: point.y - bounds.minY)
     }
 
-    private func applyZoom(multiplier: CGFloat, anchorPoint: CGPoint? = nil) {
+    private func applyZoom(multiplier: CGFloat, anchorPoint: CGPoint? = nil, isWheelZoom: Bool = false) {
         alignsImageToTop = false
         let geometry = currentGeometry()
         var adjustment = ImageZoomAdjustment.adjustment(
@@ -1525,7 +1540,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
             anchorPoint: anchorPoint
         )
         if adjustment.zoomScale != geometry.zoomScale,
-           let resized = resizeWindowForZoom(geometry, adjustment: adjustment) {
+           let resized = resizeWindowForZoom(geometry, adjustment: adjustment, isWheelZoom: isWheelZoom) {
             adjustment = resized
         }
         zoomScale = adjustment.zoomScale
@@ -1540,27 +1555,88 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
     private var zoomResizeScreen: NSScreen? {
         guard preferences.snapshot.windowFollowsZoomEnabled, !fixedWindowEnabled,
               image != nil, let window,
-              !window.styleMask.contains(.fullScreen), !window.inLiveResize,
+              !window.styleMask.contains(.fullScreen),
               slideshow?.isFullScreenTransitioning != true,
               (window as? ViewerWindow)?.isNativeFullScreenTransitionActive != true,
               (window as? ViewerWindow)?.isTemporaryDesktopFullScreenActive != true else { return nil }
         return window.screen
     }
 
+    func proportionalResizeSize(from start: NSSize, to proposed: NSSize) -> NSSize? {
+        guard let window, let screen = zoomResizeScreen, windowLongPressEnabled else { return nil }
+        let size = currentGeometry().rotatedImageSize
+        guard size.width > 0, size.height > 0 else { return nil }
+        cancelWheelZoom()
+        // AppKit proposes a frame including the title bar. Constrain only the content.
+        func content(_ frameSize: NSSize) -> NSSize {
+            window.contentRect(forFrameRect: NSRect(origin: .zero, size: frameSize)).size
+        }
+        let requested = content(proposed)
+        let minimum = content(WindowPlacement.minimumWindowSize)
+        let maximum = content(screen.visibleFrame.size)
+        let horizontal = abs(proposed.width - start.width) >= abs(proposed.height - start.height)
+        let lower = max(minimum.width / size.width, minimum.height / size.height)
+        let upper = min(maximum.width / size.width, maximum.height / size.height)
+        // When the image cannot fill even the narrowest (or shortest) legal window,
+        // scale from the visible frame instead of snapping to the screen limit.
+        if lower > upper {
+            let initial = content(start)
+            guard initial.width > 0, initial.height > 0 else { return nil }
+            let factor = horizontal ? requested.width / initial.width : requested.height / initial.height
+            let growth = min(factor, maximum.width / initial.width, maximum.height / initial.height)
+            let target = NSSize(width: max(minimum.width, (initial.width * growth).rounded()),
+                                height: max(minimum.height, (initial.height * growth).rounded()))
+            return window.frameRect(forContentRect: NSRect(origin: .zero, size: target)).size
+        }
+        let desired = horizontal ? requested.width / size.width : requested.height / size.height
+        let scale = min(upper, max(lower, desired))
+        // Round outward without adding a point for floating-point noise (e.g. 440.00000000000006).
+        let target = NSSize(width: max(minimum.width, ceil((size.width * scale).nextDown)),
+                            height: max(minimum.height, ceil((size.height * scale).nextDown)))
+        return window.frameRect(forContentRect: NSRect(origin: .zero, size: target)).size
+    }
+
+    func fitImageToManualResize() {
+        guard let window, zoomResizeScreen != nil, windowLongPressEnabled else { return }
+        let viewport = window.contentRect(forFrameRect: window.frame).size
+        let geometry = currentGeometry(viewportSize: viewport)
+        let size = geometry.rotatedImageSize
+        guard size.width > 0, size.height > 0 else { return }
+        let zoom = min(viewport.width / size.width, viewport.height / size.height) / geometry.fitScale
+        alignsImageToTop = false
+        if zoomScale != zoom {
+            zoomScale = zoom
+            onZoomChanged?(zoom)
+        }
+        if panOffset != .zero {
+            panOffset = .zero
+            onPanChanged?(.zero)
+        }
+    }
+
     private func resizeWindowForZoom(_ geometry: ImageDisplayGeometry,
-                                     adjustment: ImageZoomAdjustment) -> ImageZoomAdjustment? {
-        guard let window, let screen = zoomResizeScreen else { return nil }
+                                     adjustment: ImageZoomAdjustment, isWheelZoom: Bool) -> ImageZoomAdjustment? {
+        guard let window, !window.inLiveResize, let screen = zoomResizeScreen else { return nil }
         let scale = geometry.fitScale * adjustment.zoomScale
         let size = geometry.rotatedImageSize
         let frame = window.frame
         let available = screen.visibleFrame
-        let desiredWidth = ceil(size.width * scale) + (frame.width - bounds.width)
-        let desiredHeight = ceil(size.height * scale) + (frame.height - bounds.height)
-        let width = min(available.width, max(window.minSize.width, desiredWidth))
-        let height = min(available.height, max(window.minSize.height, desiredHeight))
+        // Fit-width and actual-size images can already extend past the viewport.
+        // Don't turn that existing overflow into a sudden window expansion.
+        var content = CGSize(width: size.width * scale, height: size.height * scale)
+        if isWheelZoom {
+            let growth = max(1, adjustment.zoomScale / geometry.zoomScale)
+            content.width = min(content.width, bounds.width * growth)
+            content.height = min(content.height, bounds.height * growth)
+        }
+        let desiredWidth = ceil(content.width) + (frame.width - bounds.width)
+        let desiredHeight = ceil(content.height) + (frame.height - bounds.height)
+        let minimum = WindowPlacement.minimumWindowSize
+        let width = min(available.width, max(minimum.width, desiredWidth))
+        let height = min(available.height, max(minimum.height, desiredHeight))
         guard width != frame.width || height != frame.height else { return nil }
         let centered = NSRect(x: frame.midX - width / 2, y: frame.midY - height / 2, width: width, height: height)
-        let target = WindowResizeGeometry.clamped(centered, to: available, minimumSize: window.minSize)
+        let target = WindowResizeGeometry.clamped(centered, to: available, minimumSize: minimum)
         window.setFrame(target, display: false)
 
         // Fit modes change their base scale with the viewport. Preserve the requested image size.
@@ -1714,14 +1790,24 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
                 width: currentPoint.x - dragStartPoint.x,
                 height: currentPoint.y - dragStartPoint.y
             )
-            let nextFrame = WindowResizeGeometry.frame(
+            var nextFrame = WindowResizeGeometry.frame(
                 from: dragStartWindowFrame,
                 anchor: anchor,
                 delta: delta,
-                minimumSize: minimumWindowSize
+                minimumSize: WindowPlacement.minimumWindowSize
             )
-            window.setFrame(nextFrame, display: true)
-            WindowFramePreference.save(nextFrame)
+            if let size = proportionalResizeSize(from: dragStartWindowFrame.size, to: nextFrame.size) {
+                nextFrame.size = size
+                switch anchor {
+                case .bottomRight: nextFrame.origin.y = dragStartWindowFrame.maxY - size.height
+                case .topLeft: nextFrame.origin.x = dragStartWindowFrame.maxX - size.width
+                }
+                window.setFrame(nextFrame, display: false)
+                fitImageToManualResize()
+            } else {
+                window.setFrame(nextFrame, display: true)
+            }
+            WindowFramePreference.save(window.frame, in: defaults)
         }
     }
 
@@ -1864,13 +1950,18 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         let snapshot = ViewerPreferencesSnapshot(defaults: defaults)
+        if menuItem.action == #selector(toggleAlwaysOnTopForMenu(_:)) {
+            let pinning = (window as? ViewerWindow)?.pinningController
+            menuItem.state = pinning?.isPinned == true ? .on : .off
+            return pinning != nil
+        }
         let toggles: [Selector: Bool] = [
             #selector(toggleTitleBarForMenu(_:)): snapshot.titleBarVisible,
             #selector(toggleMinimapForMenu(_:)): snapshot.minimapEnabled,
             #selector(toggleFileInfoForMenu(_:)): snapshot.fileInfoVisible,
             #selector(toggleImageParametersForMenu(_:)): snapshot.imageParametersVisible,
             #selector(toggleSingleWindowForMenu(_:)): snapshot.singleWindowEnabled,
-            #selector(toggleAlwaysOnTopForMenu(_:)): snapshot.alwaysOnTopEnabled,
+            #selector(toggleGlobalPinForMenu(_:)): snapshot.alwaysOnTopEnabled,
             #selector(toggleFixedWindowForMenu(_:)): snapshot.fixedWindowEnabled
         ]
         if let action = menuItem.action, let enabled = toggles[action] {
@@ -2014,7 +2105,11 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
     }
 
     @objc func toggleAlwaysOnTopForMenu(_ sender: Any?) {
-        WindowPinningPreference.setEnabled(!WindowPinningPreference.isEnabled(in: defaults), in: defaults)
+        (window as? ViewerWindow)?.pinningController?.toggleLocalPin()
+    }
+
+    @objc func toggleGlobalPinForMenu(_ sender: Any?) {
+        preferences.set(\.alwaysOnTopEnabled, to: !WindowPinningPreference.isEnabled(in: defaults))
     }
 
     @objc func toggleSingleWindowForMenu(_ sender: Any?) {
@@ -2233,13 +2328,23 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
             menu.addItem(item)
         }
 
-        if !menu.items.contains(where: { $0.action == #selector(toggleAlwaysOnTopForMenu(_:)) }) {
-            let item = NSMenuItem(title: L10n.text("窗口置顶"), action: #selector(toggleAlwaysOnTopForMenu(_:)), keyEquivalent: "t")
-            item.keyEquivalentModifierMask = [.control, .command]
+        if !menu.items.contains(where: { $0.identifier == Self.pinMenuIdentifier }) {
+            let item = NSMenuItem(title: L10n.text("置顶"), action: nil, keyEquivalent: "")
+            item.identifier = Self.pinMenuIdentifier
             item.image = contextMenuImage("pin")
-            LanguageSettings.bind(item) { $0.title = L10n.text("窗口置顶") }
-            item.target = self
-            item.state = WindowPinningPreference.isEnabled(in: defaults) ? .on : .off
+            LanguageSettings.bind(item) { $0.title = L10n.text("置顶") }
+            let submenu = NSMenu(title: item.title)
+            let local = NSMenuItem(title: L10n.text("当前窗口置顶"), action: #selector(toggleAlwaysOnTopForMenu(_:)), keyEquivalent: "t")
+            local.keyEquivalentModifierMask = [.control, .command]
+            LanguageSettings.bind(local) { $0.title = L10n.text("当前窗口置顶") }
+            let global = NSMenuItem(title: L10n.text("全局置顶"), action: #selector(toggleGlobalPinForMenu(_:)), keyEquivalent: "")
+            LanguageSettings.bind(global) { $0.title = L10n.text("全局置顶") }
+            for option in [local, global] {
+                option.target = self
+                option.isEnabled = validateMenuItem(option)
+                submenu.addItem(option)
+            }
+            item.submenu = submenu
             menu.addItem(item)
         }
 
@@ -2428,10 +2533,10 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
             }, vision: { [weak self] lines in self?.recognizedLines = lines })
     }
 
-    private func currentGeometry(zoom: CGFloat? = nil) -> ImageDisplayGeometry {
+    private func currentGeometry(zoom: CGFloat? = nil, viewportSize: CGSize? = nil) -> ImageDisplayGeometry {
         ImageDisplayGeometry(
             imageSize: imagePixelSize,
-            viewportSize: bounds.size,
+            viewportSize: viewportSize ?? bounds.size,
             zoomScale: zoom ?? zoomScale,
             panOffset: panOffset,
             rotationDegrees: rotationDegrees,

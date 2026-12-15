@@ -6,6 +6,7 @@ struct ImageViewerView: View {
     @ObservedObject private var language = LanguageSettings.shared
     @ObservedObject private var preferences = ViewerPreferences.shared
     @ObservedObject var viewModel: ImageViewerViewModel
+    var pinningController = WindowPinningController()
     let updateChecker: UpdateChecker?
     let onTitleBarVisibilityChanged: (Bool) -> Void
     let onFixedWindowChanged: (Bool) -> Void
@@ -55,6 +56,11 @@ struct ImageViewerView: View {
     }
 
     var body: some View {
+        // NSHostingView propagates its minimum content size to the window during layout.
+        let minimum = NSWindow.contentRect(
+            forFrameRect: NSRect(origin: .zero, size: WindowPlacement.minimumWindowSize),
+            styleMask: ViewerTitleBarPreference.styleMask(titleBarVisible: titleBarVisible)
+        ).size
         ZStack {
             Color(nsColor: .windowBackgroundColor).ignoresSafeArea()
 
@@ -324,6 +330,7 @@ struct ImageViewerView: View {
                 .padding(.top, 56)
             }
         }
+        .frame(minWidth: minimum.width, minHeight: minimum.height)
         .task(id: viewModel.deletionNoticeID) {
             deletionNoticeVisible = viewModel.deletionNoticeID != nil
             guard deletionNoticeVisible else { return }
@@ -472,10 +479,7 @@ struct ImageViewerView: View {
                 onSlideshow: viewModel.startSlideshow,
                 imageParametersVisible: imageParametersVisible,
                 onToggleImageParameters: { setImageParametersVisible(!imageParametersVisible) },
-                isAlwaysOnTop: preferences.snapshot.alwaysOnTopEnabled,
-                onToggleAlwaysOnTop: {
-                    preferences.set(\.alwaysOnTopEnabled, to: !preferences.snapshot.alwaysOnTopEnabled)
-                }
+                pinning: pinningController
             )
             .modifier(ViewerToolbarVisibility(mode: toolbarMode, isVisible: toolbarEffectivelyVisible))
         }
@@ -621,8 +625,7 @@ struct ImageToolBar: View {
     let onSlideshow: () -> Void
     let imageParametersVisible: Bool
     let onToggleImageParameters: () -> Void
-    let isAlwaysOnTop: Bool
-    let onToggleAlwaysOnTop: () -> Void
+    @ObservedObject var pinning: WindowPinningController
 
     var body: some View {
         HStack(spacing: ViewerToolbarMetrics.spacing) {
@@ -646,15 +649,15 @@ struct ImageToolBar: View {
                 }
             }
             .frame(height: ViewerToolbarMetrics.viewerButtonHeight)
-            Button(action: onToggleAlwaysOnTop) {
+            Button(action: pinning.toggleLocalPin) {
                 ViewerToolbarIcon(symbol: .pin)
                     .frame(width: ViewerToolbarMetrics.buttonSize, height: ViewerToolbarMetrics.viewerButtonHeight)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(ViewerToolbarButtonStyle(selected: isAlwaysOnTop, foreground: .white.opacity(0.95)))
-            .accessibilityLabel(L10n.text("窗口置顶"))
-            .accessibilityValue(isAlwaysOnTop ? L10n.text("已开启") : L10n.text("已关闭"))
-            .help(isAlwaysOnTop ? L10n.text("取消置顶（⌃⌘T）") : L10n.text("窗口置顶（⌃⌘T）"))
+            .buttonStyle(ViewerToolbarButtonStyle.viewer(selected: pinning.isPinned))
+            .accessibilityLabel(L10n.text("当前窗口置顶"))
+            .accessibilityValue(pinning.isPinned ? L10n.text("已开启") : L10n.text("已关闭"))
+            .help(pinning.isPinned ? L10n.text("取消当前窗口置顶（⌃⌘T）") : L10n.text("当前窗口置顶（⌃⌘T）"))
             toolbarButton(.play, label: L10n.text("播放幻灯片"), action: onSlideshow)
                 .help(L10n.text("播放当前文件夹中的图片"))
             Button(action: onToggleImageParameters) {
@@ -666,7 +669,7 @@ struct ImageToolBar: View {
                     .frame(width: ViewerToolbarMetrics.buttonSize, height: ViewerToolbarMetrics.viewerButtonHeight)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(ViewerToolbarButtonStyle(selected: imageParametersVisible, foreground: .white.opacity(0.95)))
+            .buttonStyle(ViewerToolbarButtonStyle.viewer(selected: imageParametersVisible))
             .accessibilityLabel(L10n.text("图片信息"))
             .accessibilityValue(imageParametersVisible ? L10n.text("已开启") : L10n.text("已关闭"))
             .help(imageParametersVisible ? L10n.text("关闭图片参数") : L10n.text("显示图片参数"))
@@ -684,7 +687,7 @@ struct ImageToolBar: View {
                 .frame(width: ViewerToolbarMetrics.buttonSize, height: ViewerToolbarMetrics.viewerButtonHeight)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(ViewerToolbarButtonStyle(foreground: .white.opacity(0.95)))
+        .buttonStyle(ViewerToolbarButtonStyle.viewer())
         .accessibilityLabel(label)
     }
 }

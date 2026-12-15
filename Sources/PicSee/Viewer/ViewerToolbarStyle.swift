@@ -187,23 +187,44 @@ struct ViewerToolbarDivider: View {
 }
 
 struct ViewerToolbarButtonStyle: ButtonStyle {
+    enum SelectionStyle { case system, mistBlue }
+
     var selected = false
     var tint: Color?
     var foreground: Color = .primary
-    var selectedTint: Color = .accentColor
+    var selectionStyle: SelectionStyle = .system
     var cornerRadius: CGFloat = 8
     @Environment(\.isEnabled) private var isEnabled
     @State private var hovered = false
+
+    static func viewer(selected: Bool = false) -> Self {
+        Self(selected: selected, foreground: .white.opacity(0.95), selectionStyle: .mistBlue)
+    }
+
+    private var selectedTint: Color {
+        selectionStyle == .mistBlue ? Color(red: 0, green: 122 / 255, blue: 1) : .accentColor
+    }
+
+    private var selectedBackground: Color {
+        guard selectionStyle == .mistBlue else { return .accentColor }
+        return Color(red: 168 / 255, green: 211 / 255, blue: 1)
+    }
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .foregroundStyle(selected ? selectedTint : (tint ?? foreground))
             .background {
-                RoundedRectangle(cornerRadius: cornerRadius)
-                    .fill(backgroundColor(isPressed: configuration.isPressed))
+                let shape = RoundedRectangle(cornerRadius: cornerRadius)
+                let fill = backgroundColor(isPressed: configuration.isPressed)
+                if selected && selectionStyle == .mistBlue {
+                    let glow = Color(red: 206 / 255, green: 232 / 255, blue: 1).opacity(0.08)
+                    shape.fill(fill.shadow(.inner(color: glow, radius: 1, y: 0.5)))
+                } else {
+                    shape.fill(fill)
+                }
             }
             .contentShape(Rectangle())
-            .opacity(isEnabled ? 1 : 0.3)
+            .opacity(isEnabled || (selected && selectionStyle == .mistBlue) ? 1 : 0.3)
             .onHover { hovered = $0 }
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
             .animation(.easeOut(duration: 0.12), value: hovered)
@@ -214,7 +235,10 @@ struct ViewerToolbarButtonStyle: ButtonStyle {
         let pressed = isEnabled && isPressed
         let hovering = isEnabled && hovered
         if selected {
-            return selectedTint.opacity(pressed ? 0.22 : (hovering ? 0.17 : 0.12))
+            if selectionStyle == .mistBlue {
+                return selectedBackground.opacity(pressed ? 0.25 : (hovering ? 0.20 : 0.15))
+            }
+            return selectedBackground.opacity(pressed ? 0.22 : (hovering ? 0.17 : 0.12))
         }
         return foreground.opacity(pressed ? 0.14 : (hovering ? 0.07 : 0))
     }

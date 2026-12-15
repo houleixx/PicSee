@@ -5,6 +5,51 @@ import XCTest
 
 @MainActor
 final class ScreenshotNavigationInteractionTests: XCTestCase {
+    func testToolbarPinOnlyTogglesTheCurrentViewer() throws {
+        let originalToolbar = ViewerOverlayPreference.toolbarMode()
+        let originalGlobal = WindowPinningPreference.isEnabled()
+        let preferences = ViewerPreferences.shared
+        defer {
+            preferences.setToolbarMode(originalToolbar)
+            preferences.set(\.alwaysOnTopEnabled, to: originalGlobal)
+        }
+        preferences.setToolbarMode(.always)
+        preferences.set(\.alwaysOnTopEnabled, to: false)
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Fixtures/ocr-test.png")
+        let manager = WindowManager(updateChecker: nil, finderOrderProvider: FilenameFolderOrderProvider(),
+                                    loadingMode: .immediate)
+        manager.openViewer(for: fixture, presentsWindow: false)
+        let window = try XCTUnwrap(manager.currentWindow as? ViewerWindow)
+        defer { window.close() }
+        window.setContentSize(NSSize(width: 800, height: 600))
+        window.orderFront(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        let host = try XCTUnwrap(window.contentView)
+        let x = host.bounds.midX - ViewerToolbarMetrics.viewerWidth / 2
+            + ViewerToolbarMetrics.viewerHorizontalPadding + ViewerToolbarMetrics.buttonSize / 2
+            + 7 * (ViewerToolbarMetrics.buttonSize + ViewerToolbarMetrics.spacing)
+        let button = CGPoint(x: x, y: 31)
+        func clickPin() throws {
+            try send([(.leftMouseDown, button), (.leftMouseUp, button)], to: window)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        try clickPin()
+        XCTAssertEqual(window.level.rawValue, 50)
+        XCTAssertFalse(WindowPinningPreference.isEnabled())
+        preferences.set(\.alwaysOnTopEnabled, to: true)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        try clickPin()
+        XCTAssertTrue(WindowPinningPreference.isEnabled())
+        XCTAssertEqual(window.level, .normal)
+        try clickPin()
+        XCTAssertEqual(window.level.rawValue, 50)
+        XCTAssertTrue(WindowPinningPreference.isEnabled())
+        preferences.set(\.alwaysOnTopEnabled, to: false)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertEqual(window.level, .normal)
+    }
+
     func testToolbarImageInfoButtonTogglesExistingPreference() throws {
         let originalDetails = ViewerOverlayPreference.isImageParametersVisible()
         let originalToolbar = ViewerOverlayPreference.toolbarMode()

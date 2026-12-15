@@ -413,8 +413,8 @@ private struct BrowsingSettingsView: View {
                     )
                     Divider()
                     preferenceRow(
-                        L10n.text("窗口置顶"),
-                        detail: L10n.text("看图窗口保持在普通窗口上方，切换应用后仍可见。"),
+                        L10n.text("全局置顶"),
+                        detail: L10n.text("默认置顶所有看图窗口。可单独取消当前窗口置顶，切换此开关会重置各窗口的置顶状态。"),
                         keyPath: \.alwaysOnTopEnabled
                     )
                     Divider()
@@ -433,17 +433,17 @@ private struct BrowsingSettingsView: View {
                     Divider()
                     preferenceRow(
                         L10n.text("窗口跟随缩放"),
-                        detail: L10n.text("放大或缩小图片时，窗口大小随之变化。固定窗口或全屏时不可用。"),
+                        detail: L10n.text("缩放图片时窗口随之变化，拖动窗口边缘时保持图片比例。固定窗口或全屏时不可用。"),
                         keyPath: \.windowFollowsZoomEnabled
                     )
                     .disabled(preferences.snapshot.fixedWindowEnabled)
                     Divider()
                     preferenceRow(
                         L10n.text("窗口缩放动画"),
-                        detail: L10n.text("切换图片时，平滑过渡到新的窗口大小。"),
+                        detail: L10n.text("切换图片或视频时，平滑过渡到新的窗口大小。"),
                         keyPath: \.automaticWindowResizeAnimationEnabled
                     )
-                    .disabled(preferences.snapshot.fixedWindowEnabled || !preferences.snapshot.automaticWindowSizeEnabled)
+                    .disabled(preferences.snapshot.fixedWindowEnabled)
                     Divider()
                     preferenceRow(
                         L10n.text("右键手势关闭图片"),

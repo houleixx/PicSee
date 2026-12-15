@@ -3,6 +3,19 @@ import XCTest
 @testable import PicSee
 
 final class WindowPlacementTests: XCTestCase {
+    func testVideoFitsScreenAndKeepsItsPresentationRatio() {
+        let available = NSSize(width: 1440, height: 800)
+        func fitted(_ width: CGFloat, _ height: CGFloat) -> NSSize? {
+            WindowPlacement.videoContentSize(for: NSSize(width: width, height: height),
+                                             in: available)
+        }
+        XCTAssertNil(fitted(0, 0))
+        XCTAssertEqual(fitted(640, 360), NSSize(width: 960, height: 540))
+        XCTAssertEqual(fitted(1920, 1080), NSSize(width: 960, height: 540))
+        XCTAssertEqual(fitted(3840, 2160), NSSize(width: 960, height: 540))
+        XCTAssertEqual(fitted(1080, 1920), NSSize(width: 405, height: 720))
+    }
+
     func testReadingModesDoNotLetLongImageHeightShrinkTheWindowWidth() throws {
         let screen = NSRect(x: 0, y: 24, width: 1440, height: 856)
         let image = NSSize(width: 1279, height: 6826)

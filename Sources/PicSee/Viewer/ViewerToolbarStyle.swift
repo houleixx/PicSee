@@ -238,7 +238,7 @@ struct ViewerToolbarButtonStyle: ButtonStyle {
             if selectionStyle == .mistBlue {
                 return selectedBackground.opacity(pressed ? 0.25 : (hovering ? 0.20 : 0.15))
             }
-            return selectedBackground.opacity(pressed ? 0.22 : (hovering ? 0.17 : 0.12))
+            return selectedBackground.opacity(pressed ? 0.28 : (hovering ? 0.23 : 0.18))
         }
         return foreground.opacity(pressed ? 0.14 : (hovering ? 0.07 : 0))
     }

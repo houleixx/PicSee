@@ -432,6 +432,13 @@ private struct BrowsingSettingsView: View {
                     .disabled(preferences.snapshot.fixedWindowEnabled)
                     Divider()
                     preferenceRow(
+                        L10n.text("窗口跟随缩放"),
+                        detail: L10n.text("放大或缩小图片时，窗口大小随之变化。固定窗口或全屏时不可用。"),
+                        keyPath: \.windowFollowsZoomEnabled
+                    )
+                    .disabled(preferences.snapshot.fixedWindowEnabled)
+                    Divider()
+                    preferenceRow(
                         L10n.text("窗口缩放动画"),
                         detail: L10n.text("切换图片时，平滑过渡到新的窗口大小。"),
                         keyPath: \.automaticWindowResizeAnimationEnabled

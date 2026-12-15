@@ -39,6 +39,8 @@
 "固定窗口大小和位置" = "Remember Window Size and Position";
 "根据图片自动调整窗口大小" = "Resize Window to Fit Image";
 "打开或切换图片时，自动调整窗口大小。固定窗口后不可用。" = "Automatically resize the window when opening or switching images. Unavailable when the window size and position are fixed.";
+"窗口跟随缩放" = "Resize Window with Zoom";
+"放大或缩小图片时，窗口大小随之变化。固定窗口或全屏时不可用。" = "Resize the window as you zoom in or out. Unavailable in full screen or when the window is fixed.";
 "窗口缩放动画" = "Window Resize Animation";
 "切换图片时，平滑过渡到新的窗口大小。" = "Smoothly transition to the new window size when switching images.";
 "记住当前看图窗口的大小和位置，用于之后打开的图片。" = "Save the current viewer window’s size and position for images opened later.";

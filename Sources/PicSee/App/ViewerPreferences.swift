@@ -45,6 +45,7 @@ struct ViewerPreferencesSnapshot: Equatable {
     var singleWindowEnabled: Bool
     var fixedWindowEnabled: Bool
     var automaticWindowSizeEnabled: Bool
+    var windowFollowsZoomEnabled: Bool
     var automaticWindowResizeAnimationEnabled: Bool
     var rightMouseCloseGestureEnabled: Bool
     var imageNavigationAnimationEnabled: Bool
@@ -66,6 +67,7 @@ struct ViewerPreferencesSnapshot: Equatable {
         singleWindowEnabled = SingleWindowPreference.isEnabled(in: defaults)
         fixedWindowEnabled = WindowFramePreference.isFixedEnabled(in: defaults)
         automaticWindowSizeEnabled = AutomaticWindowSizePreference.isEnabled(in: defaults)
+        windowFollowsZoomEnabled = WindowFollowsZoomPreference.isEnabled(in: defaults)
         automaticWindowResizeAnimationEnabled = AutomaticWindowResizeAnimationPreference.isEnabled(in: defaults)
         rightMouseCloseGestureEnabled = ImageCloseGesturePreference.isEnabled(in: defaults)
         imageNavigationAnimationEnabled = ImageNavigationAnimationPreference.isEnabled(in: defaults)
@@ -154,6 +156,7 @@ final class ViewerPreferences: ObservableObject {
         case \.singleWindowEnabled: SingleWindowPreference.setEnabled(value, in: defaults)
         case \.fixedWindowEnabled: WindowFramePreference.setFixedEnabled(value, in: defaults)
         case \.automaticWindowSizeEnabled: AutomaticWindowSizePreference.setEnabled(value, in: defaults)
+        case \.windowFollowsZoomEnabled: WindowFollowsZoomPreference.setEnabled(value, in: defaults)
         case \.automaticWindowResizeAnimationEnabled: AutomaticWindowResizeAnimationPreference.setEnabled(value, in: defaults)
         case \.rightMouseCloseGestureEnabled: ImageCloseGesturePreference.setEnabled(value, in: defaults)
         case \.imageNavigationAnimationEnabled: ImageNavigationAnimationPreference.setEnabled(value, in: defaults)

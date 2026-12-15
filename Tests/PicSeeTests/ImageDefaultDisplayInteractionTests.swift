@@ -4,6 +4,142 @@ import XCTest
 
 @MainActor
 final class ImageDefaultDisplayInteractionTests: XCTestCase {
+    func testWindowFollowsZoomBatchesWheelBurst() async throws {
+        let suite = "PicSee.Zoom.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        WindowFollowsZoomPreference.setEnabled(true, in: defaults)
+        let (window, canvas) = fixture(defaults: defaults)
+        defer { window.close() }
+        window.center()
+        canvas.image = try bitmapImage(width: 1600, height: 1200)
+        canvas.debugCancelTextRecognition()
+        canvas.layoutSubtreeIfNeeded()
+        let event = DefaultDisplayScrollEvent()
+        window.resizeCount = 0
+        for _ in 0..<24 { canvas.scrollWheel(with: event) }
+        try await settle()
+        XCTAssertEqual(window.resizeCount, 1)
+        XCTAssertEqual(canvas.debugGeometry.displaySize.width, 400 * exp(-24 * 0.018), accuracy: 0.01)
+
+        // A wheel event queued just before navigation belongs to the previous image.
+        canvas.scrollWheel(with: event)
+        canvas.image = try bitmapImage(width: 1200, height: 900)
+        canvas.debugCancelTextRecognition()
+        try await settle()
+        XCTAssertEqual(window.resizeCount, 1)
+        XCTAssertEqual(canvas.zoomScale, 1)
+    }
+
+    func testWindowFollowsZoomWithoutChangingDefaultDisplayMode() throws {
+        let suite = "PicSee.Zoom.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = ViewerPreferences(defaults: defaults)
+        XCTAssertFalse(preferences.snapshot.windowFollowsZoomEnabled)
+        preferences.set(\.windowFollowsZoomEnabled, to: true)
+        XCTAssertTrue(ViewerPreferences(defaults: defaults).snapshot.windowFollowsZoomEnabled)
+        for mode in ImageDisplayMode.allCases {
+            let (window, canvas) = fixture(defaults: defaults)
+            defer { window.close() }
+            window.center()
+            window.testScale = 2
+            canvas.displayMode = mode
+            canvas.image = try bitmapImage(width: 800, height: 600)
+            canvas.debugCancelTextRecognition()
+            canvas.layoutSubtreeIfNeeded()
+            let start = window.frame
+            canvas.applyToolbarZoom(request: .init(id: 1, multiplier: 1.25))
+            XCTAssertEqual(window.frame.size, CGSize(width: 500, height: 375))
+            XCTAssertEqual(window.frame.midX, start.midX, accuracy: 1)
+            XCTAssertEqual(window.frame.midY, start.midY, accuracy: 1)
+            XCTAssertEqual(canvas.debugGeometry.displaySize.width, 500, accuracy: 0.01)
+            canvas.applyToolbarZoom(request: .init(id: 2, multiplier: 0.8))
+            XCTAssertEqual(window.frame.size, start.size)
+            XCTAssertEqual(canvas.debugGeometry.displaySize.width, 400, accuracy: 0.01)
+            XCTAssertEqual(canvas.displayMode, mode)
+        }
+    }
+
+    func testWindowFollowsZoomRespectsFixedFullScreenAndSizeLimits() throws {
+        let suite = "PicSee.Zoom.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        WindowFollowsZoomPreference.setEnabled(true, in: defaults)
+        let (window, canvas) = fixture(defaults: defaults)
+        defer { window.close() }
+        window.center()
+        window.minSize = CGSize(width: 320, height: 220)
+        canvas.image = try bitmapImage(width: 800, height: 600)
+        canvas.debugCancelTextRecognition()
+        let start = window.frame
+        canvas.fixedWindowEnabled = true
+        canvas.applyToolbarZoom(request: .init(id: 1, multiplier: 2))
+        XCTAssertEqual(window.frame, start)
+        canvas.fixedWindowEnabled = false
+        window.testFullScreen = true
+        canvas.applyToolbarZoom(request: .init(id: 2, multiplier: 0.5))
+        XCTAssertEqual(window.frame, start)
+        window.testFullScreen = false
+        canvas.applyToolbarZoom(request: .init(id: 3, multiplier: 0.5))
+        XCTAssertEqual(window.frame.size, window.minSize)
+        XCTAssertEqual(canvas.debugGeometry.displaySize.width, 200, accuracy: 0.01)
+        let screen = try XCTUnwrap(window.screen)
+        canvas.applyToolbarZoom(request: .init(id: 4, multiplier: 30))
+        XCTAssertTrue(screen.visibleFrame.contains(window.frame))
+        XCTAssertTrue(canvas.debugGeometry.canPan)
+        let scale = canvas.debugGeometry.displayScale
+        canvas.applyToolbarZoom(request: .init(id: 5, multiplier: 1.2))
+        XCTAssertGreaterThan(canvas.debugGeometry.displayScale, scale)
+    }
+
+    func testWindowFollowsZoomInHostedViewerWithTitleBar() async throws {
+        let defaults = UserDefaults.standard
+        let settings: [String: Any] = [
+            ViewerTitleBarPreference.defaultsKey: true,
+            ImageDisplayPreference.defaultsKey: ImageDisplayMode.fitWidth.rawValue,
+            AutomaticWindowSizePreference.defaultsKey: false,
+            WindowFollowsZoomPreference.defaultsKey: false,
+            "PicSee.FixedWindowFrameEnabled": false
+        ]
+        let originals = (Array(settings.keys) + [WindowFramePreference.defaultsKey]).map { ($0, defaults.object(forKey: $0)) }
+        defer {
+            for (key, value) in originals { defaults.set(value, forKey: key) }
+            ViewerPreferences.shared.reload()
+        }
+        for (key, value) in settings { defaults.set(value, forKey: key) }
+        ViewerPreferences.shared.reload()
+        let image = try bitmapImage(width: 1600, height: 1200)
+        let bitmap = try XCTUnwrap(image.representations.first as? NSBitmapImageRep)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("zoom-\(UUID()).png")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: url)
+        let manager = WindowManager(updateChecker: nil, finderOrderProvider: FilenameFolderOrderProvider(),
+                                    loadingMode: .immediate)
+        manager.openViewer(for: url, presentsWindow: false)
+        let window = try XCTUnwrap(manager.currentWindow)
+        defer { window.close() }
+        let model = try XCTUnwrap(manager.currentViewModel)
+        window.setContentSize(NSSize(width: 500, height: 375))
+        window.center()
+        try await settle()
+        let canvas = try XCTUnwrap(findCanvas(window.contentView))
+        canvas.debugCancelTextRecognition()
+        let start = window.frame
+        model.zoomIn()
+        try await settle()
+        XCTAssertEqual(window.frame, start)
+        XCTAssertEqual(canvas.debugGeometry.displaySize.width, 625, accuracy: 0.01)
+        ViewerPreferences.shared.set(\.windowFollowsZoomEnabled, to: true)
+        model.zoomOut()
+        try await settle()
+        model.zoomOut()
+        try await settle()
+        XCTAssertEqual(canvas.bounds.size, CGSize(width: 400, height: 300))
+        XCTAssertEqual(canvas.debugGeometry.displaySize.width, 400, accuracy: 0.01)
+        XCTAssertEqual(model.displayMode, .fitWidth)
+    }
+
     func testTitleBarToggleKeepsFittedImageFillingViewer() async throws {
         let defaults = UserDefaults.standard
         let settings: [String: Any] = [
@@ -437,6 +573,11 @@ final class ImageDefaultDisplayInteractionTests: XCTestCase {
 
 @MainActor
 private final class DefaultDisplayTestWindow: NSWindow {
+    var resizeCount = 0
+    override func setFrame(_ frameRect: NSRect, display flag: Bool) {
+        if frameRect.size != frame.size { resizeCount += 1 }
+        super.setFrame(frameRect, display: flag)
+    }
     var testScale: CGFloat = 1
     var testFullScreen = false
     override var backingScaleFactor: CGFloat { testScale }

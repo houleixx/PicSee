@@ -701,6 +701,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
     var defaultDisplayRequestID = 0 {
         didSet {
             guard oldValue != defaultDisplayRequestID else { return }
+            cancelWheelZoom()
             alignsImageToTop = displayMode.startsOverflowAtTop
             needsLayout = true
         }
@@ -708,6 +709,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
     var displayMode: ImageDisplayMode = .fitWindow {
         didSet {
             guard oldValue != displayMode else { return }
+            cancelWheelZoom()
             alignsImageToTop = displayMode.startsOverflowAtTop
             needsLayout = true
         }
@@ -717,6 +719,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         didSet {
             let imageChanged = oldValue !== image
             if imageChanged {
+                cancelWheelZoom()
                 cancelImageDragCandidate()
                 cancelCloseGesture()
                 prepareImageTransition()
@@ -1019,6 +1022,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        cancelWheelZoom()
         needsLayout = true
         if let closeGestureMonitor { NSEvent.removeMonitor(closeGestureMonitor) }
         closeGestureMonitor = nil
@@ -1450,7 +1454,38 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         guard delta != 0 else { return }
         let step: CGFloat = event.hasPreciseScrollingDeltas ? 0.0018 : 0.018
         let multiplier = exp(abs(delta) * step)
-        applyZoom(multiplier: delta > 0 ? multiplier : 1 / multiplier, anchorPoint: zoomAnchor(for: event))
+        let factor = delta > 0 ? multiplier : 1 / multiplier
+        let anchor = zoomAnchor(for: event)
+        guard let screen = zoomResizeScreen else {
+            applyZoom(multiplier: factor, anchorPoint: anchor)
+            return
+        }
+
+        // Multiple wheel events can arrive before the next screen refresh.
+        pendingWheelZoom = ((pendingWheelZoom?.factor ?? 1) * factor, anchor)
+        if wheelDisplayLink == nil {
+            let link = screen.displayLink(target: self, selector: #selector(displayWheelZoom))
+            wheelDisplayLink = link
+            link.add(to: .main, forMode: .common)
+        }
+    }
+
+    private var pendingWheelZoom: (factor: CGFloat, anchor: CGPoint?)?
+    private var wheelDisplayLink: CADisplayLink?
+
+    private func cancelWheelZoom() {
+        pendingWheelZoom = nil
+        wheelDisplayLink?.invalidate()
+        wheelDisplayLink = nil
+    }
+
+    @objc private func displayWheelZoom() {
+        guard let pending = pendingWheelZoom else {
+            cancelWheelZoom()
+            return
+        }
+        pendingWheelZoom = nil
+        applyZoom(multiplier: pending.factor, anchorPoint: pending.anchor)
     }
 
     override func magnify(with event: NSEvent) {
@@ -1467,8 +1502,11 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         let velocity = imageMotionView.layer?.animation(forKey: Self.transformAnimationKey) != nil
             ? transformMotion?.zoomVelocity(at: visual.zoomScale) ?? 0 : 0
         cancelNavigationAnimation()
+        let previousSize = bounds.size
         applyZoom(multiplier: request.multiplier)
-        animateTransform(from: visual, duration: 0.18, timing: .easeInEaseOut, initialZoomVelocity: velocity)
+        if bounds.size == previousSize {
+            animateTransform(from: visual, duration: 0.18, timing: .easeInEaseOut, initialZoomVelocity: velocity)
+        }
         onZoomRequestHandled?(request.id)
     }
 
@@ -1481,11 +1519,15 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
     private func applyZoom(multiplier: CGFloat, anchorPoint: CGPoint? = nil) {
         alignsImageToTop = false
         let geometry = currentGeometry()
-        let adjustment = ImageZoomAdjustment.adjustment(
+        var adjustment = ImageZoomAdjustment.adjustment(
             from: geometry,
             multiplier: multiplier,
             anchorPoint: anchorPoint
         )
+        if adjustment.zoomScale != geometry.zoomScale,
+           let resized = resizeWindowForZoom(geometry, adjustment: adjustment) {
+            adjustment = resized
+        }
         zoomScale = adjustment.zoomScale
         panOffset = adjustment.panOffset
         onZoomChanged?(adjustment.zoomScale)
@@ -1493,6 +1535,38 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         if backend == .vision {
             updateSelectionOverlay()
         }
+    }
+
+    private var zoomResizeScreen: NSScreen? {
+        guard preferences.snapshot.windowFollowsZoomEnabled, !fixedWindowEnabled,
+              image != nil, let window,
+              !window.styleMask.contains(.fullScreen), !window.inLiveResize,
+              slideshow?.isFullScreenTransitioning != true,
+              (window as? ViewerWindow)?.isNativeFullScreenTransitionActive != true,
+              (window as? ViewerWindow)?.isTemporaryDesktopFullScreenActive != true else { return nil }
+        return window.screen
+    }
+
+    private func resizeWindowForZoom(_ geometry: ImageDisplayGeometry,
+                                     adjustment: ImageZoomAdjustment) -> ImageZoomAdjustment? {
+        guard let window, let screen = zoomResizeScreen else { return nil }
+        let scale = geometry.fitScale * adjustment.zoomScale
+        let size = geometry.rotatedImageSize
+        let frame = window.frame
+        let available = screen.visibleFrame
+        let desiredWidth = ceil(size.width * scale) + (frame.width - bounds.width)
+        let desiredHeight = ceil(size.height * scale) + (frame.height - bounds.height)
+        let width = min(available.width, max(window.minSize.width, desiredWidth))
+        let height = min(available.height, max(window.minSize.height, desiredHeight))
+        guard width != frame.width || height != frame.height else { return nil }
+        let centered = NSRect(x: frame.midX - width / 2, y: frame.midY - height / 2, width: width, height: height)
+        let target = WindowResizeGeometry.clamped(centered, to: available, minimumSize: window.minSize)
+        window.setFrame(target, display: false)
+
+        // Fit modes change their base scale with the viewport. Preserve the requested image size.
+        let zoom = scale / currentGeometry().fitScale
+        let resized = currentGeometry(zoom: zoom)
+        return ImageZoomAdjustment(zoomScale: zoom, panOffset: resized.constrainedPan(adjustment.panOffset))
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -2354,11 +2428,11 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
             }, vision: { [weak self] lines in self?.recognizedLines = lines })
     }
 
-    private func currentGeometry() -> ImageDisplayGeometry {
+    private func currentGeometry(zoom: CGFloat? = nil) -> ImageDisplayGeometry {
         ImageDisplayGeometry(
             imageSize: imagePixelSize,
             viewportSize: bounds.size,
-            zoomScale: zoomScale,
+            zoomScale: zoom ?? zoomScale,
             panOffset: panOffset,
             rotationDegrees: rotationDegrees,
             backingScaleFactor: window?.backingScaleFactor ?? 1,

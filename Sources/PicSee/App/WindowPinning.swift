@@ -1,7 +1,7 @@
 import AppKit
 import Combine
 
-/// One persisted preference shared by every viewer process and both UI entry points.
+/// Only global pinning is persisted and shared across viewer processes.
 enum WindowPinningPreference {
     static let defaultsKey = "PicSee.WindowAlwaysOnTop"
 
@@ -18,35 +18,55 @@ enum WindowPinningPreference {
 
 /// Changes stacking only: never activates the app, grabs focus, or changes Spaces.
 @MainActor
-final class WindowPinningController {
+final class WindowPinningController: ObservableObject {
     enum Role { case viewer, settings }
 
     // Stay above common floating panels, with room for our settings and sheets.
     private static let pinnedLevel = NSWindow.Level(rawValue: 50)
 
+    private static let localPinChanged = Notification.Name("PicSee.LocalPinChanged")
+    private static var hasLocalPin: Bool {
+        NSApp.windows.contains { ($0 as? ViewerWindow)?.pinningController?.isLocallyPinned == true }
+    }
+
     static func prepareModalWindow(_ window: NSWindow, preferences: ViewerPreferences = .shared) {
-        guard preferences.snapshot.alwaysOnTopEnabled else { return }
+        guard preferences.snapshot.alwaysOnTopEnabled || hasLocalPin else { return }
         window.level = NSWindow.Level(rawValue: max(window.level.rawValue, pinnedLevel.rawValue + 2))
     }
 
     private weak var window: NSWindow?
     private let role: Role
-    private var enabled: Bool
+    @Published private var isGloballyPinned: Bool
+    // nil follows the global setting. An explicit false unpins just this viewer.
+    @Published private var localOverride: Bool?
+    var isLocallyPinned: Bool { localOverride == true }
+    var isPinned: Bool { localOverride ?? isGloballyPinned }
     private var isFullScreenActive = false
     private var observations = Set<AnyCancellable>()
     private weak var trackedSheet: NSWindow?
     private var originalSheetLevel: NSWindow.Level?
 
-    init(window: NSWindow, role: Role = .viewer, preferences: ViewerPreferences = .shared) {
+    init(window: NSWindow? = nil, role: Role = .viewer, preferences: ViewerPreferences = .shared) {
         self.window = window
         self.role = role
-        self.enabled = preferences.snapshot.alwaysOnTopEnabled
+        self.isGloballyPinned = preferences.snapshot.alwaysOnTopEnabled
+        guard let window else { return }
         preferences.$snapshot.map(\.alwaysOnTopEnabled).removeDuplicates()
             .sink { [weak self] enabled in
-                self?.enabled = enabled
-                self?.apply()
+                guard let self else { return }
+                self.isGloballyPinned = enabled
+                self.setLocalOverride(nil)
             }
             .store(in: &observations)
+        if role == .settings {
+            NotificationCenter.default.publisher(for: Self.localPinChanged)
+                .sink { [weak self] _ in self?.apply() }
+                .store(in: &observations)
+        } else {
+            NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: window)
+                .sink { [weak self] _ in self?.setLocalOverride(nil) }
+                .store(in: &observations)
+        }
         for name in [NSWindow.willBeginSheetNotification, NSWindow.didEndSheetNotification] {
             NotificationCenter.default.publisher(for: name, object: window)
                 .sink { [weak self] _ in
@@ -57,6 +77,18 @@ final class WindowPinningController {
         }
     }
 
+    func toggleLocalPin() {
+        guard role == .viewer else { return }
+        setLocalOverride(localOverride == nil ? !isGloballyPinned : nil)
+    }
+
+    private func setLocalOverride(_ value: Bool?) {
+        let changed = localOverride != value
+        if changed { localOverride = value }
+        apply()
+        if changed { NotificationCenter.default.post(name: Self.localPinChanged, object: self) }
+    }
+
     func setFullScreenActive(_ active: Bool) {
         isFullScreenActive = active
         apply()
@@ -64,6 +96,7 @@ final class WindowPinningController {
 
     func apply() {
         guard let window else { return }
+        let enabled = isPinned || (role == .settings && Self.hasLocalPin)
         let pinned = enabled && !isFullScreenActive && !window.styleMask.contains(.fullScreen)
         let level: NSWindow.Level = pinned
             ? (role == .viewer ? Self.pinnedLevel : NSWindow.Level(rawValue: Self.pinnedLevel.rawValue + 1))

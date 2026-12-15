@@ -198,7 +198,7 @@ final class AppMenuTests: XCTestCase {
         XCTAssertTrue(menu.items.filter { !$0.isSeparatorItem }.allSatisfy { $0.image != nil })
         let index = menu.items.firstIndex { $0.title == L10n.text("显示选项") }!
         XCTAssertEqual(Array(menu.items[(index + 1)...(index + 4)]).map(\.title),
-                       ["单窗口看图", "窗口置顶", "固定窗口大小和位置", "主题"].map { L10n.text($0) })
+                       ["单窗口看图", "置顶", "固定窗口大小和位置", "主题"].map { L10n.text($0) })
     }
 
     func testLiveTextActionsKeepTheirTargetsAndGainAlignedIcons() {

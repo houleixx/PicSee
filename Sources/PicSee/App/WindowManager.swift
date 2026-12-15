@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import Combine
 import ObjectiveC
 import SwiftUI
@@ -6,6 +7,7 @@ import SwiftUI
 final class ViewerWindow: NSWindow {
     static let didFailToExitFullScreenNotification = Notification.Name("PicSee.WindowDidFailToExitFullScreen")
     var pinningController: WindowPinningController?
+    weak var resizeCanvas: CanvasNSView?
     var automaticImageResizeTarget: NSRect?
     private struct NativeFullScreenSnapshot {
         let styleMask: NSWindow.StyleMask
@@ -177,6 +179,9 @@ final class WindowManager {
     private var initialImageObserver: AnyCancellable?
     private var initialImageFailureObserver: AnyCancellable?
     private var automaticImageObserver: AnyCancellable?
+    private var automaticVideoObserver: AnyCancellable?
+    private var frameBeforeVideo: NSRect?
+    private var sizingNavigationObserver: AnyCancellable?
     private var automaticSizePreferenceObserver: AnyCancellable?
     private var automaticDisplayModeObserver: AnyCancellable?
     private var fileAccessObserver: AnyCancellable?
@@ -188,7 +193,6 @@ final class WindowManager {
     private var keyEventMonitor: Any?
     private let finderOrderProvider: (any FinderFolderOrderProviding)?
     private let deletionConfirmation = ImageDeletionConfirmation()
-    private let minimumWindowSize = NSSize(width: 320, height: 220)
     private var automaticSizingPausedByUser = false
     private var hasPresentedInitialImage = false
     private var automaticResizeRevision = 0
@@ -373,8 +377,11 @@ final class WindowManager {
             backing: .buffered,
             defer: false
         )
+        let pinningController = WindowPinningController(window: window)
+        window.pinningController = pinningController
         let rootView = ImageViewerView(
             viewModel: viewModel,
+            pinningController: pinningController,
             updateChecker: updateChecker,
             onTitleBarVisibilityChanged: { [weak self, weak window, weak viewModel] visible in
                 guard let self, let window else { return }
@@ -385,10 +392,11 @@ final class WindowManager {
             },
             onFixedWindowChanged: { [weak self, weak window] fixed in
                 guard let self, let window else { return }
+                if fixed { self.frameBeforeVideo = nil }
                 self.applyFixedWindowState(fixed, to: window)
-                if !fixed, let image = self.currentViewModel?.image {
+                if !fixed {
                     self.automaticSizingPausedByUser = false
-                    self.resizeWindowToImage(image, in: window)
+                    self.resizeWindowToCurrentMedia(window)
                 }
             },
             onRequestDeletion: { [weak self, weak window, weak viewModel] in
@@ -405,7 +413,6 @@ final class WindowManager {
         )
         let hostingController = NSHostingController(rootView: rootView)
 
-        window.pinningController = WindowPinningController(window: window)
         currentWindow = window
         currentViewModel = viewModel
         automaticSizingPausedByUser = false
@@ -439,19 +446,17 @@ final class WindowManager {
             }
         }
         window.hasShadow = titleBarVisible
-        window.minSize = minimumWindowSize
         window.contentViewController = hostingController
         window.setFrame(initialWindowFrame, display: false)
         LanguageSettings.bind(window) { _ in updateTitle() }
         applyFixedWindowState(WindowFramePreference.isFixedEnabled(), to: window)
         automaticSizePreferenceObserver = ViewerPreferences.shared.$snapshot
             .map(\.automaticWindowSizeEnabled).removeDuplicates().dropFirst()
-            .sink { [weak self, weak window, weak viewModel] enabled in
-                guard let self, let window, let viewModel else { return }
-                self.applyFixedWindowState(WindowFramePreference.isFixedEnabled(), to: window)
-                if enabled, let image = viewModel.image {
+            .sink { [weak self, weak window] enabled in
+                guard let self, let window else { return }
+                if enabled, self.currentViewModel?.image != nil {
                     self.automaticSizingPausedByUser = false
-                    self.resizeWindowToImage(image, in: window)
+                    self.resizeWindowToCurrentMedia(window)
                 }
             }
         automaticDisplayModeObserver = ViewerPreferences.shared.$snapshot
@@ -459,10 +464,30 @@ final class WindowManager {
             .sink { [weak self, weak window] _ in
                 DispatchQueue.main.async { [weak self, weak window] in
                     guard let self, let window, self.currentWindow === window,
-                          let image = self.currentViewModel?.image else { return }
+                          self.currentViewModel?.image != nil else { return }
                     self.automaticSizingPausedByUser = false
-                    self.resizeWindowToImage(image, in: window)
+                    self.resizeWindowToCurrentMedia(window)
                 }
+            }
+        // A manual frame belongs to one file. Reloads of that file should keep it.
+        sizingNavigationObserver = viewModel.$currentURL.removeDuplicates().dropFirst()
+            .sink { [weak self] _ in self?.automaticSizingPausedByUser = false }
+        // The player reports the display orientation after loading the track. Cancel
+        // the previous item's observation even when navigation lands on a photo.
+        automaticVideoObserver = viewModel.$video
+            .map { playback -> AnyPublisher<CGSize, Never> in
+                guard let item = playback?.player.currentItem else { return Empty().eraseToAnyPublisher() }
+                return item.publisher(for: \.presentationSize)
+                    .filter { $0.width > 0 && $0.height > 0 }
+                    .first()
+                    .receive(on: DispatchQueue.main)
+                    .eraseToAnyPublisher()
+            }
+            .switchToLatest()
+            .sink { [weak self, weak window] _ in
+                guard let self, let window, self.currentWindow === window,
+                      self.currentViewModel?.video != nil else { return }
+                self.resizeWindowToCurrentMedia(window)
             }
         automaticImageObserver = viewModel.$image.compactMap { $0 }
             .sink { [weak self, weak window, weak viewModel] image in
@@ -473,7 +498,7 @@ final class WindowManager {
                 DispatchQueue.main.async { [weak self, weak window] in
                     guard let self, let window, self.currentWindow === window else { return }
                     if self.currentViewModel?.image === image {
-                        self.resizeWindowToImage(image, in: window, animate: shouldAnimate)
+                        self.resizeWindowToCurrentMedia(window, animate: shouldAnimate)
                     }
                     if deferInitialPresentation && !window.isVisible {
                         if presentsWindow { self.bringViewerToFront(window) }
@@ -532,7 +557,7 @@ final class WindowManager {
                       self.currentViewModel?.slideshow.isFullScreenTransitioning != true,
                       !window.styleMask.contains(.fullScreen),
                       !WindowFramePreference.isFixedEnabled(),
-                      AutomaticWindowSizePreference.isEnabled() else { return }
+                      self.currentViewModel?.video != nil || AutomaticWindowSizePreference.isEnabled() else { return }
                 self.automaticSizingPausedByUser = true
             },
             onWindowResized: { [weak self, weak window] in
@@ -544,7 +569,7 @@ final class WindowManager {
                       NSApp.currentEvent?.type == .leftMouseDragged,
                       !window.styleMask.contains(.fullScreen),
                       !WindowFramePreference.isFixedEnabled(),
-                      AutomaticWindowSizePreference.isEnabled() else { return }
+                      self.currentViewModel?.video != nil || AutomaticWindowSizePreference.isEnabled() else { return }
                 self.automaticSizingPausedByUser = true
             },
             onWindowMoved: { [weak self, weak window] in
@@ -554,7 +579,7 @@ final class WindowManager {
                       self.currentViewModel?.slideshow.isFullScreenTransitioning != true,
                       !window.styleMask.contains(.fullScreen),
                       !WindowFramePreference.isFixedEnabled(),
-                      AutomaticWindowSizePreference.isEnabled() else { return }
+                      self.currentViewModel?.video != nil || AutomaticWindowSizePreference.isEnabled() else { return }
                 self.automaticSizingPausedByUser = true
             },
             onClose: { [weak self, weak window, weak viewModel] in
@@ -567,6 +592,9 @@ final class WindowManager {
                 self?.initialImageObserver = nil
                 self?.initialImageFailureObserver = nil
                 self?.automaticImageObserver = nil
+                self?.automaticVideoObserver = nil
+                self?.frameBeforeVideo = nil
+                self?.sizingNavigationObserver = nil
                 self?.automaticSizePreferenceObserver = nil
                 self?.automaticDisplayModeObserver = nil
                 self?.fileAccessObserver = nil
@@ -595,9 +623,7 @@ final class WindowManager {
                 self.restoreStyleMaskAfterFullScreen(to: window)
                 updateTitle()
                 // Navigation in full screen defers sizing until the normal frame is restored.
-                if let image = self.currentViewModel?.image {
-                    self.resizeWindowToImage(image, in: window)
-                }
+                self.resizeWindowToCurrentMedia(window)
             },
             onFailToEnterFullScreen: { [weak window] in
                 window?.restoreStyleMaskAfterFailedFullScreenEntry()
@@ -619,7 +645,8 @@ final class WindowManager {
            let image, let imageSize = ImageExporter.pixelSize(of: image),
            let frame = WindowPlacement.automaticFrame(for: imageSize, in: availableContentFrame,
                                                      backingScale: screen.backingScale,
-                                                     displayMode: ImageDisplayPreference.mode()) {
+                                                     displayMode: ImageDisplayPreference.mode(),
+                                                     proportionalMinimum: proportionalMinimum(for: styleMask)) {
             return frame
         }
         return WindowPlacement.frame(for: image.flatMap { ImageExporter.pixelSize(of: $0) },
@@ -632,28 +659,57 @@ final class WindowManager {
         return (screen.visibleFrame, screen.backingScaleFactor)
     }
 
-    private func resizeWindowToImage(_ image: NSImage, in window: NSWindow, animate: Bool = true) {
-        guard AutomaticWindowSizePreference.isEnabled(),
-              !WindowFramePreference.isFixedEnabled(), !automaticSizingPausedByUser,
+    private func resizeWindowToCurrentMedia(_ window: NSWindow, animate: Bool = true) {
+        guard !WindowFramePreference.isFixedEnabled(), !automaticSizingPausedByUser,
               updateViewerRestoreURL == nil,
               (window as? ViewerWindow)?.isNativeFullScreenTransitionActive != true,
               !window.styleMask.contains(.fullScreen), window.attachedSheet == nil,
               (window as? ViewerWindow)?.isTemporaryDesktopFullScreenActive != true,
               currentViewModel?.isScreenshotEditing != true,
               let screen = screenGeometry(for: window),
-              let imageSize = currentViewModel?.imagePixelSize ?? ImageExporter.pixelSize(of: image) else { return }
-        let availableContentFrame = NSWindow.contentRect(forFrameRect: screen.visibleFrame, styleMask: window.styleMask)
-        let rotation = currentViewModel?.rotationDegrees ?? 0
-        let orientedSize = rotation % 180 == 0 ? imageSize : NSSize(width: imageSize.height, height: imageSize.width)
-        guard let contentFrame = WindowPlacement.automaticFrame(for: orientedSize, in: availableContentFrame,
-                                                               backingScale: screen.backingScale,
-                                                               displayMode: currentViewModel?.displayMode ?? ImageDisplayPreference.mode()) else { return }
-        let targetSize = NSWindow.frameRect(forContentRect: contentFrame, styleMask: window.styleMask).size
+              let model = currentViewModel else { return }
+        let available = window.contentRect(forFrameRect: screen.visibleFrame)
+        let targetContent: NSSize
+        if let item = model.video?.player.currentItem {
+            guard let size = WindowPlacement.videoContentSize(for: item.presentationSize, in: available.size) else { return }
+            if frameBeforeVideo == nil { frameBeforeVideo = window.frame }
+            targetContent = size
+        } else if let image = model.image, let pixels = model.imagePixelSize ?? ImageExporter.pixelSize(of: image) {
+            let priorFrame = frameBeforeVideo
+            frameBeforeVideo = nil
+            guard AutomaticWindowSizePreference.isEnabled() else {
+                if let priorFrame {
+                    applyAutomaticFrame(priorFrame, to: window, in: screen.visibleFrame, animate: animate)
+                }
+                return
+            }
+            let orientedSize = model.rotationDegrees % 180 == 0 ? pixels : NSSize(width: pixels.height, height: pixels.width)
+            let minimum = proportionalMinimum(for: window.styleMask)
+            let mode = model.displayMode
+            guard let contentFrame = WindowPlacement.automaticFrame(for: orientedSize, in: available,
+                backingScale: screen.backingScale, displayMode: mode, proportionalMinimum: minimum) else { return }
+            targetContent = contentFrame.size
+            if minimum != nil, mode != .fitWindow {
+                // Equal-sized windows may still need a different scale for the new image.
+                let geometry = ImageDisplayGeometry(imageSize: orientedSize, viewportSize: targetContent,
+                    zoomScale: 1, panOffset: .zero, backingScaleFactor: window.backingScaleFactor, displayMode: mode)
+                let fit = min(targetContent.width / orientedSize.width, targetContent.height / orientedSize.height)
+                let zoom = min(1, fit / geometry.fitScale)
+                if model.zoomScale != zoom { model.zoomScale = zoom }
+                if model.panOffset != .zero { model.panOffset = .zero }
+            }
+        } else {
+            return
+        }
+        let targetSize = window.frameRect(forContentRect: NSRect(origin: .zero, size: targetContent)).size
         let centered = NSRect(x: window.frame.midX - targetSize.width / 2,
                               y: window.frame.midY - targetSize.height / 2,
                               width: targetSize.width, height: targetSize.height)
-        let target = WindowResizeGeometry.clamped(centered, to: screen.visibleFrame,
-                                                  minimumSize: automaticMinimumWindowSize(for: window.styleMask))
+        applyAutomaticFrame(centered, to: window, in: screen.visibleFrame, animate: animate)
+    }
+
+    private func applyAutomaticFrame(_ frame: NSRect, to window: NSWindow, in visibleFrame: NSRect, animate: Bool) {
+        let target = WindowResizeGeometry.clamped(frame, to: visibleFrame, minimumSize: WindowPlacement.minimumWindowSize)
         guard !window.frame.isApproximatelyEqual(to: target) else { return }
         automaticResizeRevision += 1
         let revision = automaticResizeRevision
@@ -671,9 +727,10 @@ final class WindowManager {
         }
     }
 
-    private func automaticMinimumWindowSize(for styleMask: NSWindow.StyleMask) -> NSSize {
-        NSWindow.frameRect(forContentRect: NSRect(origin: .zero,
-            size: WindowPlacement.minimumAutomaticContentSize), styleMask: styleMask).size
+    private func proportionalMinimum(for styleMask: NSWindow.StyleMask) -> NSSize? {
+        guard WindowFollowsZoomPreference.isEnabled() else { return nil }
+        return NSWindow.contentRect(forFrameRect: NSRect(origin: .zero,
+            size: WindowPlacement.minimumWindowSize), styleMask: styleMask).size
     }
 
     func captureFixedWindowFrame() {
@@ -687,7 +744,7 @@ final class WindowManager {
         guard let screen = NSScreen.main else { return defaultFrame }
         if let fixedFrame = WindowFramePreference.fixedFrame(
             fitting: screen.visibleFrame,
-            minimumSize: minimumWindowSize
+            minimumSize: WindowPlacement.minimumWindowSize
         ) {
             return fixedFrame
         }
@@ -698,7 +755,7 @@ final class WindowManager {
         let screenFrame = NSScreen.main?.visibleFrame ?? fallbackScreenFrame
         return WindowFramePreference.temporaryDesktopFullScreenRestoreFrame(
             fitting: screenFrame,
-            minimumSize: minimumWindowSize
+            minimumSize: WindowPlacement.minimumWindowSize
         )
     }
 
@@ -780,8 +837,7 @@ final class WindowManager {
             window.minSize = window.frame.size
             window.maxSize = window.frame.size
         } else {
-            window.minSize = AutomaticWindowSizePreference.isEnabled()
-                ? automaticMinimumWindowSize(for: window.styleMask) : minimumWindowSize
+            window.minSize = WindowPlacement.minimumWindowSize
             window.maxSize = NSSize(
                 width: CGFloat.greatestFiniteMagnitude,
                 height: CGFloat.greatestFiniteMagnitude
@@ -854,7 +910,7 @@ final class WindowManager {
                 viewModel?.undoDeletion()
                 return nil
             case .toggleAlwaysOnTop:
-                WindowPinningPreference.setEnabled(!WindowPinningPreference.isEnabled())
+                (window as? ViewerWindow)?.pinningController?.toggleLocalPin()
                 return nil
             case .previous:
                 viewModel?.navigateToPrevious()
@@ -964,12 +1020,29 @@ private final class WindowDelegate: NSObject, NSWindowDelegate {
         onWindowMoved()
     }
 
+    private var liveResizeStartSize: NSSize?
+
+    func windowWillStartLiveResize(_ notification: Notification) {
+        liveResizeStartSize = (notification.object as? NSWindow)?.frame.size
+    }
+
+    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
+        guard let start = liveResizeStartSize, let canvas = (sender as? ViewerWindow)?.resizeCanvas,
+              canvas.window === sender else { return frameSize }
+        return canvas.proportionalResizeSize(from: start, to: frameSize) ?? frameSize
+    }
+
     func windowDidEndLiveResize(_ notification: Notification) {
+        liveResizeStartSize = nil
         onFrameChanged()
         onUserFrameChanged()
     }
 
     func windowDidResize(_ notification: Notification) {
+        if liveResizeStartSize != nil, let window = notification.object as? ViewerWindow,
+           let canvas = window.resizeCanvas, canvas.window === window {
+            canvas.fitImageToManualResize()
+        }
         onFrameChanged()
         onWindowResized()
     }

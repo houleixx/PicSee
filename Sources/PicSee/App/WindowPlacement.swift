@@ -1,13 +1,24 @@
 import AppKit
 
 enum WindowPlacement {
+    static let minimumWindowSize = NSSize(width: 320, height: 220)
     static let minimumAutomaticContentSize = NSSize(width: 480, height: 320)
+
+    static func videoContentSize(for size: NSSize, in available: NSSize) -> NSSize? {
+        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
+              available.width > 0, available.height > 0 else { return nil }
+        // Keep the same playback size across different resolutions of the same aspect ratio.
+        let preferred = size.width >= size.height ? 960 / size.width : 800 / size.height
+        let scale = min(preferred, available.width * 0.9 / size.width, available.height * 0.9 / size.height)
+        return NSSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
+    }
 
     static func automaticFrame(
         for imageSize: NSSize,
         in screenFrame: NSRect,
         backingScale: CGFloat = 1,
-        displayMode: ImageDisplayMode = .fitWindow
+        displayMode: ImageDisplayMode = .fitWindow,
+        proportionalMinimum: NSSize? = nil
     ) -> NSRect? {
         guard imageSize.width.isFinite, imageSize.height.isFinite,
               imageSize.width > 0, imageSize.height > 0,
@@ -16,6 +27,16 @@ enum WindowPlacement {
         let screenScale = backingScale.isFinite && backingScale > 0 ? backingScale : 1
         let nativeSize = NSSize(width: imageSize.width / screenScale, height: imageSize.height / screenScale)
         let maximumSize = NSSize(width: screenFrame.width * 0.9, height: screenFrame.height * 0.9)
+        if let minimum = proportionalMinimum {
+            // Keep the reading width when possible, but never sacrifice the bottom of the image.
+            let preferredWidth = displayMode == .fitWidth ? max(800, nativeSize.width) : nativeSize.width
+            let scale = min(preferredWidth / nativeSize.width, maximumSize.width / nativeSize.width,
+                            maximumSize.height / nativeSize.height)
+            let width = min(screenFrame.width, max(minimum.width, ceil((nativeSize.width * scale).nextDown)))
+            let height = min(screenFrame.height, max(minimum.height, ceil((nativeSize.height * scale).nextDown)))
+            return NSRect(x: screenFrame.midX - width / 2, y: screenFrame.midY - height / 2,
+                          width: width, height: height)
+        }
         let preferredSize: NSSize
         switch displayMode {
         case .fitWindow:

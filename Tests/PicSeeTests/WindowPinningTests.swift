@@ -14,43 +14,96 @@ struct WindowPinningTests {
         _ = NSApplication.shared
     }
 
-    @Test func defaultsOffAndBothEntrypointsPersistAndValidate() async throws {
+    @Test func pinSubmenuAndShortcutOnlyChangeThisWindowUnlessGlobalIsChosen() async throws {
         defer { defaults.removePersistentDomain(forName: suite) }
         let preferences = ViewerPreferences(defaults: defaults)
-        #expect(!preferences.snapshot.alwaysOnTopEnabled)
-        let canvas = CanvasNSView(frame: .zero, backend: .vision, defaults: defaults)
+        let first = window()
+        let second = window()
+        defer { first.close(); second.close() }
+        let pin = WindowPinningController(window: first, preferences: preferences)
+        first.pinningController = pin
+        second.pinningController = WindowPinningController(window: second, preferences: preferences)
+        let canvas = CanvasNSView(frame: first.contentView!.bounds, backend: .vision, defaults: defaults)
+        first.contentView = canvas
         let menu = NSMenu()
         canvas.debugAppendPicSeeContextMenuItems(to: menu)
         canvas.debugAppendPicSeeContextMenuItems(to: menu)
-        let item = try #require(menu.items.first { $0.title == L10n.text("窗口置顶") })
-        #expect(menu.items.filter { $0.title == L10n.text("窗口置顶") }.count == 1)
-        #expect(item.state == .off)
-        preferences.set(\.alwaysOnTopEnabled, to: true)
-        #expect(canvas.validateMenuItem(item))
-        #expect(item.state == .on)
-        let reopened = try #require(UserDefaults(suiteName: suite))
-        #expect(ViewerPreferences(defaults: reopened).snapshot.alwaysOnTopEnabled)
-        #expect(item.keyEquivalent == "t")
-        #expect(item.keyEquivalentModifierMask == [.control, .command])
+        let parents = menu.items.filter { $0.title == L10n.text("置顶") }
+        #expect(parents.count == 1)
+        let items = try #require(parents.first?.submenu?.items)
+        #expect(items.map(\.title) == ["当前窗口置顶", "全局置顶"].map { L10n.text($0) })
+        let local = items[0], global = items[1]
+        #expect(local.keyEquivalent == "t")
+        #expect(local.keyEquivalentModifierMask == [.control, .command])
+        #expect(global.keyEquivalent.isEmpty)
+        #expect(local.state == .off && global.state == .off)
         let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero,
             modifierFlags: [.control, .command], timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: 0, context: nil, characters: "t", charactersIgnoringModifiers: "t",
+            windowNumber: first.windowNumber, context: nil, characters: "t", charactersIgnoringModifiers: "t",
             isARepeat: false, keyCode: 17))
         canvas.keyDown(with: event)
+        #expect(first.level.rawValue == 50 && second.level == .normal)
+        #expect(canvas.validateMenuItem(local))
+        #expect(local.state == .on)
+        #expect(!WindowPinningPreference.isEnabled(in: defaults))
+        canvas.setImage(NSImage(size: NSSize(width: 10, height: 10)), url: URL(fileURLWithPath: "/tmp/next.png"))
+        canvas.debugCancelTextRecognition()
+        #expect(pin.isLocallyPinned)
+        canvas.toggleGlobalPinForMenu(nil)
         try await settle()
-        #expect(!preferences.snapshot.alwaysOnTopEnabled)
-        #expect(canvas.validateMenuItem(item))
-        #expect(item.state == .off)
+        #expect(ViewerPreferences(defaults: defaults).snapshot.alwaysOnTopEnabled)
+        #expect(canvas.validateMenuItem(local))
+        #expect(canvas.validateMenuItem(global))
+        #expect(local.state == .on && global.state == .on)
+        #expect(second.level.rawValue == 50)
         canvas.keyDown(with: event)
-        try await settle()
-        #expect(preferences.snapshot.alwaysOnTopEnabled)
-        #expect(canvas.validateMenuItem(item))
-        #expect(item.state == .on)
+        #expect(first.level == .normal && second.level.rawValue == 50)
+        #expect(canvas.validateMenuItem(local))
+        #expect(canvas.validateMenuItem(global))
+        #expect(local.state == .off && global.state == .on)
+        #expect(WindowPinningPreference.isEnabled(in: defaults))
+        let third = window()
+        defer { third.close() }
+        third.pinningController = WindowPinningController(window: third, preferences: preferences)
+        #expect(third.level.rawValue == 50)
         canvas.toggleAlwaysOnTopForMenu(nil)
-        try await settle()
-        #expect(!preferences.snapshot.alwaysOnTopEnabled)
-        #expect(canvas.validateMenuItem(item))
-        #expect(item.state == .off)
+        #expect(first.level.rawValue == 50)
+        second.pinningController?.toggleLocalPin()
+        #expect(second.level == .normal)
+        preferences.set(\.alwaysOnTopEnabled, to: false)
+        #expect(first.level == .normal && second.level == .normal)
+        preferences.set(\.alwaysOnTopEnabled, to: true)
+        #expect(first.level.rawValue == 50 && second.level.rawValue == 50)
+        preferences.set(\.alwaysOnTopEnabled, to: false)
+        pin.toggleLocalPin()
+        first.close()
+        #expect(!pin.isLocallyPinned)
+        let reopened = window()
+        reopened.pinningController = WindowPinningController(window: reopened, preferences: preferences)
+        #expect(reopened.level == .normal)
+    }
+
+    @Test func localPinSurvivesFullScreenAndKeepsSettingsAndAlertsAboveViewer() throws {
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = ViewerPreferences(defaults: defaults)
+        let viewer = window()
+        let settings = window()
+        defer { viewer.close(); settings.close() }
+        let pin = WindowPinningController(window: viewer, preferences: preferences)
+        viewer.pinningController = pin
+        settings.pinningController = WindowPinningController(window: settings, role: .settings, preferences: preferences)
+        pin.toggleLocalPin()
+        #expect(settings.level.rawValue == 51)
+        let alert = NSAlert()
+        WindowPinningController.prepareModalWindow(alert.window, preferences: preferences)
+        #expect(alert.window.level.rawValue == 52)
+        let mask = viewer.styleMask
+        viewer.prepareStyleMaskForNativeFullScreen()
+        #expect(viewer.level == .normal)
+        #expect(viewer.completeNativeFullScreenExit(restoring: mask))
+        #expect(viewer.level.rawValue == 50)
+        viewer.close()
+        #expect(settings.level == .normal)
     }
 
     @Test func existingAndNewWindowsSyncWithoutChangingFocusFrameOrSpaces() async throws {

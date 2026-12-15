@@ -55,7 +55,16 @@ final class ImageViewerViewModelTests: XCTestCase {
     }
 
     @MainActor
-    func testMoviePlaybackKeepsWindowFrameAndStopsOnNavigationAndClose() async throws {
+    func testMoviePlaybackRespectsFixedWindowAndStopsOnNavigationAndClose() async throws {
+        let defaults = UserDefaults.standard
+        let keys = ["PicSee.FixedWindowFrameEnabled", "PicSee.FixedWindowFrame", WindowFramePreference.defaultsKey]
+        let originals = keys.map { defaults.object(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, originals) { defaults.set(value, forKey: key) }
+            ViewerPreferences.shared.reload()
+        }
+        defaults.set(true, forKey: "PicSee.FixedWindowFrameEnabled")
+        ViewerPreferences.shared.reload()
         let first = try writePNG(named: "01.png", color: .red)
         let clip = temporaryDirectory.appendingPathComponent("02.mov")
         try await Self.writeMovie(to: clip)
@@ -68,6 +77,7 @@ final class ImageViewerViewModelTests: XCTestCase {
         model.navigateToNext()
         let playback = try XCTUnwrap(model.video)
         try await waitUntil { playback.player.timeControlStatus == .playing }
+        try await Task.sleep(for: .milliseconds(100))
         XCTAssertEqual(window.frame, frame)
         playback.togglePause()
         XCTAssertEqual(playback.player.timeControlStatus, .paused)
@@ -82,11 +92,58 @@ final class ImageViewerViewModelTests: XCTestCase {
         XCTAssertNil(second.player.currentItem)
     }
 
-    private static func writeMovie(to url: URL) async throws {
+    @MainActor
+    func testMovieResizesNarrowViewerAndReturnsToImageSize() async throws {
+        let defaults = UserDefaults.standard
+        let settings: [String: Any] = [
+            AutomaticWindowSizePreference.defaultsKey: true,
+            ViewerTitleBarPreference.defaultsKey: false,
+            WindowFollowsZoomPreference.defaultsKey: false,
+            "PicSee.FixedWindowFrameEnabled": false
+        ]
+        let originals = (Array(settings.keys) + [WindowFramePreference.defaultsKey]).map { ($0, defaults.object(forKey: $0)) }
+        defer {
+            for (key, value) in originals { defaults.set(value, forKey: key) }
+            ViewerPreferences.shared.reload()
+        }
+        for (key, value) in settings { defaults.set(value, forKey: key) }
+        ViewerPreferences.shared.reload()
+        let first = try writePNG(named: "01.png", color: .red)
+        try await Self.writeMovie(to: temporaryDirectory.appendingPathComponent("02.mov"))
+        try await Self.writeMovie(to: temporaryDirectory.appendingPathComponent("03.mov"), portrait: true)
+        for automatic in [true, false] {
+            defaults.set(automatic, forKey: AutomaticWindowSizePreference.defaultsKey)
+            ViewerPreferences.shared.reload()
+            let manager = WindowManager(updateChecker: nil, finderOrderProvider: FilenameFolderOrderProvider(),
+                loadingMode: .immediate, screenGeometryOverride: (NSRect(x: 0, y: 0, width: 1440, height: 900), 2))
+            manager.openViewer(for: first, presentsWindow: false)
+            let window = try XCTUnwrap(manager.currentWindow)
+            defer { window.close() }
+            let model = try XCTUnwrap(manager.currentViewModel)
+            try await Task.sleep(for: .milliseconds(100))
+            let originalSize = window.frame.size
+            window.setContentSize(NSSize(width: 320, height: 800))
+            window.setFrameOrigin(NSPoint(x: 200, y: 50))
+            let narrow = window.frame
+            model.navigateToNext()
+            try await waitUntil { window.frame.size == NSSize(width: 960, height: 480) }
+            model.navigateToNext()
+            try await waitUntil { window.frame.size == NSSize(width: 400, height: 800) }
+            model.navigateToPrevious()
+            model.navigateToPrevious()
+            try await Task.sleep(for: .milliseconds(250))
+            XCTAssertEqual(model.currentURL, first.standardizedFileURL)
+            if automatic { XCTAssertEqual(window.frame.size, originalSize) }
+            else { XCTAssertEqual(window.frame, narrow) }
+        }
+    }
+
+    private static func writeMovie(to url: URL, portrait: Bool = false) async throws {
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 128, AVVideoHeightKey: 64
         ])
+        if portrait { input.transform = CGAffineTransform(rotationAngle: .pi / 2) }
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
         writer.add(input)
         XCTAssertTrue(writer.startWriting())

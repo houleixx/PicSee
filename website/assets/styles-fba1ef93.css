@@ -67,6 +67,7 @@ a {
   --radius: 15px;
   --radius-sm: 8px;
   --page-padding: clamp(22px, 5.5vw, 88px);
+  --page-width: calc(1200px + 2 * var(--page-padding));
 }
 
 /* ========== Typography ========== */
@@ -107,7 +108,7 @@ a {
 
 /* ========== Layout ========== */
 .container {
-  max-width: 1280px;
+  max-width: var(--page-width);
   margin: 0 auto;
   padding: 0 var(--page-padding);
 }
@@ -126,7 +127,7 @@ a {
 
 .nav-inner {
   width: 100%;
-  max-width: 1280px;
+  max-width: var(--page-width);
   margin: 0 auto;
   padding: 0 var(--page-padding);
   display: flex;
@@ -200,15 +201,17 @@ a {
 
 @media (min-width: 1024px) {
   .hero {
-    padding-top: 70px;
+    --hero-spacing: clamp(36px, 10svh - 12px, 96px);
+    padding-top: calc(var(--hero-spacing) + clamp(0px, 10svh - 66px, 18px));
+    padding-bottom: var(--hero-spacing);
   }
 }
 
 .hero-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
-  gap: clamp(40px, 5vw, 80px);
-  align-items: start;
+  grid-template-columns: minmax(0, 44fr) minmax(0, 56fr);
+  gap: clamp(32px, 4vw, 56px);
+  align-items: center;
 }
 
 .hero-tagline {
@@ -559,13 +562,29 @@ a {
 @media (max-width: 768px) {
   .hero-grid {
     grid-template-columns: 1fr;
+    gap: 0;
+    container-type: inline-size;
+  }
+
+  /* Place the preview between the introduction and the feature list. */
+  .hero-text {
+    display: contents;
   }
 
   .hero-image {
-    order: -1;
+    grid-row: 3;
+    margin-top: 24px;
+    width: 95%;
+    justify-self: center;
+  }
+
+  .hero-features,
+  .hero-ctas {
+    margin-top: 24px;
   }
 
   .hero-tagline {
+    margin-top: 0;
     max-width: none;
   }
 
@@ -697,25 +716,21 @@ a {
   .nav-links > .nav-link { display: none; }
 }
 
-/* Let the English title use the column gap without reducing desktop type. */
+/* Size the heading and badge together, including when system fonts differ. */
 @media (min-width: 769px) {
-  html[lang="en"] .hero-title-row { flex-wrap: nowrap; width: max-content; }
-  html[lang="en"] .hero-title-row > * { flex-shrink: 0; }
+  .hero-text { container-type: inline-size; }
+  .hero-title-row { gap: clamp(8px, 3cqi, 16px); }
+  .hero-title-row .display-title { font-size: min(16.5cqi, 86px); }
+  .hero-badge {
+    font-size: clamp(11px, 3.1cqi, 16px);
+    padding: 7px 3cqi;
+  }
+  html[lang="en"] .hero-title-row .display-title { font-size: 15cqi; }
+  html[lang="en"] .hero-badge { font-size: 3cqi; padding-inline: 2cqi; }
 }
+
 @media (max-width: 768px) {
-  html[lang="en"] .hero-text { container-type: inline-size; }
   html[lang="en"] .hero-title-row { flex-wrap: nowrap; gap: 8px; }
   html[lang="en"] .hero-title-row .display-title { font-size: clamp(36px, 14cqi, 76px); flex-shrink: 0; }
   html[lang="en"] .hero-badge { font-size: clamp(9px, 3cqi, 16px); padding: 7px 10px; flex-shrink: 0; }
-}
-
-/* Align the image edge with the visible title rather than its line box. */
-@media (min-width: 1001px) {
-  .hero-image { margin-top: clamp(8px, 1vw, 16px); }
-}
-
-/* Anchor artwork independently of translated copy height. On narrow desktops,
-   leave room for the English title to extend into the column gap. */
-@media (min-width: 769px) and (max-width: 1000px) {
-  .hero-image { margin-top: calc(clamp(44px, 5.5vw, 86px) * 1.05 + 20px); }
 }

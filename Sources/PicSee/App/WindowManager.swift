@@ -415,6 +415,12 @@ final class WindowManager {
 
         currentWindow = window
         currentViewModel = viewModel
+        // Navigation and session restoration set their own rotation and frame.
+        viewModel.onUserRotation = { [weak window, weak viewModel] rotation in
+            guard let window, let canvas = window.resizeCanvas, canvas.window === window,
+                  canvas.image === viewModel?.image else { return }
+            canvas.resizeWindowForRotation(to: rotation)
+        }
         automaticSizingPausedByUser = false
         hasPresentedInitialImage = false
         sheetObserver = NotificationCenter.default.publisher(for: NSWindow.didEndSheetNotification, object: window)

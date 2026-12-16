@@ -295,6 +295,166 @@ final class ImageDefaultDisplayInteractionTests: XCTestCase {
         }
     }
 
+    func testRotationRestoresScaleAfterTemporaryScreenLimit() throws {
+        let suite = "PicSee.Rotation.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        WindowFollowsZoomPreference.setEnabled(true, in: defaults)
+        MouseWheelPreference.setBehavior(.zoom, in: defaults)
+        let (window, canvas) = fixture(defaults: defaults)
+        defer { window.close() }
+        window.center()
+        window.testScale = 2
+        let screen = try XCTUnwrap(window.screen).visibleFrame
+        // At 2x, the reported 2746 × 1448 image fits horizontally but not vertically.
+        let width = min(screen.width, max(1373, screen.height + 100))
+        let height = ceil(width * 1448 / 2746)
+        try XCTSkipUnless(width > screen.height && height <= screen.height)
+        window.setContentSize(NSSize(width: width, height: height))
+        window.center()
+        canvas.displayMode = .fitWidth
+        canvas.image = try bitmapImage(width: 2746, height: 1448)
+        canvas.debugCancelTextRecognition()
+        canvas.layoutSubtreeIfNeeded()
+        let original = canvas.debugGeometry
+        let layer = try XCTUnwrap(canvas.debugRotationLayer)
+        for rotation in [270, 0, 90, 180, 270, 0] {
+            canvas.resizeWindowForRotation(to: rotation)
+            canvas.layoutSubtreeIfNeeded()
+            if rotation % 180 == 0 {
+                XCTAssertEqual(canvas.bounds.size, original.viewportSize)
+                XCTAssertEqual(canvas.debugGeometry.displayScale, original.displayScale, accuracy: 0.00001)
+            } else {
+                XCTAssertEqual(canvas.bounds.height, screen.height, accuracy: 1)
+                XCTAssertLessThan(canvas.debugGeometry.displayScale, original.displayScale)
+            }
+            XCTAssertTrue(layer.frame.insetBy(dx: -0.0001, dy: -0.0001).contains(canvas.bounds))
+        }
+
+        canvas.resizeWindowForRotation(to: 90)
+        let limited = canvas.debugGeometry.displayScale
+        canvas.scrollWheel(with: DefaultDisplayScrollEvent(delta: -3))
+        canvas.resizeWindowForRotation(to: 0)
+        XCTAssertEqual(canvas.debugGeometry.displayScale, limited * exp(-3 * 0.018), accuracy: 0.00001)
+
+        canvas.applyToolbarZoom(request: .init(id: 1, multiplier: original.displayScale / canvas.debugGeometry.displayScale))
+        canvas.resizeWindowForRotation(to: 270)
+        let smaller = try XCTUnwrap(canvas.proportionalResizeSize(from: window.frame.size,
+            to: NSSize(width: window.frame.width, height: screen.height * 0.9)))
+        window.setContentSize(smaller)
+        canvas.fitImageToManualResize()
+        let manualScale = canvas.debugGeometry.displayScale
+        XCTAssertLessThan(manualScale, original.displayScale)
+        canvas.resizeWindowForRotation(to: 0)
+        XCTAssertEqual(canvas.debugGeometry.displayScale, manualScale, accuracy: 0.00001)
+    }
+
+    func testRotationResolvesPendingWheelZoomInEveryDisplayMode() throws {
+        let suite = "PicSee.Rotation.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        WindowFollowsZoomPreference.setEnabled(true, in: defaults)
+        MouseWheelPreference.setBehavior(.zoom, in: defaults)
+        for mode in ImageDisplayMode.allCases {
+            let (window, canvas) = fixture(defaults: defaults)
+            defer { window.close() }
+            window.center()
+            window.testScale = 2
+            canvas.displayMode = mode
+            canvas.image = try bitmapImage(width: 800, height: 600)
+            canvas.debugCancelTextRecognition()
+            canvas.layoutSubtreeIfNeeded()
+            let layer = try XCTUnwrap(canvas.debugRotationLayer)
+            canvas.scrollWheel(with: DefaultDisplayScrollEvent(delta: 5))
+            for rotation in [90, 180, 270, 0] {
+                canvas.resizeWindowForRotation(to: rotation)
+                canvas.layoutSubtreeIfNeeded()
+                XCTAssertEqual(canvas.debugGeometry.pixelDisplayScale, exp(5 * 0.018), accuracy: 0.00001)
+                XCTAssertTrue(layer.frame.insetBy(dx: -0.0001, dy: -0.0001).contains(canvas.bounds))
+                XCTAssertEqual(canvas.displayMode, mode)
+                XCTAssertEqual(canvas.panOffset, .zero)
+            }
+            let frame = window.frame
+            canvas.fixedWindowEnabled = true
+            canvas.resizeWindowForRotation(to: 90)
+            XCTAssertEqual(window.frame, frame)
+            canvas.fixedWindowEnabled = false
+            window.testFullScreen = true
+            canvas.resizeWindowForRotation(to: 90)
+            XCTAssertEqual(window.frame, frame)
+        }
+    }
+
+    func testRotationAfterWheelZoomFollowsImageWithoutBorders() async throws {
+        let defaults = UserDefaults.standard
+        let settings: [String: Any] = [
+            ViewerTitleBarPreference.defaultsKey: false,
+            MouseWheelPreference.defaultsKey: MouseWheelBehavior.zoom.rawValue,
+            ImageDisplayPreference.defaultsKey: ImageDisplayMode.fitWidth.rawValue,
+            AutomaticWindowSizePreference.defaultsKey: true,
+            WindowFollowsZoomPreference.defaultsKey: true,
+            "PicSee.FixedWindowFrameEnabled": false
+        ]
+        let originals = (Array(settings.keys) + [WindowFramePreference.defaultsKey]).map { ($0, defaults.object(forKey: $0)) }
+        defer {
+            for (key, value) in originals { defaults.set(value, forKey: key) }
+            ViewerPreferences.shared.reload()
+        }
+        for (key, value) in settings { defaults.set(value, forKey: key) }
+        ViewerPreferences.shared.reload()
+        let image = try bitmapImage(width: 2746, height: 1448)
+        let bitmap = try XCTUnwrap(image.representations.first as? NSBitmapImageRep)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("rotate-\(UUID()).png")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: url)
+        let manager = WindowManager(updateChecker: nil, finderOrderProvider: FilenameFolderOrderProvider(),
+                                    loadingMode: .immediate)
+        manager.openViewer(for: url, presentsWindow: false)
+        let window = try XCTUnwrap(manager.currentWindow)
+        defer { window.close() }
+        let model = try XCTUnwrap(manager.currentViewModel)
+        try await settle()
+        let canvas = try XCTUnwrap(findCanvas(window.contentView))
+        canvas.debugCancelTextRecognition()
+        let layer = try XCTUnwrap(canvas.debugRotationLayer)
+        let original = canvas.debugGeometry
+        model.rotateRight()
+        try await settle()
+        model.rotateLeft()
+        try await settle()
+        XCTAssertEqual(canvas.bounds.width, original.viewportSize.width, accuracy: 1)
+        XCTAssertEqual(canvas.bounds.height, original.viewportSize.height, accuracy: 1)
+        XCTAssertEqual(canvas.debugGeometry.displayScale, original.displayScale, accuracy: 0.00001)
+
+        window.setContentSize(NSSize(width: 680, height: 359))
+        window.center()
+        try await settle()
+        let initialScale = canvas.debugGeometry.displayScale
+        model.rotateRight()
+        try await settle()
+        XCTAssertEqual(canvas.bounds.size, NSSize(width: 359, height: 680))
+        XCTAssertEqual(canvas.debugGeometry.displayScale, initialScale, accuracy: 0.00001)
+        canvas.scrollWheel(with: DefaultDisplayScrollEvent(delta: 1))
+        try await settle()
+        canvas.scrollWheel(with: DefaultDisplayScrollEvent(delta: -3))
+        try await settle()
+        let before = canvas.debugGeometry
+        XCTAssertEqual(before.displayScale, initialScale * exp(-2 * 0.018), accuracy: 0.00001)
+        model.rotateLeft()
+        try await settle()
+        XCTAssertEqual(canvas.bounds.width, before.displaySize.height, accuracy: 1)
+        XCTAssertEqual(canvas.bounds.height, before.displaySize.width, accuracy: 1)
+        XCTAssertEqual(canvas.debugGeometry.displayScale, before.displayScale, accuracy: 0.00001)
+        XCTAssertTrue(layer.frame.insetBy(dx: -0.0001, dy: -0.0001).contains(canvas.bounds),
+                      "image \(layer.frame) in \(canvas.bounds)")
+        ViewerPreferences.shared.set(\.windowFollowsZoomEnabled, to: false)
+        let frame = window.frame
+        model.rotateRight()
+        try await settle()
+        XCTAssertEqual(canvas.rotationDegrees, 270)
+        XCTAssertEqual(window.frame, frame)
+    }
+
     func testWindowFollowsZoomInHostedViewerWithTitleBar() async throws {
         let defaults = UserDefaults.standard
         let settings: [String: Any] = [

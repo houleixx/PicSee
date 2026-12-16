@@ -697,6 +697,8 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
     }
 
     private var imagePixelSize: CGSize = .zero
+    // A screen-constrained quarter turn must not replace the user's chosen scale.
+    private var scaleBeforeRotationLimit: CGFloat?
     private var alignsImageToTop = false
     // A fresh request restores top alignment even if the mode itself is unchanged.
     var defaultDisplayRequestID = 0 {
@@ -721,6 +723,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
             let imageChanged = oldValue !== image
             if imageChanged {
                 cancelWheelZoom()
+                scaleBeforeRotationLimit = nil
                 cancelImageDragCandidate()
                 cancelCloseGesture()
                 prepareImageTransition()
@@ -795,6 +798,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
             let oldRotation = Self.normalizedRotationDegrees(oldValue)
             rotationDegrees = Self.normalizedRotationDegrees(rotationDegrees)
             if oldRotation != rotationDegrees {
+                scaleBeforeRotationLimit = nil
                 alignsImageToTop = false
                 pendingRotationAnimation = (from: oldRotation, to: rotationDegrees)
             }
@@ -924,6 +928,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
     var fixedWindowEnabled: Bool {
         didSet {
             guard oldValue != fixedWindowEnabled else { return }
+            scaleBeforeRotationLimit = nil
             needsLayout = true
             window?.invalidateCursorRects(for: self)
         }
@@ -1001,6 +1006,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         toolbarMode = snapshot.toolbarMode
         imageParametersVisible = snapshot.imageParametersVisible
         fixedWindowEnabled = snapshot.fixedWindowEnabled
+        if !snapshot.windowFollowsZoomEnabled { scaleBeforeRotationLimit = nil }
         closeGestureEnabled = snapshot.rightMouseCloseGestureEnabled
         if !closeGestureEnabled { cancelCloseGesture() }
         window?.appearance = snapshot.theme.appearance
@@ -1532,6 +1538,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
     }
 
     private func applyZoom(multiplier: CGFloat, anchorPoint: CGPoint? = nil, isWheelZoom: Bool = false) {
+        scaleBeforeRotationLimit = nil
         alignsImageToTop = false
         let geometry = currentGeometry()
         var adjustment = ImageZoomAdjustment.adjustment(
@@ -1603,6 +1610,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         let size = geometry.rotatedImageSize
         guard size.width > 0, size.height > 0 else { return }
         let zoom = min(viewport.width / size.width, viewport.height / size.height) / geometry.fitScale
+        scaleBeforeRotationLimit = nil
         alignsImageToTop = false
         if zoomScale != zoom {
             zoomScale = zoom
@@ -1614,13 +1622,31 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         }
     }
 
+    func resizeWindowForRotation(to rotation: Int) {
+        guard let window, !window.inLiveResize, let screen = zoomResizeScreen,
+              windowLongPressEnabled, rotation != rotationDegrees else { return }
+        // Finish the last wheel tick in the coordinate system in which it arrived.
+        if pendingWheelZoom != nil { displayWheelZoom() }
+        let requestedScale = scaleBeforeRotationLimit ?? currentGeometry().displayScale
+        rotationDegrees = rotation
+        panOffset = .zero
+        let size = currentGeometry().rotatedImageSize
+        guard size.width > 0, size.height > 0 else { return }
+        let available = window.contentRect(forFrameRect: screen.visibleFrame).size
+        let scale = min(requestedScale, available.width / size.width, available.height / size.height)
+        scaleBeforeRotationLimit = scale < requestedScale ? requestedScale : nil
+        let content = CGSize(width: size.width * scale, height: size.height * scale)
+        resizeFollowingWindow(window, content: content, in: screen.visibleFrame)
+        // Even if the frame is unchanged, the new orientation can change the base scale.
+        zoomScale = scale / currentGeometry().fitScale
+        onZoomChanged?(zoomScale)
+    }
+
     private func resizeWindowForZoom(_ geometry: ImageDisplayGeometry,
                                      adjustment: ImageZoomAdjustment, isWheelZoom: Bool) -> ImageZoomAdjustment? {
         guard let window, !window.inLiveResize, let screen = zoomResizeScreen else { return nil }
         let scale = geometry.fitScale * adjustment.zoomScale
         let size = geometry.rotatedImageSize
-        let frame = window.frame
-        let available = screen.visibleFrame
         // Fit-width and actual-size images can already extend past the viewport.
         // Don't turn that existing overflow into a sudden window expansion.
         var content = CGSize(width: size.width * scale, height: size.height * scale)
@@ -1629,20 +1655,27 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
             content.width = min(content.width, bounds.width * growth)
             content.height = min(content.height, bounds.height * growth)
         }
-        let desiredWidth = ceil(content.width) + (frame.width - bounds.width)
-        let desiredHeight = ceil(content.height) + (frame.height - bounds.height)
-        let minimum = WindowPlacement.minimumWindowSize
-        let width = min(available.width, max(minimum.width, desiredWidth))
-        let height = min(available.height, max(minimum.height, desiredHeight))
-        guard width != frame.width || height != frame.height else { return nil }
-        let centered = NSRect(x: frame.midX - width / 2, y: frame.midY - height / 2, width: width, height: height)
-        let target = WindowResizeGeometry.clamped(centered, to: available, minimumSize: minimum)
-        window.setFrame(target, display: false)
+        guard resizeFollowingWindow(window, content: content, in: screen.visibleFrame) else { return nil }
 
         // Fit modes change their base scale with the viewport. Preserve the requested image size.
         let zoom = scale / currentGeometry().fitScale
         let resized = currentGeometry(zoom: zoom)
         return ImageZoomAdjustment(zoomScale: zoom, panOffset: resized.constrainedPan(adjustment.panOffset))
+    }
+
+    @discardableResult
+    private func resizeFollowingWindow(_ window: NSWindow, content: CGSize, in available: NSRect) -> Bool {
+        let frame = window.frame
+        let desiredWidth = ceil(content.width.nextDown) + (frame.width - bounds.width)
+        let desiredHeight = ceil(content.height.nextDown) + (frame.height - bounds.height)
+        let minimum = WindowPlacement.minimumWindowSize
+        let width = min(available.width, max(minimum.width, desiredWidth))
+        let height = min(available.height, max(minimum.height, desiredHeight))
+        guard width != frame.width || height != frame.height else { return false }
+        let centered = NSRect(x: frame.midX - width / 2, y: frame.midY - height / 2, width: width, height: height)
+        let target = WindowResizeGeometry.clamped(centered, to: available, minimumSize: minimum)
+        window.setFrame(target, display: false)
+        return true
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -1675,6 +1708,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
             } else {
                 let visual = visualTransform()
                 let previousBaseScale = currentGeometry().fitScale
+                scaleBeforeRotationLimit = nil
                 displayMode = .fitWindow
                 zoomScale = 1
                 panOffset = .zero
@@ -2599,6 +2633,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         let shouldAnimate = animationID != handledTransformAnimationID && !imageChanged
         let hasNewDisplayRequest = (nextDisplayMode.map { $0 != displayMode } ?? false)
             || (defaultDisplayRequestID.map { $0 != self.defaultDisplayRequestID } ?? false)
+        if hasNewDisplayRequest || shouldAnimate { scaleBeforeRotationLimit = nil }
         var visual = visualTransform()
         if let nextDisplayMode, nextDisplayMode != displayMode {
             let previousBaseScale = currentGeometry().fitScale

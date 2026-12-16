@@ -72,6 +72,7 @@ final class ImageViewerViewModel: ObservableObject {
     @Published var panOffset: CGSize = .zero
     @Published var displayScale: CGFloat = 1
     @Published var rotationDegrees: Int = 0
+    var onUserRotation: ((Int) -> Void)?
     @Published var zoomRequest: ImageZoomRequest?
     @Published private(set) var transformAnimationID = 0
     @Published private(set) var navigationDirection: Int?
@@ -471,14 +472,17 @@ final class ImageViewerViewModel: ObservableObject {
     }
 
     func rotateLeft() {
-        slideshow.pause()
-        rotationDegrees = (rotationDegrees + 90) % 360
-        panOffset = .zero
+        rotate(by: 90)
     }
 
     func rotateRight() {
+        rotate(by: 270)
+    }
+
+    private func rotate(by degrees: Int) {
         slideshow.pause()
-        rotationDegrees = (rotationDegrees + 270) % 360
+        rotationDegrees = (rotationDegrees + degrees) % 360
+        onUserRotation?(rotationDegrees)
         panOffset = .zero
     }
 

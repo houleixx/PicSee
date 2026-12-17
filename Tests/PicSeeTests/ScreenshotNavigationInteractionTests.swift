@@ -27,8 +27,8 @@ final class ScreenshotNavigationInteractionTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(0.25))
         let host = try XCTUnwrap(window.contentView)
         let x = host.bounds.midX - ViewerToolbarMetrics.viewerWidth / 2
-            + ViewerToolbarMetrics.viewerHorizontalPadding + ViewerToolbarMetrics.buttonSize / 2
-            + 7 * (ViewerToolbarMetrics.buttonSize + ViewerToolbarMetrics.spacing)
+            + ViewerToolbarMetrics.viewerHorizontalPadding + ViewerToolbarMetrics.viewerButtonSize / 2
+            + 7 * (ViewerToolbarMetrics.viewerButtonSize + ViewerToolbarMetrics.viewerSpacing)
         let button = CGPoint(x: x, y: 31)
         func clickPin() throws {
             try send([(.leftMouseDown, button), (.leftMouseUp, button)], to: window)
@@ -72,8 +72,8 @@ final class ScreenshotNavigationInteractionTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(0.2))
 
         let cropX = host.bounds.midX + ViewerToolbarMetrics.viewerWidth / 2
-            - ViewerToolbarMetrics.viewerHorizontalPadding - ViewerToolbarMetrics.buttonSize / 2
-        let infoX = cropX - ViewerToolbarMetrics.buttonSize - 2 * ViewerToolbarMetrics.spacing
+            - ViewerToolbarMetrics.viewerHorizontalPadding - ViewerToolbarMetrics.viewerButtonSize / 2
+        let infoX = cropX - ViewerToolbarMetrics.viewerButtonSize - 2 * ViewerToolbarMetrics.viewerSpacing
             - 2 * ViewerToolbarMetrics.viewerDividerPadding - 1
         let button = CGPoint(x: infoX, y: 31)
         for visible in [true, false] {
@@ -169,7 +169,7 @@ final class ScreenshotNavigationInteractionTests: XCTestCase {
                 }
                 if delay > 0 { RunLoop.current.run(until: Date().addingTimeInterval(delay)) }
                 let button = CGPoint(x: host.bounds.midX + ViewerToolbarMetrics.viewerWidth / 2
-                    - ViewerToolbarMetrics.horizontalPadding - ViewerToolbarMetrics.buttonSize / 2, y: 40)
+                    - ViewerToolbarMetrics.viewerHorizontalPadding - ViewerToolbarMetrics.viewerButtonSize / 2, y: 40)
                 try send([(.leftMouseDown, button), (.leftMouseUp, button)], to: window)
                 let deadline = Date().addingTimeInterval(0.5)
                 while (find(in: host) as ScreenshotCanvasNSView?) == nil && Date() < deadline {

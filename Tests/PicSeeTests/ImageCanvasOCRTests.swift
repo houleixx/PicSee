@@ -5,6 +5,36 @@ import XCTest
 
 @MainActor
 final class ImageCanvasOCRTests: XCTestCase {
+    func testMinimapShadeAdaptsToImageBrightness() {
+        for (level, expected) in [(0.1, 0.30), (0.55, 0.22), (1.0, 0.14)] {
+            let image = NSImage(size: NSSize(width: 480, height: 320), flipped: false) { rect in
+                NSColor(srgbRed: level, green: level, blue: level, alpha: 1).setFill()
+                rect.fill()
+                return true
+            }
+            XCTAssertEqual(MinimapStyle.shadeOpacity(for: image), expected, accuracy: 0.005)
+        }
+    }
+
+    func testMinimapClearsBottomControlsWhenZoomed() throws {
+        let suite = "PicSee.Minimap.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: ViewerOverlayPreference.minimapEnabledDefaultsKey)
+        let view = CanvasNSView(frame: CGRect(x: 0, y: 0, width: 440, height: 220), backend: .liveText, defaults: defaults)
+        view.image = loadFixtureImage()
+        view.debugCancelTextRecognition()
+        for titled in [false, true] {
+            view.titleBarVisible = titled
+            view.zoomScale = 2.5
+            view.layoutSubtreeIfNeeded()
+            let preview = view.debugMinimapView
+            XCTAssertFalse(preview.isHidden)
+            XCTAssertGreaterThanOrEqual(preview.frame.minY, 60)
+            XCTAssertTrue(view.bounds.contains(preview.frame))
+        }
+    }
+
     func testLiveTextAnalysisRecognizesFixtureLines() throws {
         try XCTSkipUnless(ImageAnalyzer.isSupported, "ImageAnalyzer not supported on this host")
 
@@ -182,14 +212,14 @@ final class ImageCanvasOCRTests: XCTestCase {
         view.layoutSubtreeIfNeeded()
         let overlay = view.debugLiveTextOverlay
         XCTAssertEqual(overlay.supplementaryInterfaceContentInsets.right, 24)
-        XCTAssertEqual(overlay.supplementaryInterfaceContentInsets.bottom, 24)
+        XCTAssertEqual(overlay.supplementaryInterfaceContentInsets.bottom, 18)
         overlay.needsLayout = true
         overlay.layoutSubtreeIfNeeded()
         XCTAssertEqual(overlay.supplementaryInterfaceContentInsets.right, 24,
                        "System relayout must retain the avoidance margin")
         view.setFrameSize(NSSize(width: 600, height: 450))
         view.layoutSubtreeIfNeeded()
-        XCTAssertEqual(overlay.supplementaryInterfaceContentInsets.bottom, 24)
+        XCTAssertEqual(overlay.supplementaryInterfaceContentInsets.bottom, 18)
         view.titleBarVisible = true
         view.layoutSubtreeIfNeeded()
         XCTAssertEqual(overlay.supplementaryInterfaceContentInsets.right, 0)

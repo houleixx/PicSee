@@ -198,6 +198,27 @@ final class ScreenshotDocumentTests: XCTestCase {
     }
 
     @MainActor
+    func testShadeCoversCanvasEdgesAndLeavesSelectionClear() throws {
+        let document = try document()
+        document.state.selection = CGRect(x: 20, y: 10, width: 40, height: 20)
+        let canvas = ScreenshotCanvasNSView(document: document)
+        canvas.frame = CGRect(x: 0, y: 0, width: 162, height: 100)
+        canvas.displayImageRect = CGRect(x: 1, y: 10, width: 160, height: 80)
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 162, pixelsHigh: 100,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: bitmap))
+        NSGraphicsContext.current?.cgContext.clear(canvas.bounds)
+        canvas.draw(canvas.bounds)
+        for x in [0, 10, 161] {
+            XCTAssertEqual(try XCTUnwrap(bitmap.colorAt(x: x, y: 50)).alphaComponent, 0.45, accuracy: 0.01)
+        }
+        XCTAssertEqual(try XCTUnwrap(bitmap.colorAt(x: 81, y: 50)).alphaComponent, 0)
+    }
+
+    @MainActor
     func testSelectionCanStartInBlankSpaceAndClipsToImage() throws {
         let document = try document()
         let canvas = ScreenshotCanvasNSView(document: document)

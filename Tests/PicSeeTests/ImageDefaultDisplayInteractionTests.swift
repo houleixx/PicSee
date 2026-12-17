@@ -155,6 +155,35 @@ final class ImageDefaultDisplayInteractionTests: XCTestCase {
         }
     }
 
+    func testBottomRightDragKeepsFittedImageMinimapHidden() throws {
+        let suite = "PicSee.DragResize.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        WindowFollowsZoomPreference.setEnabled(true, in: defaults)
+        let (window, canvas) = fixture(defaults: defaults)
+        defer { window.close() }
+        window.center()
+        canvas.titleBarVisible = false
+        canvas.fixedWindowEnabled = false
+        canvas.image = try bitmapImage(width: 2400, height: 1600)
+        canvas.debugCancelTextRecognition()
+        let start = window.convertPoint(toScreen: CGPoint(x: 395, y: 5))
+        func event(_ type: NSEvent.EventType, _ dx: CGFloat) throws -> NSEvent {
+            let point = window.convertPoint(fromScreen: CGPoint(x: start.x + dx, y: start.y))
+            return try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                clickCount: 1, pressure: 1))
+        }
+        canvas.mouseDown(with: try event(.leftMouseDown, 0))
+        for dx in Array(1...40) + (0..<40).reversed() {
+            canvas.mouseDragged(with: try event(.leftMouseDragged, CGFloat(dx)))
+            canvas.layoutSubtreeIfNeeded()
+            XCTAssertEqual(canvas.bounds.width, CGFloat(400 + dx))
+            XCTAssertFalse(canvas.debugGeometry.shouldShowMinimap)
+        }
+        canvas.mouseUp(with: try event(.leftMouseUp, 0))
+    }
+
     func testManualResizeUsesRotatedImageAndHonorsWindowLimits() throws {
         let suite = "PicSee.Resize.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

@@ -163,6 +163,37 @@ final class ImageDisplayGeometryTests: XCTestCase {
         XCTAssertTrue(zoomed.shouldShowMinimap)
     }
 
+    func testMinimapStaysHiddenThroughoutProportionalWindowResize() {
+        let image = CGSize(width: 2400, height: 1600)
+        for width in 400...1400 {
+            let viewport = CGSize(width: CGFloat(width), height: ceil(CGFloat(width) * 2 / 3))
+            let fit = min(viewport.width / image.width, viewport.height / image.height)
+            let geometry = ImageDisplayGeometry(imageSize: image, viewportSize: viewport,
+                zoomScale: fit / min(0.5, fit), panOffset: .zero, backingScaleFactor: 2)
+            if geometry.shouldShowMinimap {
+                XCTFail("Fitted image triggered minimap at \(viewport), displayed \(geometry.displaySize)")
+                return
+            }
+        }
+    }
+
+    func testMinimapStillAppearsForOneBackingPixelOfOverflow() {
+        let geometry = ImageDisplayGeometry(imageSize: CGSize(width: 801, height: 600),
+            viewportSize: CGSize(width: 400, height: 300), zoomScale: 1,
+            panOffset: .zero, backingScaleFactor: 2, displayMode: .actualSize)
+        XCTAssertTrue(geometry.shouldShowMinimap)
+    }
+
+    func testRotatedMinimapUsesDisplayedAxesForPreviewAndNavigation() {
+        let geometry = ImageDisplayGeometry(imageSize: CGSize(width: 800, height: 400),
+            viewportSize: CGSize(width: 400, height: 400), zoomScale: 2, panOffset: .zero, rotationDegrees: 90)
+        let map = geometry.minimapGeometry(maxSize: CGSize(width: 140, height: 100))
+        XCTAssertEqual(map.size, CGSize(width: 50, height: 100))
+        XCTAssertEqual(map.visibleRect, CGRect(x: 0, y: 25, width: 50, height: 50))
+        XCTAssertEqual(geometry.constrainedPan(centeredAtMinimapPoint: CGPoint(x: 25, y: 25), minimap: map),
+                       CGSize(width: 0, height: 200))
+    }
+
     func testMinimapSizePreservesImageAspectRatioWithinMaximumSize() {
         let geometry = ImageDisplayGeometry(
             imageSize: CGSize(width: 1000, height: 500),

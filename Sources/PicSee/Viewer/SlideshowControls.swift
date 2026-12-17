@@ -10,7 +10,7 @@ struct SlideshowControls: View {
     let onToggleFullScreen: () -> Void
 
     var body: some View {
-        HStack(spacing: ViewerToolbarMetrics.spacing) {
+        HStack(spacing: 6) {
             HStack(spacing: 0) {
                 icon(.previous, label: L10n.text("上一张"), action: onPrevious)
                     .help(L10n.text("上一张图片（← / ↑）"))
@@ -22,7 +22,7 @@ struct SlideshowControls: View {
                     .help(L10n.text("下一张图片（→ / ↓）"))
             }
             ViewerToolbarDivider(color: .white)
-                .padding(.horizontal, ViewerToolbarMetrics.viewerDividerPadding)
+                .padding(.horizontal, 3)
             intervalMenu
             HStack(spacing: 0) {
                 icon(.repeatImages, label: L10n.text("循环播放"), selected: slideshow.loops) {
@@ -39,7 +39,7 @@ struct SlideshowControls: View {
                     .help(L10n.text("退出幻灯片，返回看图（Esc）"))
             }
         }
-        .modifier(ViewerToolbarSurface())
+        .modifier(ViewerToolbarSurface(horizontalPadding: 7))
     }
 
     private var intervalMenu: some View {
@@ -66,12 +66,12 @@ struct SlideshowControls: View {
             // the outline arrow. Keep the label intrinsic so no spare gap grows.
             .padding(.leading, 8)
             .padding(.trailing, 2.5)
-            .frame(height: ViewerToolbarMetrics.viewerButtonHeight)
+            .frame(height: ViewerToolbarMetrics.viewerButtonSize)
             .fixedSize()
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)
-        .buttonStyle(ViewerToolbarButtonStyle.viewer())
+        .buttonStyle(ViewerToolbarButtonStyle.slideshow())
         .accessibilityLabel(L10n.text("播放间隔"))
         .accessibilityValue(isReady ? L10n.text("%1$@ 秒", String(describing: slideshow.interval)) : L10n.text("准备中"))
         .help(L10n.text("每张图片的展示时间"))
@@ -85,10 +85,10 @@ struct SlideshowControls: View {
     ) -> some View {
         Button(action: action) {
             ViewerToolbarIcon(symbol: symbol)
-                .frame(width: ViewerToolbarMetrics.buttonSize, height: ViewerToolbarMetrics.viewerButtonHeight)
+                .frame(width: ViewerToolbarMetrics.slideshowButtonWidth, height: ViewerToolbarMetrics.viewerButtonSize)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(ViewerToolbarButtonStyle.viewer(selected: selected))
+        .buttonStyle(ViewerToolbarButtonStyle.slideshow(selected: selected))
         .accessibilityLabel(label)
         .help(label)
     }

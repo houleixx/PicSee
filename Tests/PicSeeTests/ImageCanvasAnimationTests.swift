@@ -272,8 +272,8 @@ final class ImageCanvasAnimationTests: XCTestCase {
             // mouse-event regression into clicks on empty space.
             let buttonIndex: CGFloat = zoomIn ? 3 : 2
             let x = host.bounds.midX - ViewerToolbarMetrics.viewerWidth / 2
-                + ViewerToolbarMetrics.viewerHorizontalPadding + ViewerToolbarMetrics.buttonSize / 2
-                + buttonIndex * (ViewerToolbarMetrics.buttonSize + ViewerToolbarMetrics.spacing)
+                + ViewerToolbarMetrics.viewerHorizontalPadding + ViewerToolbarMetrics.viewerButtonSize / 2
+                + buttonIndex * (ViewerToolbarMetrics.viewerButtonSize + ViewerToolbarMetrics.viewerSpacing)
             let point = CGPoint(x: x, y: 40)
             for type: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
                 let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],

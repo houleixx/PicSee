@@ -5,12 +5,30 @@ import XCTest
 
 @MainActor
 final class ScreenshotSizeFieldLayoutTests: XCTestCase {
+    func testRectangleSettingsShareRowWithDimensionsAtFullToolbarWidth() throws {
+        let (document, host, window) = try fixture()
+        defer { window.orderOut(nil) }
+        document.tool = .rectangle
+        settle(host)
+        func colorWell(in view: NSView) -> NSColorWell? {
+            if let well = view as? NSColorWell { return well }
+            return view.subviews.lazy.compactMap { colorWell(in: $0) }.first
+        }
+        let well = try XCTUnwrap(colorWell(in: host))
+        let width = try XCTUnwrap(textFields(in: host).first { $0.stringValue == "516" })
+        XCTAssertEqual(well.convert(well.bounds, to: host).midY,
+                       width.convert(width.bounds, to: host).midY, accuracy: 1)
+    }
+
     func testDimensionDigitsStayInPlaceWhenFocusChanges() throws {
         let (document, host, window) = try fixture()
         defer { window.orderOut(nil) }
         let dimensions = textFields(in: host).filter { ["516", "252"].contains($0.stringValue) }
         XCTAssertEqual(dimensions.count, 2)
         for field in dimensions {
+            let fiveDigits = try XCTUnwrap(field.cell?.copy() as? NSTextFieldCell)
+            fiveDigits.stringValue = "12345"
+            XCTAssertLessThanOrEqual(fiveDigits.cellSize.width, field.bounds.width)
             window.makeFirstResponder(nil)
             settle(host)
             let before = try inkBounds(field, in: host)

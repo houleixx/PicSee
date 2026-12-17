@@ -171,18 +171,53 @@ private final class SelectionOverlayView: NSView {
     }
 }
 
+@MainActor
+enum MinimapStyle {
+    static func shadeOpacity(for image: NSImage) -> CGFloat {
+        // Sample the same preview at every zoom level. Never decode full-size tiles.
+        let side = 16
+        guard let source = image.largeImageSource?.preview ?? image.fullResolutionCGImage,
+              let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8,
+                                      bytesPerRow: side * 4, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
+              let pixels = context.data?.assumingMemoryBound(to: UInt8.self) else { return 0.22 }
+        let rect = CGRect(x: 0, y: 0, width: side, height: side)
+        // Approximate the light checkerboard behind transparent pixels.
+        context.setFillColor(red: 0.9, green: 0.9, blue: 0.9, alpha: 1)
+        context.fill(rect)
+        context.interpolationQuality = .low
+        context.draw(source, in: rect)
+        var sum = 0.0
+        withExtendedLifetime(context) {
+            for i in stride(from: 0, to: side * side * 4, by: 4) {
+                sum += 0.2126 * Double(pixels[i]) + 0.7152 * Double(pixels[i + 1]) + 0.0722 * Double(pixels[i + 2])
+            }
+        }
+        let brightness = sum / Double(side * side * 255)
+        let blend = min(1, max(0, (brightness - 0.25) / 0.60))
+        return 0.30 - 0.16 * blend
+    }
+}
+
 private final class ImageMinimapView: NSView {
-    static let contentInset: CGFloat = 5
+    static let contentInset: CGFloat = 7
 
     var image: NSImage? {
         didSet {
             if oldValue !== image {
                 showsTransparencyBackground = image.map { TransparencyBackground.needsCheckerboard(for: $0) } ?? false
+                if let image { shadeOpacity = MinimapStyle.shadeOpacity(for: image) }
             }
             needsDisplay = true
         }
     }
     private var showsTransparencyBackground = false
+    private var shadeOpacity: CGFloat = 0.22
+
+    var rotationDegrees = 0 {
+        didSet { if oldValue != rotationDegrees { needsDisplay = true } }
+    }
 
     var minimapGeometry: MinimapGeometry? {
         didSet { needsDisplay = true }
@@ -196,29 +231,62 @@ private final class ImageMinimapView: NSView {
         guard let image, let minimapGeometry else { return }
 
         let contentRect = bounds.insetBy(dx: Self.contentInset, dy: Self.contentInset)
-        let imagePath = NSBezierPath(roundedRect: contentRect, xRadius: 5, yRadius: 5)
+        let radius = min(9, min(contentRect.width, contentRect.height) / 2)
+        let imagePath = NSBezierPath(roundedRect: contentRect, xRadius: radius, yRadius: radius)
+        NSGraphicsContext.saveGraphicsState()
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.10)
+        shadow.shadowBlurRadius = 6
+        shadow.shadowOffset = CGSize(width: 0, height: -1)
+        shadow.set()
+        NSColor(calibratedWhite: 0.96, alpha: 1).setFill()
+        imagePath.fill()
+        NSGraphicsContext.restoreGraphicsState()
 
-        NSGraphicsContext.current?.saveGraphicsState()
+        NSGraphicsContext.saveGraphicsState()
         imagePath.addClip()
-        NSColor.white.withAlphaComponent(0.08).setFill()
-        contentRect.fill()
         if showsTransparencyBackground {
             TransparencyBackground.draw(in: contentRect)
         }
-        image.draw(in: contentRect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-        NSGraphicsContext.current?.restoreGraphicsState()
+        NSGraphicsContext.saveGraphicsState()
+        let transform = NSAffineTransform()
+        transform.translateX(by: contentRect.midX, yBy: contentRect.midY)
+        transform.rotate(byDegrees: CGFloat(rotationDegrees))
+        transform.concat()
+        let swapped = rotationDegrees % 180 != 0
+        let width = swapped ? contentRect.height : contentRect.width
+        let height = swapped ? contentRect.width : contentRect.height
+        let target = CGRect(x: -width / 2, y: -height / 2, width: width, height: height)
+        NSGraphicsContext.current?.imageInterpolation = .high
+        image.draw(in: target, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        NSGraphicsContext.restoreGraphicsState()
 
-        NSColor(calibratedWhite: 0.38, alpha: 0.95).setStroke()
-        imagePath.lineWidth = 1
+        let visible = minimapGeometry.visibleRect
+            .offsetBy(dx: Self.contentInset, dy: Self.contentInset).intersection(contentRect)
+        if !visible.isEmpty {
+            // Keep the viewport stroke inside the preview, even at the image edges.
+            let inset = min(1.5, min(visible.width, visible.height) / 4)
+            let rect = visible.insetBy(dx: inset, dy: inset)
+            let corner = min(4, min(rect.width, rect.height) / 2)
+            let viewport = NSBezierPath(roundedRect: rect, xRadius: corner, yRadius: corner)
+            let shade = NSBezierPath(rect: contentRect)
+            shade.append(viewport)
+            shade.windingRule = .evenOdd
+            NSColor.black.withAlphaComponent(shadeOpacity).setFill()
+            shade.fill()
+            // Use a single contrasting edge so light images don't show a double outline.
+            let stroke = shadeOpacity < 0.19
+                ? NSColor.black.withAlphaComponent(0.24)
+                : NSColor.white.withAlphaComponent(0.92)
+            stroke.setStroke()
+            viewport.lineWidth = 1
+            viewport.stroke()
+        }
+        NSGraphicsContext.restoreGraphicsState()
+
+        NSColor.black.withAlphaComponent(0.12).setStroke()
+        imagePath.lineWidth = 0.5
         imagePath.stroke()
-
-        let visibleRect = minimapGeometry.visibleRect.offsetBy(dx: Self.contentInset, dy: Self.contentInset)
-        let visiblePath = NSBezierPath(roundedRect: visibleRect, xRadius: 3, yRadius: 3)
-        NSColor.black.withAlphaComponent(0.12).setFill()
-        visiblePath.fill()
-        NSColor.white.withAlphaComponent(0.95).setStroke()
-        visiblePath.lineWidth = 1
-        visiblePath.stroke()
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -2908,13 +2976,16 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
 
     private func repositionLiveTextControlsIfNeeded() {
         guard backend == .liveText else { return }
-        let inset = !titleBarVisible && !fixedWindowEnabled
+        let rightInset = !titleBarVisible && !fixedWindowEnabled
             ? bottomRightResizeRegionSize + resizeAvoidancePadding : 0
+        // Keep horizontal clearance for resizing. Lower the system button by
+        // 6 pt to align its center with the 38 pt viewer toolbar.
+        let bottomInset = max(0, rightInset - 6)
         let current = liveTextOverlay.supplementaryInterfaceContentInsets
-        guard current.bottom != inset || current.right != inset || current.top != 0 || current.left != 0 else { return }
+        guard current.bottom != bottomInset || current.right != rightInset || current.top != 0 || current.left != 0 else { return }
         // Let VisionKit own the button layout so subsequent system layouts retain
         // the avoidance margin instead of restoring a manually moved subview.
-        liveTextOverlay.supplementaryInterfaceContentInsets = NSEdgeInsets(top: 0, left: 0, bottom: inset, right: inset)
+        liveTextOverlay.supplementaryInterfaceContentInsets = NSEdgeInsets(top: 0, left: 0, bottom: bottomInset, right: rightInset)
     }
 
     private func updateMinimap(geometry: ImageDisplayGeometry) {
@@ -2934,14 +3005,18 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         minimapView.isHidden = false
         minimapView.image = image
         minimapView.minimapGeometry = minimapGeometry
-        let bottomPadding = titleBarVisible ? minimapPadding : bottomRightResizeRegionSize + minimapPadding
+        minimapView.rotationDegrees = geometry.rotationDegrees
+        // Reserve the bottom row for the toolbar and the system Live Text button.
+        let edgeGap = 17 - ImageMinimapView.contentInset
+        let bottomPadding = minimapPadding + ViewerToolbarMetrics.viewerButtonSize
+            + 2 * ViewerToolbarMetrics.viewerVerticalPadding + edgeGap
         let chromeInset = ImageMinimapView.contentInset * 2
         let minimapFrameSize = CGSize(
             width: minimapGeometry.size.width + chromeInset,
             height: minimapGeometry.size.height + chromeInset
         )
         minimapView.frame = CGRect(
-            x: bounds.width - minimapFrameSize.width - minimapPadding,
+            x: bounds.width - minimapFrameSize.width - edgeGap,
             y: bottomPadding,
             width: minimapFrameSize.width,
             height: minimapFrameSize.height
@@ -3260,6 +3335,7 @@ extension CanvasNSView {
     func debugMotionPreferenceChanged() { accessibilityDisplayOptionsChanged() }
     var debugVisualTransform: ImageZoomAdjustment { visualTransform() }
 
+    var debugMinimapView: NSView { minimapView }
     var debugMinimapEnabled: Bool { minimapEnabled }
 
     var debugTitleBarVisible: Bool { titleBarVisible }

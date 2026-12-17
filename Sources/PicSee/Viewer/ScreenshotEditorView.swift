@@ -51,7 +51,7 @@ struct ScreenshotEditorView: View {
                             ForEach(ScreenshotTool.toolbarOrder) { tool in
                                 Button { document.commitPendingText(); document.tool = tool } label: {
                                     ScreenshotToolbarGlyph(tool: tool)
-                                        .frame(width: ViewerToolbarMetrics.buttonSize, height: ViewerToolbarMetrics.buttonHeight)
+                                        .frame(width: ViewerToolbarMetrics.viewerButtonSize, height: ViewerToolbarMetrics.viewerButtonSize)
                                         .contentShape(Rectangle())
                                 }
                                 .buttonStyle(ViewerToolbarButtonStyle(selected: document.tool == tool)).help(tool.title).accessibilityLabel(tool.title)
@@ -70,7 +70,7 @@ struct ScreenshotEditorView: View {
                                 .keyboardShortcut("z", modifiers: [.command, .shift])
                         }
                     }
-                    .frame(height: ViewerToolbarMetrics.buttonHeight)
+                    .frame(height: ViewerToolbarMetrics.viewerButtonSize)
                     ViewerToolbarDivider()
                     HStack(spacing: ViewerToolbarMetrics.editorSpacing) {
                         Button(action: copy) { actionIcon(.copy) }
@@ -87,7 +87,7 @@ struct ScreenshotEditorView: View {
                     .fixedSize()
                 }
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) {
+                    HStack(spacing: 8) {
                         settingsScroll.frame(minWidth: 180)
                         ScreenshotSizeFields(document: document, displayScale: displayPixelScale)
                             .fixedSize()
@@ -223,7 +223,7 @@ struct ScreenshotEditorView: View {
 
     private func actionIcon(_ symbol: ViewerToolbarIcon.Symbol) -> some View {
         ViewerToolbarIcon(symbol: symbol)
-            .frame(width: ViewerToolbarMetrics.buttonSize, height: ViewerToolbarMetrics.buttonHeight)
+            .frame(width: ViewerToolbarMetrics.viewerButtonSize, height: ViewerToolbarMetrics.viewerButtonSize)
             .contentShape(Rectangle())
     }
 
@@ -290,7 +290,7 @@ private struct ScreenshotSizeFields: View {
     private enum Dimension: Hashable { case width, height }
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 4) {
             Text(L10n.text("宽")).foregroundStyle(ViewerToolbarMetrics.secondaryForeground).fixedSize()
             dimensionField(L10n.text("选区宽度（像素）"), text: $widthText, dimension: .width)
             Image(systemName: "multiply")
@@ -330,9 +330,8 @@ private struct ScreenshotSizeFields: View {
                 focusedDimension = nil
             }
         }, onCommit: { commit(dimension) })
-            .frame(height: 20)
-            .padding(.horizontal, 6)
-            .frame(width: 64, height: 28)
+            .frame(width: 52, height: 20)
+            .frame(width: 54, height: 26)
             .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
             .overlay {
                 RoundedRectangle(cornerRadius: 6)
@@ -820,7 +819,10 @@ final class ScreenshotCanvasNSView: NSView, NSTextFieldDelegate {
             document.pendingText != nil && index == document.editingTextIndex ? nil : annotation
         }
         document.drawAnnotations(visibleAnnotations + (draft.map { [$0] } ?? []))
-        let shade = NSBezierPath(rect: document.bounds)
+        // The context is in image coordinates. Include the canvas margins in the shade.
+        let canvasRect = bounds.offsetBy(dx: -imageRect.minX, dy: -imageRect.minY)
+            .applying(CGAffineTransform(scaleX: 1 / scale, y: 1 / scale))
+        let shade = NSBezierPath(rect: canvasRect)
         if let selection = document.state.selection { shade.appendRect(selection) }
         shade.windingRule = .evenOdd
         NSColor.black.withAlphaComponent(0.45).setFill()

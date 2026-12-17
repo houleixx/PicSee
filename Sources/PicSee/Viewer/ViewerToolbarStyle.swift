@@ -5,19 +5,18 @@ enum ViewerToolbarMetrics {
     static let iconSize: CGFloat = 17
     static let imageInfoIconSize: CGFloat = 18
     static let strokeWidth: CGFloat = 2
-    static let buttonSize: CGFloat = 34
-    static let buttonHeight: CGFloat = buttonSize
-    static let viewerButtonHeight: CGFloat = 30
+    static let slideshowButtonWidth: CGFloat = 34
+    static let viewerButtonSize: CGFloat = 30
     static let viewerVerticalPadding: CGFloat = 4
-    static let spacing: CGFloat = 6
-    static let editorSpacing: CGFloat = 2
+    static let viewerSpacing: CGFloat = 8
+    static let editorSpacing: CGFloat = 4
     static let editorGroupSpacing: CGFloat = 6
     static let horizontalPadding: CGFloat = 8
-    static let viewerHorizontalPadding: CGFloat = 7
-    static let viewerDividerPadding: CGFloat = 3
-    static let viewerWidth = buttonSize * 11 + spacing * 11 + 1
+    static let viewerHorizontalPadding: CGFloat = 8
+    static let viewerDividerPadding: CGFloat = 2
+    static let viewerWidth = viewerButtonSize * 11 + viewerSpacing * 11 + 1
         + viewerDividerPadding * 2 + viewerHorizontalPadding * 2
-    static let editorWidth = buttonSize * 15 + editorSpacing * 12
+    static let editorWidth = viewerButtonSize * 15 + editorSpacing * 12
         + editorGroupSpacing * 4 + 2 + horizontalPadding * 2
     static let secondaryForeground = Color.primary.opacity(0.72)
 }
@@ -164,10 +163,11 @@ struct ViewerToolbarIcon: View {
 /// The browsing and slideshow bars use the same height, material and outline.
 struct ViewerToolbarSurface: ViewModifier {
     var maxWidth: CGFloat? = nil
+    var horizontalPadding = ViewerToolbarMetrics.viewerHorizontalPadding
 
     func body(content: Content) -> some View {
         content
-            .padding(.horizontal, ViewerToolbarMetrics.viewerHorizontalPadding)
+            .padding(.horizontal, horizontalPadding)
             .padding(.vertical, ViewerToolbarMetrics.viewerVerticalPadding)
             .frame(maxWidth: maxWidth)
             .background(.black.opacity(0.46), in: Capsule())
@@ -193,12 +193,18 @@ struct ViewerToolbarButtonStyle: ButtonStyle {
     var tint: Color?
     var foreground: Color = .primary
     var selectionStyle: SelectionStyle = .system
-    var cornerRadius: CGFloat = 8
+    var cornerRadius: CGFloat = 7
+    var hoverOpacity: Double = 0.07
     @Environment(\.isEnabled) private var isEnabled
     @State private var hovered = false
 
     static func viewer(selected: Bool = false) -> Self {
-        Self(selected: selected, foreground: .white.opacity(0.95), selectionStyle: .mistBlue)
+        Self(selected: selected, foreground: .white.opacity(0.95), selectionStyle: .mistBlue,
+             hoverOpacity: 0.10)
+    }
+
+    static func slideshow(selected: Bool = false) -> Self {
+        Self(selected: selected, foreground: .white.opacity(0.95), selectionStyle: .mistBlue, cornerRadius: 8)
     }
 
     private var selectedTint: Color {
@@ -238,8 +244,8 @@ struct ViewerToolbarButtonStyle: ButtonStyle {
             if selectionStyle == .mistBlue {
                 return selectedBackground.opacity(pressed ? 0.25 : (hovering ? 0.20 : 0.15))
             }
-            return selectedBackground.opacity(pressed ? 0.22 : (hovering ? 0.17 : 0.12))
+            return selectedBackground.opacity(pressed ? 0.28 : (hovering ? 0.23 : 0.18))
         }
-        return foreground.opacity(pressed ? 0.14 : (hovering ? 0.07 : 0))
+        return foreground.opacity(pressed ? 0.14 : (hovering ? hoverOpacity : 0))
     }
 }

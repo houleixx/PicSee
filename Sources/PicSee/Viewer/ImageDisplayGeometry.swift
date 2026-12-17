@@ -161,17 +161,21 @@ struct ImageDisplayGeometry {
     }
 
     var shouldShowMinimap: Bool {
-        canPan
+        // Fitting during resize can round a dimension just above the viewport.
+        // Only show the minimap for overflow that rounds to a backing pixel.
+        let threshold = 0.5 / backingScaleFactor
+        return displaySize.width - viewportSize.width >= threshold
+            || displaySize.height - viewportSize.height >= threshold
     }
 
     func minimapGeometry(maxSize: CGSize) -> MinimapGeometry {
-        guard imageSize.width > 0, imageSize.height > 0, maxSize.width > 0, maxSize.height > 0 else {
+        guard rotatedImageSize.width > 0, rotatedImageSize.height > 0, maxSize.width > 0, maxSize.height > 0 else {
             return MinimapGeometry(size: .zero, visibleRect: .zero)
         }
 
-        let scale = min(maxSize.width / imageSize.width, maxSize.height / imageSize.height)
-        let minimapSize = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
-        let imageBounds = CGRect(origin: .zero, size: imageSize)
+        let scale = min(maxSize.width / rotatedImageSize.width, maxSize.height / rotatedImageSize.height)
+        let minimapSize = CGSize(width: rotatedImageSize.width * scale, height: rotatedImageSize.height * scale)
+        let imageBounds = CGRect(origin: .zero, size: rotatedImageSize)
         let visibleImageRect = imageBounds.intersection(
             CGRect(
                 x: -imageRect.minX / displayScale,
@@ -198,8 +202,8 @@ struct ImageDisplayGeometry {
         }
 
         let imagePoint = CGPoint(
-            x: min(max(point.x / minimap.size.width, 0), 1) * imageSize.width,
-            y: min(max(point.y / minimap.size.height, 0), 1) * imageSize.height
+            x: min(max(point.x / minimap.size.width, 0), 1) * rotatedImageSize.width,
+            y: min(max(point.y / minimap.size.height, 0), 1) * rotatedImageSize.height
         )
         let proposed = CGSize(
             width: displaySize.width / 2 - imagePoint.x * displayScale,

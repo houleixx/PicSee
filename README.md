@@ -88,7 +88,7 @@ PicSee 提供简洁的无边框看图界面，可直接查看图片信息，并�
 
 “显示设置 → 窗口 → 根据图片自动调整窗口大小”默认关闭。开启后，打开图片、手动切图或幻灯片自动切图时窗口会按图片像素尺寸和当前屏幕倍率调整，并限制在可用屏幕内；手动调整窗口后，本张图片不会立即重新覆盖手动尺寸。固定窗口、全屏和截图编辑时不会自动调整；全屏中切图后，退出全屏会按当前图片调整窗口。可单独关闭“窗口缩放动画”，首次打开图片始终不播放动画。
 
-开启“窗口跟随缩放”后，缩放图片时窗口随之变化。拖动窗口边缘或角落时，内容区按图片旋转后的宽高比调整，图片同步缩放并居中，保留默认显示方式。遇到过长或过宽的图片，若屏幕空间与最小窗口尺寸无法同时满足图片比例，会留出空白以完整显示图片。关闭后可自由调整窗口比例。固定窗口或全屏时不启用此功能。
+开启“窗口跟随缩放”后，缩放或旋转图片时窗口随之变化。旋转后若屏幕放不下整张图片，查看器会临时缩小图片，转回时恢复原倍率。期间如果手动缩放图片或拖动边框调整窗口，后续旋转就以新倍率为准。拖动窗口边缘或角落时，内容区按图片旋转后的宽高比调整，图片同步缩放并居中，保留默认显示方式。遇到过长或过宽的图片，若屏幕空间与最小窗口尺寸无法同时满足图片比例，会留出空白以完整显示图片。关闭后可自由调整窗口比例。固定窗口或全屏时不启用此功能。
 
 同时开启“根据图片自动调整窗口大小”和“窗口跟随缩放”时，打开和切换图片优先完整显示。窗口按图片比例适应屏幕可用区域，最小为 320 × 220 点（含标题栏）。若“适合宽度”或“原始尺寸（100%）”会截断图片，查看器会临时降低倍率，保留默认显示方式。需要查看原始像素时可点工具栏的“100%”。
 
@@ -186,7 +186,7 @@ PICSEE_SKIP_LOCAL_INSTALL=1 Scripts/build-app.sh
 指定版本号构建：
 
 ```bash
-PICSEE_VERSION=0.2.113 PICSEE_BUILD_NUMBER=113 Scripts/build-app.sh
+PICSEE_VERSION=0.2.114 PICSEE_BUILD_NUMBER=114 Scripts/build-app.sh
 ```
 
 ## 生成 DMG 安装包
@@ -203,15 +203,15 @@ Scripts/build-dmg.sh
 
 构建完成后会得到：
 
-- DMG: `build/dmg/PicSee-0.2.113.dmg`
+- DMG: `build/dmg/PicSee-0.2.114.dmg`
 
 同样可以指定版本号：
 
 ```bash
-PICSEE_VERSION=0.2.113 Scripts/build-dmg.sh
+PICSEE_VERSION=0.2.114 Scripts/build-dmg.sh
 ```
 
-可运行 `bash Tests/build-dmg-tests.sh` 检查打包参数传递，运行 `bash Tests/verify-dmg.sh build/dmg/PicSee-0.2.113.dmg` 挂载并验证实际安装包的应用签名、应用内容与构建产物一致、Applications 链接、背景和图标布局。GitHub Actions 会在公证前执行安装包验证。
+可运行 `bash Tests/build-dmg-tests.sh` 检查打包参数传递，运行 `bash Tests/verify-dmg.sh build/dmg/PicSee-0.2.114.dmg` 挂载并验证实际安装包的应用签名、应用内容与构建产物一致、Applications 链接、背景和图标布局。GitHub Actions 会在公证前执行安装包验证。
 
 ## 使用方式
 
@@ -346,14 +346,14 @@ git push origin master
 再创建版本标签并推送：
 
 ```bash
-git tag v0.2.113
-git push origin v0.2.113
+git tag v0.2.114
+git push origin v0.2.114
 ```
 
 工作流会自动生成：
 
-- Release: `v0.2.113`
-- Asset: `PicSee-0.2.113.dmg`
+- Release: `v0.2.114`
+- Asset: `PicSee-0.2.114.dmg`
 
 ## Release 说明
 

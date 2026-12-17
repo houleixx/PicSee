@@ -628,10 +628,10 @@ struct ImageToolBar: View {
     @ObservedObject var pinning: WindowPinningController
 
     var body: some View {
-        HStack(spacing: ViewerToolbarMetrics.spacing) {
+        HStack(spacing: ViewerToolbarMetrics.viewerSpacing) {
             // Keep the edit entry visible when a small image opens in a narrow window.
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: ViewerToolbarMetrics.spacing) {
+                HStack(spacing: ViewerToolbarMetrics.viewerSpacing) {
                     toolbarButton(.fit, label: L10n.text("适合窗口显示图片"), action: onFitToWindow)
                         .help(L10n.text("适合窗口显示图片"))
                     toolbarButton(.actualSize, label: L10n.text("100% 显示图片"), action: onShowHundredPercent)
@@ -648,10 +648,10 @@ struct ImageToolBar: View {
                         .help(L10n.text("复制图片到剪贴板"))
                 }
             }
-            .frame(height: ViewerToolbarMetrics.viewerButtonHeight)
+            .frame(height: ViewerToolbarMetrics.viewerButtonSize)
             Button(action: pinning.toggleLocalPin) {
                 ViewerToolbarIcon(symbol: .pin)
-                    .frame(width: ViewerToolbarMetrics.buttonSize, height: ViewerToolbarMetrics.viewerButtonHeight)
+                    .frame(width: ViewerToolbarMetrics.viewerButtonSize, height: ViewerToolbarMetrics.viewerButtonSize)
                     .contentShape(Rectangle())
             }
             .buttonStyle(ViewerToolbarButtonStyle.viewer(selected: pinning.isPinned))
@@ -666,7 +666,7 @@ struct ImageToolBar: View {
                     .renderingMode(.template)
                     .scaledToFit()
                     .frame(width: ViewerToolbarMetrics.imageInfoIconSize, height: ViewerToolbarMetrics.imageInfoIconSize)
-                    .frame(width: ViewerToolbarMetrics.buttonSize, height: ViewerToolbarMetrics.viewerButtonHeight)
+                    .frame(width: ViewerToolbarMetrics.viewerButtonSize, height: ViewerToolbarMetrics.viewerButtonSize)
                     .contentShape(Rectangle())
             }
             .buttonStyle(ViewerToolbarButtonStyle.viewer(selected: imageParametersVisible))
@@ -684,7 +684,7 @@ struct ImageToolBar: View {
     private func toolbarButton(_ symbol: ViewerToolbarIcon.Symbol, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             ViewerToolbarIcon(symbol: symbol)
-                .frame(width: ViewerToolbarMetrics.buttonSize, height: ViewerToolbarMetrics.viewerButtonHeight)
+                .frame(width: ViewerToolbarMetrics.viewerButtonSize, height: ViewerToolbarMetrics.viewerButtonSize)
                 .contentShape(Rectangle())
         }
         .buttonStyle(ViewerToolbarButtonStyle.viewer())

@@ -772,7 +772,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
     var defaultDisplayRequestID = 0 {
         didSet {
             guard oldValue != defaultDisplayRequestID else { return }
-            cancelWheelZoom()
+            cancelContinuousZoom()
             alignsImageToTop = displayMode.startsOverflowAtTop
             needsLayout = true
         }
@@ -780,7 +780,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
     var displayMode: ImageDisplayMode = .fitWindow {
         didSet {
             guard oldValue != displayMode else { return }
-            cancelWheelZoom()
+            cancelContinuousZoom()
             alignsImageToTop = displayMode.startsOverflowAtTop
             needsLayout = true
         }
@@ -790,7 +790,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         didSet {
             let imageChanged = oldValue !== image
             if imageChanged {
-                cancelWheelZoom()
+                cancelContinuousZoom()
                 scaleBeforeRotationLimit = nil
                 cancelImageDragCandidate()
                 cancelCloseGesture()
@@ -996,6 +996,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
     var fixedWindowEnabled: Bool {
         didSet {
             guard oldValue != fixedWindowEnabled else { return }
+            cancelContinuousZoom()
             scaleBeforeRotationLimit = nil
             needsLayout = true
             window?.invalidateCursorRects(for: self)
@@ -1092,7 +1093,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        cancelWheelZoom()
+        cancelContinuousZoom()
         needsLayout = true
         if let closeGestureMonitor { NSEvent.removeMonitor(closeGestureMonitor) }
         closeGestureMonitor = nil
@@ -1372,8 +1373,10 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
             let hidden = (displayMode == .fitWindow && geometry.zoomScale <= 1.001) || fitsPreview
             if hidden && !tiles.isHidden { source.discardDetailCache(includingIntermediate: false) }
             let becomingVisible = tiles.isHidden && !hidden
-            tiles.setActive(!hidden)
-            tiles.isHidden = hidden
+            if tiles.isHidden != hidden {
+                tiles.setActive(!hidden)
+                tiles.isHidden = hidden
+            }
             // Semitransparent native tiles must not composite over the same
             // semitransparent preview. Opaque photos keep the loading fallback.
             let preview = source.hasAlpha && !hidden ? nil : image
@@ -1544,48 +1547,58 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         let step: CGFloat = event.hasPreciseScrollingDeltas ? 0.0018 : 0.018
         let multiplier = exp(abs(delta) * step)
         let factor = delta > 0 ? multiplier : 1 / multiplier
+        enqueueZoom(factor, event: event, isWheel: true)
+    }
+
+    private func enqueueZoom(_ factor: CGFloat, event: NSEvent, isWheel: Bool) {
+        // Wheel and pinch use different rules for images that already overflow the window.
+        if let pendingZoom, pendingZoom.isWheel != isWheel { displayContinuousZoom() }
         let anchor = zoomAnchor(for: event)
         guard window?.inLiveResize != true, let screen = zoomResizeScreen else {
+            cancelContinuousZoom()
             applyZoom(multiplier: factor, anchorPoint: anchor)
             return
         }
 
-        // Multiple wheel events can arrive before the next screen refresh.
-        pendingWheelZoom = ((pendingWheelZoom?.factor ?? 1) * factor, anchor)
-        if wheelDisplayLink == nil {
-            let link = screen.displayLink(target: self, selector: #selector(displayWheelZoom))
-            wheelDisplayLink = link
+        pendingZoom = ((pendingZoom?.factor ?? 1) * factor, anchor, isWheel)
+        if zoomDisplayLink == nil {
+            let link = screen.displayLink(target: self, selector: #selector(displayContinuousZoom))
+            zoomDisplayLink = link
             link.add(to: .main, forMode: .common)
         }
     }
 
-    private var pendingWheelZoom: (factor: CGFloat, anchor: CGPoint?)?
-    private var wheelDisplayLink: CADisplayLink?
+    private(set) var isApplyingContinuousZoom = false
+    private var pendingZoom: (factor: CGFloat, anchor: CGPoint?, isWheel: Bool)?
+    private var zoomDisplayLink: CADisplayLink?
 
-    private func cancelWheelZoom() {
-        pendingWheelZoom = nil
-        wheelDisplayLink?.invalidate()
-        wheelDisplayLink = nil
+    private func cancelContinuousZoom() {
+        pendingZoom = nil
+        zoomDisplayLink?.invalidate()
+        zoomDisplayLink = nil
     }
 
-    @objc private func displayWheelZoom() {
-        guard let pending = pendingWheelZoom else {
-            cancelWheelZoom()
+    @objc private func displayContinuousZoom() {
+        guard let pending = pendingZoom, window?.inLiveResize != true, zoomResizeScreen != nil else {
+            cancelContinuousZoom()
             return
         }
-        pendingWheelZoom = nil
-        applyZoom(multiplier: pending.factor, anchorPoint: pending.anchor, isWheelZoom: true)
+        pendingZoom = nil
+        isApplyingContinuousZoom = true
+        defer { isApplyingContinuousZoom = false }
+        applyZoom(multiplier: pending.factor, anchorPoint: pending.anchor, isWheelZoom: pending.isWheel)
     }
 
     override func magnify(with event: NSEvent) {
         slideshow?.pause()
-        interruptMotion()
+        if pendingZoom == nil { interruptMotion() }
         guard event.magnification != 0 else { return }
-        applyZoom(multiplier: 1 + event.magnification, anchorPoint: zoomAnchor(for: event))
+        enqueueZoom(1 + event.magnification, event: event, isWheel: false)
     }
 
     func applyToolbarZoom(request: ImageZoomRequest) {
         guard handledZoomRequestID != request.id else { return }
+        if pendingZoom != nil { displayContinuousZoom() }
         handledZoomRequestID = request.id
         let visual = visualTransform()
         let velocity = imageMotionView.layer?.animation(forKey: Self.transformAnimationKey) != nil
@@ -1622,9 +1635,6 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         panOffset = adjustment.panOffset
         onZoomChanged?(adjustment.zoomScale)
         onPanChanged?(adjustment.panOffset)
-        if backend == .vision {
-            updateSelectionOverlay()
-        }
     }
 
     private var zoomResizeScreen: NSScreen? {
@@ -1641,7 +1651,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         guard let window, let screen = zoomResizeScreen, windowLongPressEnabled else { return nil }
         let size = currentGeometry().rotatedImageSize
         guard size.width > 0, size.height > 0 else { return nil }
-        cancelWheelZoom()
+        cancelContinuousZoom()
         // AppKit proposes a frame including the title bar. Constrain only the content.
         func content(_ frameSize: NSSize) -> NSSize {
             window.contentRect(forFrameRect: NSRect(origin: .zero, size: frameSize)).size
@@ -1693,8 +1703,8 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
     func resizeWindowForRotation(to rotation: Int) {
         guard let window, !window.inLiveResize, let screen = zoomResizeScreen,
               windowLongPressEnabled, rotation != rotationDegrees else { return }
-        // Finish the last wheel tick in the coordinate system in which it arrived.
-        if pendingWheelZoom != nil { displayWheelZoom() }
+        // Finish the last zoom step in the coordinate system in which it arrived.
+        if pendingZoom != nil { displayContinuousZoom() }
         let requestedScale = scaleBeforeRotationLimit ?? currentGeometry().displayScale
         rotationDegrees = rotation
         panOffset = .zero
@@ -3165,6 +3175,10 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
 
     private func updateSelectionOverlay() {
         guard backend == .vision else { return }
+        guard !selectedFragmentLocations.isEmpty else {
+            if !selectionOverlayView.selectionRects.isEmpty { selectionOverlayView.selectionRects = [] }
+            return
+        }
         let geometry = currentGeometry()
         selectionOverlayView.selectionRects = selectedFragments().map {
             fragmentRectInView($0, geometry: geometry)

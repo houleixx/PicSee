@@ -188,6 +188,7 @@ final class WindowManager {
     private var applicationActivationObserver: AnyCancellable?
     private let loadingMode: ImageLoadingMode
     private let screenGeometryOverride: ScreenGeometry?
+    private var pendingZoomSave: Task<Void, Never>?
     private var titleObserver: AnyCancellable?
     private var appearanceObserver: AnyCancellable?
     private var keyEventMonitor: Any?
@@ -554,7 +555,19 @@ final class WindowManager {
         let delegate = WindowDelegate(
             onFrameChanged: { [weak self, weak window] in
                 guard let self, let window else { return }
-                self.saveWindowFrame(window)
+                guard window.resizeCanvas?.isApplyingContinuousZoom == true, let frame = window.persistableFrame else {
+                    self.saveWindowFrame(window)
+                    return
+                }
+                // A centered resize can send both move and resize notifications.
+                self.pendingZoomSave?.cancel()
+                self.pendingZoomSave = Task { @MainActor [weak self] in
+                    do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+                    guard let self, !Task.isCancelled else { return }
+                    self.pendingZoomSave = nil
+                    WindowFramePreference.save(frame)
+                    updateTitle()
+                }
             },
             onUserFrameChanged: { [weak self, weak window] in
                 guard let self, let window, !self.isApplyingAutomaticFrame,
@@ -567,6 +580,8 @@ final class WindowManager {
                 self.automaticSizingPausedByUser = true
             },
             onWindowResized: { [weak self, weak window] in
+                // Display scale changes already refresh the title during zoom.
+                guard window?.resizeCanvas?.isApplyingContinuousZoom != true else { return }
                 updateTitle()
                 guard let self, let window, !self.isApplyingAutomaticFrame,
                       self.updateViewerRestoreURL == nil,
@@ -766,6 +781,8 @@ final class WindowManager {
     }
 
     private func saveWindowFrame(_ window: ViewerWindow) {
+        pendingZoomSave?.cancel()
+        pendingZoomSave = nil
         guard let frame = window.persistableFrame else { return }
         WindowFramePreference.save(frame)
         if WindowFramePreference.isFixedEnabled() {

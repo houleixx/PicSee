@@ -28,6 +28,38 @@ final class ImageDefaultDisplayInteractionTests: XCTestCase {
         }
     }
 
+    func testFollowingPinchBatchesBothDirectionsAndCancelsOnNavigation() async throws {
+        let suite = "PicSee.Zoom.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        WindowFollowsZoomPreference.setEnabled(true, in: defaults)
+        let (window, canvas) = fixture(defaults: defaults)
+        defer { window.close() }
+        window.center()
+        canvas.image = try bitmapImage(width: 1600, height: 1200)
+        canvas.debugCancelTextRecognition()
+        canvas.layoutSubtreeIfNeeded()
+        var width: CGFloat = 400
+        for delta: CGFloat in [0.005, -0.01] {
+            window.resizeCount = 0
+            for _ in 0..<24 {
+                canvas.magnify(with: DefaultDisplayScrollEvent(delta: delta))
+                width *= 1 + delta
+            }
+            canvas.magnify(with: DefaultDisplayScrollEvent(delta: 0))
+            XCTAssertEqual(window.resizeCount, 0)
+            try await settle()
+            XCTAssertEqual(window.resizeCount, 1)
+            XCTAssertEqual(canvas.debugGeometry.displaySize.width, width, accuracy: 0.01)
+        }
+        canvas.magnify(with: DefaultDisplayScrollEvent(delta: 0.2))
+        canvas.image = try bitmapImage(width: 1200, height: 900)
+        canvas.debugCancelTextRecognition()
+        try await settle()
+        XCTAssertEqual(window.resizeCount, 1)
+        XCTAssertEqual(canvas.zoomScale, 1)
+    }
+
     func testWindowFollowsZoomBatchesWheelBurst() async throws {
         let suite = "PicSee.Zoom.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -534,6 +566,8 @@ final class ImageDefaultDisplayInteractionTests: XCTestCase {
         try await settle()
         XCTAssertEqual(window.frame.size, NSSize(width: 320, height: 220))
         XCTAssertEqual(canvas.debugGeometry.displaySize.width, 400 * exp(-80 * 0.018), accuracy: 0.01)
+
+        XCTAssertEqual(defaults.string(forKey: WindowFramePreference.defaultsKey), NSStringFromRect(window.frame))
 
         // The system sizes the entire frame, but only the content should match the image.
         let chrome = window.frame.height - canvas.bounds.height
@@ -1185,6 +1219,7 @@ private final class DefaultDisplayScrollEvent: NSEvent {
         super.init()
     }
     required init?(coder: NSCoder) { fatalError("Not used") }
+    override var magnification: CGFloat { delta }
     override var scrollingDeltaY: CGFloat { delta }
     override var scrollingDeltaX: CGFloat { 0 }
     override var hasPreciseScrollingDeltas: Bool { trackpad }

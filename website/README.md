@@ -22,10 +22,9 @@
 4. Build output directory 填写 `website`。
 5. 保存并部署。
 
-网站的下载与 GitHub 链接均在新窗口/标签页打开。3 个最新版下载入口直接使用固定地址：
-`https://github.com/houleixx/PicSee/releases/latest/download/PicSee.dmg`。
-Release workflow 在最终 DMG 验证后复制并校验 `PicSee.dmg`，与带版本号的 DMG 一同上传。发布新版本无需修改网站下载 URL，也不需要 Worker、Pages Function 或 GitHub API 查询。
-首次部署此链接前，Latest Release 需要已包含 `PicSee.dmg`。
+中英文页面的下载链接统一指向 `https://picsee.pages.dev/download/PicSee.dmg`。本站独立部署 `_worker.js` 和 `_routes.json`，仅处理 `/updates/latest` 和 `/download/*`。在项目根目录运行 `node --test Scripts/test-download-proxy.mjs` 可验证路由与缓存。代理每次解析最新版本，只缓存带版本号的文件，下载时保留文件名中的版本号。发布流程仍需同时上传 `PicSee.dmg` 和版本化 DMG。
+
+正常点击时，下载脚本在代理失败、超时或文件异常时切换到 GitHub 原始下载链接。禁用脚本或复制链接时，浏览器直接请求代理。应用内检查更新优先请求 `https://picsee.pages.dev/updates/latest`，边缘缓存有效期为 5 分钟。超时、请求失败或版本信息无效时，直接查询 GitHub 公开发布页。应用内更新使用带版本号的地址，继续执行 DMG、应用身份与代码签名验证。
 
 ## 问题反馈入口
 

@@ -12,6 +12,7 @@ enum GitHubReleaseClientError: Error {
 }
 
 struct GitHubReleaseClient {
+    static let versionHintURL = URL(string: "https://picsee.pages.dev/updates/latest")!
     static let latestReleaseURL = URL(string: "https://github.com/houleixx/PicSee/releases/latest")!
 
     private struct ReleasePayload: Decodable {
@@ -23,7 +24,34 @@ struct GitHubReleaseClient {
     }
 
     func fetchLatestRelease() async throws -> GitHubRelease {
-        let (data, response) = try await URLSession.shared.data(for: Self.makeLatestReleaseRequest())
+        try await Self.fetchLatest { try await URLSession.shared.data(for: $0) }
+    }
+
+    static func fetchLatest(
+        using load: (URLRequest) async throws -> (Data, URLResponse)
+    ) async throws -> GitHubRelease {
+        try Task.checkCancellation()
+        var request = URLRequest(url: versionHintURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
+        request.setValue("PicSee", forHTTPHeaderField: "User-Agent")
+        do {
+            let (data, response) = try await load(request)
+            if let http = response as? HTTPURLResponse, http.statusCode == 200,
+               http.url == versionHintURL, data.count <= 1024 {
+                let release = try decodeRelease(from: data)
+                if release.tagName.wholeMatch(of: /^v(?:0|[1-9][0-9]{0,9})(?:[.](?:0|[1-9][0-9]{0,9})){2}$/) != nil {
+                    return release
+                }
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as URLError where error.code == .cancelled {
+            throw error
+        } catch {
+            // Network and decoding failures fall through to the public release page.
+        }
+
+        try Task.checkCancellation()
+        let (data, response) = try await load(makeLatestReleaseRequest())
         if let httpResponse = response as? HTTPURLResponse, !(200..<300).contains(httpResponse.statusCode) {
             throw GitHubReleaseClientError.invalidHTTPStatus(httpResponse.statusCode)
         }

@@ -99,6 +99,10 @@ a {
   white-space: nowrap;
 }
 
+html[lang="zh-CN"] .hero-badge {
+  transform: translateY(2px);
+}
+
 .section-title {
   font-size: clamp(26px, 3.2vw, 44px);
   font-weight: 600;

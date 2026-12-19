@@ -215,8 +215,60 @@ final class UpdateChecker: ObservableObject {
         from sourceURL: URL,
         progress: @MainActor @Sendable @escaping (Double) -> Void
     ) async throws {
-        let (bytes, response) = try await URLSession.shared.bytes(from: sourceURL)
+        let target = currentAppBundleURL()
+        let staging = try await prepareWithFallback(from: sourceURL, progress: progress) { url in
+            let dmg = try await downloadDMG(url, original: sourceURL, progress: progress)
+            return try await UpdateInstaller.prepare(dmg: dmg, target: target)
+        }
+        // Never retry the installer once control has been handed off.
+        do {
+            try await startInstaller(staging: staging, targetAppURL: target)
+        } catch {
+            try? FileManager.default.removeItem(at: staging)
+            throw error
+        }
+    }
+
+    nonisolated static func prepareWithFallback(
+        from source: URL,
+        progress: @MainActor @Sendable (Double) -> Void,
+        prepare: (URL) async throws -> URL
+    ) async throws -> URL {
+        try Task.checkCancellation()
+        let prefix = "https://github.com/houleixx/PicSee/releases/download/"
+        if source.absoluteString.hasPrefix(prefix),
+           let proxy = URL(string: "https://picsee.pages.dev/download/" + source.lastPathComponent) {
+            do {
+                return try await prepare(proxy)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let error as URLError where error.code == .cancelled {
+                throw error
+            } catch UpdateInstaller.Failure.unsupportedInstalledSignature {
+                throw UpdateInstaller.Failure.unsupportedInstalledSignature
+            } catch {
+                try Task.checkCancellation()
+                await progress(0)
+            }
+        }
+        try Task.checkCancellation()
+        return try await prepare(source)
+    }
+
+    nonisolated private static func downloadDMG(
+        _ url: URL, original sourceURL: URL,
+        progress: @MainActor @Sendable @escaping (Double) -> Void
+    ) async throws -> URL {
+        var request = URLRequest(url: url)
+        if url != sourceURL {
+            request.timeoutInterval = 15
+            request.httpShouldHandleCookies = false
+        }
+        let (bytes, response) = try await URLSession.shared.bytes(for: request)
         try UpdateInstaller.validateResponse(response)
+        if url != sourceURL, response.mimeType != "application/octet-stream" {
+            throw UpdateInstaller.Failure.invalidResponse
+        }
         let expectedContentLength = response.expectedContentLength
         let temporaryURL = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString)
@@ -257,20 +309,13 @@ final class UpdateChecker: ObservableObject {
         }
         try UpdateInstaller.validateLength(downloaded: downloadedBytes, expected: expectedContentLength)
         try fileHandle.close()
-        await progress(1)
+        try Task.checkCancellation()
 
         let destinationURL = try updateDownloadDestination(for: sourceURL)
         let fileManager = FileManager.default
         try? fileManager.removeItem(at: destinationURL)
         try fileManager.moveItem(at: temporaryURL, to: destinationURL)
-        let target = currentAppBundleURL()
-        let staging = try await UpdateInstaller.prepare(dmg: destinationURL, target: target)
-        do {
-            try await startInstaller(staging: staging, targetAppURL: target)
-        } catch {
-            try? fileManager.removeItem(at: staging)
-            throw error
-        }
+        return destinationURL
     }
 
     static func installTargetDirectory(

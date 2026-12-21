@@ -70,11 +70,82 @@ final class ImageSortOrderTests: XCTestCase {
         }
     }
 
-    func testDateGroupsRequireMatchingDescendingItemRule() {
+    func testDateGroupIsIndependentOfSortColumn() {
         let settings = FinderStoredViewSettings(records: ["GRP0": Data("Date Added".utf16BigEndianBytes)], columnOptions: ["ArrangeBy": "pAdd"])
         XCTAssertEqual(settings.columnOrder, ImageSortOrder(field: .addedDate, ascending: false))
-        XCTAssertFalse(settings.supportsGrouping(for: .init(field: .addedDate, ascending: true)))
-        XCTAssertFalse(settings.supportsGrouping(for: .init(field: .modificationDate, ascending: false)))
+        XCTAssertEqual(settings.dateGroup, .addedDate)
+        XCTAssertTrue(settings.supportsGrouping)
+    }
+
+    func testDateSectionsKeepTheirOwnOrderAndSortNamesWithinEachSection() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 4, day: 12, hour: 12)))
+        func item(_ name: String, daysAgo: Int) throws -> URL {
+            let date = try XCTUnwrap(calendar.date(byAdding: .day, value: -daysAgo, to: now))
+            return try file(name + ".png", date: date.timeIntervalSince1970)
+        }
+        let expected = try [
+            item("z", daysAgo: 0), item("y", daysAgo: 1),
+            item("b2", daysAgo: 8), item("b10", daysAgo: 2),
+            item("a", daysAgo: 38), item("c", daysAgo: 9),
+            item("aa", daysAgo: 39), item("ab", daysAgo: 41),
+            item("ac", daysAgo: 60), item("0", daysAgo: 150)
+        ]
+        XCTAssertEqual(ImageSortOrder.filename.sorted(expected.reversed(), groupedBy: .modificationDate,
+                                                      now: now, calendar: calendar), expected)
+        let ascending = ImageSortOrder(field: .modificationDate, ascending: true)
+        XCTAssertEqual(ascending.sorted(Array(expected.prefix(6)), groupedBy: .modificationDate,
+                                       now: now, calendar: calendar), Array(expected.prefix(6)))
+    }
+
+    func testAddedDateColumnResolvesAmbiguousNameWithoutOverridingOtherLiveColumns() async throws {
+        let z = try file("z.png", date: 10)
+        let a = try file("a.png", date: 20)
+        let column: [String: Any] = ["identifier": "dateAdded", "visible": true, "ascending": false]
+        for columns: Any in [[column] as Any, ["dateAdded": column] as Any] {
+            let data = try PropertyListSerialization.data(fromPropertyList: [
+                "columns": columns, "sortColumn": "dateAdded"
+            ], format: .binary, options: 0)
+            let settings = FinderStoredViewSettings(records: [
+                "GRP0": Data("Date Added".utf16BigEndianBytes), "lsvC": data
+            ], columnOptions: [:])
+            XCTAssertEqual(settings.savedAddedDateOrder, ImageSortOrder(field: .addedDate, ascending: false))
+            func read(_ output: String) async -> FolderOrderingResult {
+                let provider = FinderFolderOrderProvider({ _ in output }, directoryReader: { _ in [a, z] },
+                    permissionRequester: { true }, settingsReader: { _ in
+                        FinderStoredViewSettings(records: ["lsvC": data], columnOptions: [:])
+                    })
+                return await provider.ordering(for: folder)
+            }
+            let ambiguous = await read("RULE\tname\tASC")
+            XCTAssertEqual(ambiguous.status, L10n.text("按 Finder 保存的排列：") + ImageSortOrder(field: .addedDate, ascending: false).title)
+            let modified = await read("RULE\tmodificationDate\tASC")
+            XCTAssertEqual(modified.urls, [z, a])
+        }
+    }
+
+    func testGroupedIconsUseSavedItemRuleWhenPositionsAreUnavailable() async throws {
+        let z = try file("z.png", date: 10)
+        let a = try file("a.png", date: 20)
+        let data = try PropertyListSerialization.data(fromPropertyList: ["arrangeBy": "name"],
+                                                      format: .binary, options: 0)
+        let provider = FinderFolderOrderProvider(
+            { _ in "POSITION\n\(z.absoluteString)\t-1\t-1\n\(a.absoluteString)\t-1\t-1" },
+            directoryReader: { _ in [z, a] }, permissionRequester: { true },
+            settingsReader: { _ in FinderStoredViewSettings(records: [
+                "GRP0": Data("Date Added".utf16BigEndianBytes), "icvp": data
+            ], columnOptions: [:]) }
+        )
+        let result = await provider.ordering(for: folder)
+        XCTAssertEqual(result.urls, [a, z])
+    }
+
+    func testHiddenAddedDateColumnDoesNotOverrideLiveName() throws {
+        let data = try PropertyListSerialization.data(fromPropertyList: [
+            "sortColumn": "dateAdded", "columns": [["identifier": "dateAdded", "visible": false, "ascending": true]]
+        ], format: .binary, options: 0)
+        XCTAssertNil(FinderStoredViewSettings(records: ["lsvC": data], columnOptions: [:]).savedAddedDateOrder)
     }
 
     func testSavedListRuleUsesLiveDirectionAndRecognizesAddedDate() throws {
@@ -108,14 +179,24 @@ final class ImageSortOrderTests: XCTestCase {
         data.replaceSubrange(284..<292, with: Data("GRP0ustr".utf8))
         integer(10, 292)
         data.replaceSubrange(296..<316, with: Data("Date Added".utf16BigEndianBytes))
-        let records = try FinderViewRecordReader.records(in: data, filename: "photos")
-        XCTAssertEqual(String(data: try XCTUnwrap(records["GRP0"]), encoding: .utf16BigEndian), "Date Added")
-        XCTAssertTrue(try FinderViewRecordReader.records(in: data, filename: "other").isEmpty)
+        let records = try FinderViewRecordReader.read(in: data, filename: "photos")
+        XCTAssertEqual(String(data: try XCTUnwrap(records.fields["GRP0"]), encoding: .utf16BigEndian), "Date Added")
+        XCTAssertTrue(try FinderViewRecordReader.read(in: data, filename: "other").fields.isEmpty)
         for length in [0, 8, 100, 300, 2100, 3100] {
-            XCTAssertThrowsError(try FinderViewRecordReader.records(in: Data(data.prefix(length)), filename: "photos"))
+            XCTAssertThrowsError(try FinderViewRecordReader.read(in: Data(data.prefix(length)), filename: "photos"))
         }
+        data.replaceSubrange(284..<292, with: Data("Ilocblob".utf8))
+        integer(16, 292)
+        integer(390, 296)
+        integer(183310, 300)
+        let icons = try FinderViewRecordReader.read(in: data, filename: ".").icons
+        let settings = FinderStoredViewSettings(records: [:], columnOptions: [:], iconLocations: icons)
+        XCTAssertEqual(settings.iconPosition(for: "photos")?.y, 183310)
+        integer(1, 40) // An internal node was declared but the root is a leaf.
+        XCTAssertThrowsError(try FinderViewRecordReader.read(in: data, filename: "."))
+        integer(0, 40)
         integer(UInt32.max, 264)
-        XCTAssertThrowsError(try FinderViewRecordReader.records(in: data, filename: "photos"))
+        XCTAssertThrowsError(try FinderViewRecordReader.read(in: data, filename: "photos"))
     }
 }
 

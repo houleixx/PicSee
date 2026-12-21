@@ -151,10 +151,15 @@ final class LargeImageSource: @unchecked Sendable {
         lock.withLock {
             guard let image = originalLocked() else { return nil }
             if orientation == 1 { return image }
-            guard let dimensions = try? ImageRenderBudget.dimensions(for: pixelSize),
-                  let context = CGContext(data: nil, width: dimensions.width, height: dimensions.height,
-                    bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
-                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            guard let dimensions = try? ImageRenderBudget.dimensions(for: pixelSize) else { return nil }
+            func bitmap(in space: CGColorSpace) -> CGContext? {
+                CGContext(data: nil, width: dimensions.width, height: dimensions.height,
+                          bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            }
+            // Preserve the source RGB profile when normalizing EXIF orientation.
+            let rgb = image.colorSpace.flatMap { $0.model == .rgb ? bitmap(in: $0) : nil }
+            guard let context = rgb ?? bitmap(in: CGColorSpaceCreateDeviceRGB()) else { return nil }
             drawLocked(image, in: context)
             return context.makeImage()
         }

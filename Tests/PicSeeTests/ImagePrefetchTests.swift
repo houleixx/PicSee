@@ -5,6 +5,47 @@ import Testing
 
 @MainActor
 struct ImagePrefetchTests {
+    @Test func pressureDropsNeighborsCancelsPendingWorkAndResumesOnNextTurn() async throws {
+        let fixture = try PrefetchFixture()
+        defer { fixture.remove() }
+        let budget = ImageCacheBudget(limit: 4096)
+        let reads = PrefetchReads(heldURL: fixture.urls[2])
+        let cache = ImagePrefetchCache(budget: budget, prefetchReader: { url, _ in await reads.prefetch(url) })
+        let loaded = try #require(LoadedImage.read(fixture.urls[0]))
+        cache.didDisplay(fixture.urls[0], image: loaded, retainingPrevious: false)
+        cache.didDisplay(fixture.urls[1], image: loaded, retainingPrevious: true)
+        cache.prefetch(fixture.urls[2])
+        try await eventually { await reads.isHeld }
+        budget.setSuspended(true)
+        await reads.finish()
+        cache.prefetch(fixture.urls[3])
+        #expect(await cache.load(fixture.urls[0], reader: { await reads.read($0) }) != nil)
+        #expect(await reads.foreground == [fixture.urls[0]])
+        #expect(await reads.prefetched == [fixture.urls[2]])
+        budget.setSuspended(false)
+        cache.prefetch(fixture.urls[3])
+        try await eventually { await reads.prefetched == [fixture.urls[2], fixture.urls[3]] }
+        #expect(await cache.load(fixture.urls[3], reader: { await reads.read($0) }) != nil)
+        #expect(await reads.foreground == [fixture.urls[0]])
+    }
+
+    @Test func sharedLimitEvictsLeastRecentlyUsedWindowNeighbor() async throws {
+        let fixture = try PrefetchFixture()
+        defer { fixture.remove() }
+        let reads = PrefetchReads()
+        let loaded = try #require(LoadedImage.read(fixture.urls[0]))
+        let budget = ImageCacheBudget(limit: 8 * 8 * 8 + Int(loaded.byteCount ?? 0))
+        let first = ImagePrefetchCache(budget: budget)
+        let second = ImagePrefetchCache(budget: budget)
+        first.didDisplay(fixture.urls[0], image: loaded, retainingPrevious: false)
+        first.didDisplay(fixture.urls[1], image: loaded, retainingPrevious: true)
+        second.didDisplay(fixture.urls[2], image: loaded, retainingPrevious: false)
+        second.didDisplay(fixture.urls[3], image: loaded, retainingPrevious: true)
+        _ = await first.load(fixture.urls[0], reader: { await reads.read($0) })
+        _ = await second.load(fixture.urls[2], reader: { await reads.read($0) })
+        #expect(await reads.foreground == [fixture.urls[0]])
+    }
+
     @Test func openingAloneDoesNotPrefetchAndPagingOnlyFetchesOneNeighbor() async throws {
         let fixture = try PrefetchFixture()
         defer { fixture.remove() }

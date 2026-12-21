@@ -25,6 +25,34 @@ final class ImageLoadingTests: XCTestCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
+    func testRapidNavigationInLargeSnapshot() async throws {
+        struct Order: FinderFolderOrderProviding {
+            let urls: [URL]
+            func orderedURLs(for folderURL: URL) async -> [URL]? { urls }
+            func ordering(for folderURL: URL) async -> FolderOrderingResult {
+                FolderOrderingResult(urls: urls, status: "", navigationSnapshot: urls)
+            }
+        }
+        // Only endpoints and prefetch neighbors need files. All key presses
+        // run in one main-actor turn, before any intermediate decode can start.
+        var urls = (0..<10_000).map { directory.appendingPathComponent("item-\($0).png") }
+        urls[5000] = images[0]
+        urls[5200] = images[1]
+        urls[5201] = images[2]
+        urls[4999] = directory.appendingPathComponent("previous.png").standardizedFileURL
+        try FileManager.default.copyItem(at: images[2], to: urls[4999])
+        let model = ImageViewerViewModel(imageURL: images[0], finderOrderProvider: Order(urls: urls))
+        try await waitUntil { model.isNavigationOrderReady && !model.isImageLoading }
+        for round in 0..<6 {
+            for _ in 0..<200 {
+                if round.isMultiple(of: 2) { model.navigateToNext() } else { model.navigateToPrevious() }
+            }
+            try await waitUntil { !model.isImageLoading }
+            XCTAssertEqual(model.currentURL, images[round.isMultiple(of: 2) ? 1 : 0])
+            XCTAssertNotNil(model.image)
+        }
+    }
+
     func testInitialLoadDoesNotBlockMainActorAndQueuesNavigation() async throws {
         let gate = ImageReadGate()
         let model = ImageViewerViewModel(loadingMode: .background, imageURL: images[0],
@@ -59,6 +87,46 @@ final class ImageLoadingTests: XCTestCase {
         await Task.yield()
         XCTAssertEqual(model.currentURL, images[2])
         XCTAssertFalse(model.isImageLoading)
+    }
+
+    func testReopenReloadsReplacedFileButPreservesEditsAndLastGoodImage() async throws {
+        let model = ImageViewerViewModel(imageURL: images[0])
+        try await waitUntil { model.image != nil && model.isNavigationOrderReady }
+        let original = model.image
+        let session = model.sessionID
+        let data = try Data(contentsOf: images[0])
+        try data.write(to: images[0], options: .atomic)
+        model.isScreenshotEditing = true
+        model.openImage(images[0])
+        XCTAssertFalse(model.isImageLoading)
+        XCTAssertTrue(model.image === original)
+        model.isScreenshotEditing = false
+        model.openImage(images[0])
+        try await waitUntil { !model.isImageLoading && model.isNavigationOrderReady }
+        XCTAssertEqual(model.sessionID, session)
+        XCTAssertNotNil(model.image)
+        XCTAssertFalse(model.image === original)
+        let replacement = model.image
+        try Data().write(to: images[0], options: .atomic)
+        model.openImage(images[0])
+        try await waitUntil { !model.isImageLoading }
+        XCTAssertTrue(model.image === replacement)
+        XCTAssertNotNil(model.fileOperationError)
+    }
+
+    func testDeletedNeighborShiftsPendingIndexAndWraps() async throws {
+        let model = ImageViewerViewModel(imageURL: images[0])
+        try await waitUntil { model.image != nil && model.isNavigationOrderReady }
+        try FileManager.default.removeItem(at: images[1])
+        model.navigateToNext()
+        try await waitUntil { !model.isImageLoading }
+        XCTAssertEqual(model.currentURL, images[2])
+        model.navigateToNext()
+        try await waitUntil { !model.isImageLoading }
+        XCTAssertEqual(model.currentURL, images[0])
+        model.navigateToPrevious()
+        try await waitUntil { !model.isImageLoading }
+        XCTAssertEqual(model.currentURL, images[2])
     }
 
     func testReopeningDisplayedImageCancelsPendingReplacementWithoutResettingSession() async throws {

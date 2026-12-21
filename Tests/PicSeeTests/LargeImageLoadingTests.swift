@@ -6,6 +6,32 @@ import UniformTypeIdentifiers
 
 @MainActor
 struct LargeImageLoadingTests {
+    @Test(arguments: [CGColorSpace.displayP3 as String, CGColorSpace.sRGB as String, CGColorSpace.adobeRGB1998 as String],
+          [UTType.png.identifier, UTType.jpeg.identifier])
+    func orientedFullResolutionPreservesRGBProfile(name: String, type: String) throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let space = try #require(CGColorSpace(name: name as CFString))
+        let context = try #require(CGContext(data: nil, width: 16, height: 9000, bitsPerComponent: 8,
+            bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(try #require(CGColor(colorSpace: space, components: [1, 0.25, 0, 1])))
+        context.fill(CGRect(x: 0, y: 0, width: 16, height: 9000))
+        let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, type as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, try #require(context.makeImage()), [kCGImagePropertyOrientation: 6] as CFDictionary)
+        try #require(CGImageDestinationFinalize(destination))
+        let loaded = try #require(LoadedImage.read(url))
+        let full = try #require(loaded.image.fullResolutionCGImage)
+        #expect(full.width == 9000)
+        #expect(full.colorSpace?.name as String? == name)
+        let sample = try #require(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
+            bytesPerRow: 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        sample.draw(full, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let rgba = try #require(sample.data).assumingMemoryBound(to: UInt8.self)
+        #expect(rgba[0] > 248)
+        #expect(abs(Int(rgba[1]) - 64) < 8)
+        #expect(rgba[2] < 8)
+    }
+
     @Test(arguments: [UTType.jpeg.identifier, UTType.png.identifier])
     func oversizedImagesKeepSourceSizeWithoutOversizedDisplayBitmaps(type: String) throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

@@ -22,34 +22,15 @@ final class FolderImageNavigator {
         self.fileManager = fileManager
         let standardizedCurrent = currentImageURL.standardizedFileURL
         let folderURL = standardizedCurrent.deletingLastPathComponent()
-        let folderContents: [URL]
-
-        do {
-            folderContents = try fileManager.contentsOfDirectory(
-                at: folderURL,
-                includingPropertiesForKeys: [.isRegularFileKey],
-                options: [.skipsHiddenFiles]
-            )
-        } catch {
-            self.images = [standardizedCurrent]
-            self.currentIndex = 0
-            return
-        }
-
-        let sortedImages = folderContents
-            .map { $0.standardizedFileURL }
-            .filter { Self.isBrowsableMedia($0) && Self.isRegularFile($0) }
-            .sorted { lhs, rhs in
-                lhs.lastPathComponent.localizedStandardCompare(rhs.lastPathComponent) == .orderedAscending
-            }
-
         let preferredImages = Self.normalizedPreferredOrder(preferredOrder, in: folderURL)
-        if preferredImages.contains(standardizedCurrent) {
+        if let index = preferredImages.firstIndex(of: standardizedCurrent) {
             self.images = preferredImages
-            self.currentIndex = preferredImages.firstIndex(of: standardizedCurrent) ?? 0
+            self.currentIndex = index
             return
         }
 
+        let media = try? Self.scan(folderURL, fileManager: fileManager)
+        let sortedImages = Self.filenameOrder(media?.urls ?? [])
         if let index = sortedImages.firstIndex(of: standardizedCurrent) {
             self.images = sortedImages
             self.currentIndex = index
@@ -59,12 +40,37 @@ final class FolderImageNavigator {
         }
     }
 
+    static func filenameOrder(_ urls: [URL]) -> [URL] {
+        urls.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+    }
+
+    struct DirectorySnapshot {
+        let urls: [URL]
+        let itemCount: Int
+    }
+
+    static func scan(_ folder: URL, fileManager: FileManager = .default) throws -> DirectorySnapshot {
+        // Directory enumeration can reject a symlink as its final component.
+        // Preserve the opened path so navigation and Finder use the same URLs.
+        let resolved = folder.resolvingSymlinksInPath()
+        let items = try fileManager.contentsOfDirectory(
+            at: resolved, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]
+        )
+        let urls: [URL] = items.compactMap { item in
+            guard isBrowsableMedia(item), isRegularFile(item) else { return nil }
+            return resolved == folder ? item.standardizedFileURL :
+                folder.appendingPathComponent(item.lastPathComponent, isDirectory: false).standardizedFileURL
+        }
+        return DirectorySnapshot(urls: urls, itemCount: items.count)
+    }
+
     /// A worker has already enumerated and validated this immutable snapshot.
     init(currentImageURL: URL, snapshot: [URL], fileManager: FileManager = .default) {
         self.fileManager = fileManager
         let current = currentImageURL.standardizedFileURL
-        images = snapshot.contains(current) ? snapshot : [current]
-        currentIndex = images.firstIndex(of: current) ?? 0
+        let index = snapshot.firstIndex(of: current)
+        images = index == nil ? [current] : snapshot
+        currentIndex = index ?? 0
     }
 
     static func isSupportedImage(_ url: URL) -> Bool {
@@ -113,17 +119,22 @@ final class FolderImageNavigator {
         return nil
     }
 
-    func move(to url: URL) {
-        let standardizedURL = url.standardizedFileURL
-        guard images.contains(standardizedURL) else { return }
+    // A queued turn may be ahead of the displayed image. Validate the hint
+    // against the live snapshot because deleted entries can shift indices.
+    func index(of url: URL, hint: Int? = nil) -> Int? {
+        let index = hint ?? currentIndex
+        if images.indices.contains(index), images[index] == url { return index }
+        return images.firstIndex(of: url)
+    }
 
+    func move(to url: URL, hint: Int? = nil) {
+        let standardizedURL = url.standardizedFileURL
+        guard let index = index(of: standardizedURL, hint: hint) else { return }
         let oldCurrentURL = images[currentIndex]
+        currentIndex = index
         if oldCurrentURL != standardizedURL,
            !fileManager.fileExists(atPath: oldCurrentURL.path) {
             removeFromSnapshot(oldCurrentURL)
-        }
-        if let index = images.firstIndex(of: standardizedURL) {
-            currentIndex = index
         }
     }
 

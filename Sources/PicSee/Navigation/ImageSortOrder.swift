@@ -23,6 +23,43 @@ struct ImageSortOrder: Equatable, Sendable {
     var title: String { L10n.text("%1$@%2$@", String(describing: field.title), String(describing: ascending ? L10n.text("升序") : L10n.text("降序"))) }
     static let filename = Self(field: .name, ascending: true)
 
+    // Finder orders date sections newest first, independently of the column
+    // direction inside each section. Keep the simple path for matching dates.
+    func sorted(_ urls: [URL], groupedBy group: Field?, now: Date = Date(),
+                calendar: Calendar = .current) -> [URL]? {
+        guard let group, !(group == field && !ascending) else { return sorted(urls) }
+        let key: URLResourceKey
+        let dateValue: KeyPath<URLResourceValues, Date?>
+        switch group {
+        case .creationDate: (key, dateValue) = (.creationDateKey, \.creationDate)
+        case .modificationDate: (key, dateValue) = (.contentModificationDateKey, \.contentModificationDate)
+        case .addedDate: (key, dateValue) = (.addedToDirectoryDateKey, \.addedToDirectoryDate)
+        default: return nil
+        }
+        // Finder's sections are consecutive: today, yesterday, the preceding
+        // seven days, then the preceding thirty. Use local days across DST.
+        let today = calendar.startOfDay(for: now)
+        guard let yesterday = calendar.date(byAdding: .day, value: -1, to: today),
+              let week = calendar.date(byAdding: .day, value: -7, to: yesterday),
+              let month = calendar.date(byAdding: .day, value: -30, to: week) else { return nil }
+        let boundaries = [today, yesterday, week, month]
+        var sections: [Date: [URL]] = [:]
+        for url in urls {
+            guard let values = try? url.resourceValues(forKeys: [key]),
+                  let date = values[keyPath: dateValue] else { return nil }
+            let unit: Calendar.Component = calendar.isDate(date, equalTo: today, toGranularity: .year) ? .month : .year
+            guard let section = boundaries.first(where: { date >= $0 }) ??
+                    calendar.dateInterval(of: unit, for: date)?.start else { return nil }
+            sections[section, default: []].append(url)
+        }
+        var result: [URL] = []
+        for section in sections.keys.sorted(by: >) {
+            guard let entries = sections[section], let items = sorted(entries) else { return nil }
+            result.append(contentsOf: items)
+        }
+        return result
+    }
+
     // Materialize metadata once, rather than performing file I/O inside the comparator.
     func sorted(_ urls: [URL]) -> [URL]? {
         let keys: Set<URLResourceKey>
@@ -74,5 +111,8 @@ struct ImageSortOrder: Equatable, Sendable {
 struct FolderOrderingResult: Sendable {
     let urls: [URL]?
     let status: String
+    // Only a provider that has scanned the directory can supply a complete
+    // navigation snapshot. A fallback order must not masquerade as Finder data.
+    var navigationSnapshot: [URL]? = nil
     static var unavailable: Self { Self(urls: nil, status: L10n.text("未能读取 Finder 顺序，当前按名称升序")) }
 }

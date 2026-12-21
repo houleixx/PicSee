@@ -378,6 +378,8 @@ final class WindowManager {
             backing: .buffered,
             defer: false
         )
+        // The manager owns the viewer until windowWillClose. Leave teardown to ARC.
+        window.isReleasedWhenClosed = false
         let pinningController = WindowPinningController(window: window)
         window.pinningController = pinningController
         let rootView = ImageViewerView(

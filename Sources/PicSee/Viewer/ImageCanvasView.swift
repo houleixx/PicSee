@@ -1132,6 +1132,9 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
                 self.resetMouseDrag()
                 if let monitor = self.windowLongPressMonitor { NSEvent.removeMonitor(monitor) }
                 self.windowLongPressMonitor = nil
+                // A closed window can still own its canvas. Break the subscription
+                // cycle here instead of waiting for viewDidMoveToWindow.
+                self.slideshowWindowObservations.removeAll()
             }
             .store(in: &slideshowWindowObservations)
         NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification, object: window)

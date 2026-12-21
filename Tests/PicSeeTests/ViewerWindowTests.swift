@@ -4,6 +4,42 @@ import XCTest
 
 @MainActor
 final class ViewerWindowTests: XCTestCase {
+    func testClosedViewerReleasesWindowAndImageModel() async throws {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("sample.png")
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 32, pixelsHigh: 32,
+            bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: url)
+
+        let manager = WindowManager(updateChecker: nil, finderOrderProvider: FilenameFolderOrderProvider(),
+                                    loadingMode: .immediate)
+        for _ in 0..<2 {
+            weak var window: NSWindow?
+            weak var model: ImageViewerViewModel?
+            try autoreleasepool {
+                manager.openViewer(for: url)
+                let viewer = try XCTUnwrap(manager.currentWindow as? ViewerWindow)
+                window = viewer
+                model = manager.currentViewModel
+                viewer.contentView?.layoutSubtreeIfNeeded()
+                XCTAssertNotNil(viewer.resizeCanvas)
+                XCTAssertNotNil(model?.image)
+                viewer.close()
+                XCTAssertNil(manager.currentWindow)
+            }
+            for _ in 0..<100 {
+                if window == nil && model == nil { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertNil(window)
+            XCTAssertNil(model)
+        }
+    }
+
     func testTitledWindowNonContentTopAreaIsTitleBar() {
         let contentLayoutRect = NSRect(x: 0, y: 0, width: 640, height: 420)
 

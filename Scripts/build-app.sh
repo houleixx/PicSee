@@ -14,7 +14,7 @@ ICON_ICNS="$ROOT_DIR/build/AppIcon.icns"
 cd "$ROOT_DIR"
 ARM64_BUILD_DIR="$ROOT_DIR/.build-arm64"
 X64_BUILD_DIR="$ROOT_DIR/.build-x86_64"
-APP_VERSION="${PICSEE_VERSION:-0.2.118}"
+APP_VERSION="${PICSEE_VERSION:-0.2.119}"
 APP_BUILD_NUMBER="${PICSEE_BUILD_NUMBER:-1}"
 SKIP_LOCAL_INSTALL="${PICSEE_SKIP_LOCAL_INSTALL:-0}"
 CODESIGN_IDENTITY="${PICSEE_CODESIGN_IDENTITY:--}"
@@ -107,93 +107,11 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
     <true/>
     <key>NSAppleEventsUsageDescription</key>
     <string>PicSee 需要读取 Finder 当前窗口的图片顺序，以便按相同顺序切换图片。</string>
-    <key>CFBundleDocumentTypes</key>
-    <array>
-        <dict>
-            <key>CFBundleTypeName</key>
-            <string>Image</string>
-            <key>CFBundleTypeRole</key>
-            <string>Viewer</string>
-            <key>LSHandlerRank</key>
-            <string>Alternate</string>
-            <key>LSItemContentTypes</key>
-            <array>
-                <string>public.image</string>
-                <string>public.jpeg</string>
-                <string>public.png</string>
-                <string>com.compuserve.gif</string>
-                <string>public.heic</string>
-                <string>public.tiff</string>
-                <string>com.microsoft.bmp</string>
-                <string>org.webmproject.webp</string>
-                <string>public.camera-raw-image</string>
-                <string>public.avif</string>
-                <string>public.svg-image</string>
-                <string>com.microsoft.ico</string>
-                <string>com.apple.icns</string>
-                <string>public.jpeg-2000</string>
-                <string>com.adobe.photoshop-image</string>
-                <string>com.truevision.tga-image</string>
-                <string>com.microsoft.dds</string>
-                <string>com.ilm.openexr-image</string>
-                <string>public.radiance</string>
-                <string>public.jpeg-xl</string>
-            </array>
-            <key>CFBundleTypeExtensions</key>
-            <array>
-                <string>jpg</string>
-                <string>jpeg</string>
-                <string>png</string>
-                <string>gif</string>
-                <string>heic</string>
-                <string>tif</string>
-                <string>tiff</string>
-                <string>bmp</string>
-                <string>webp</string>
-                <string>raw</string>
-                <string>dng</string>
-                <string>cr2</string>
-                <string>cr3</string>
-                <string>nef</string>
-                <string>nrw</string>
-                <string>arw</string>
-                <string>srf</string>
-                <string>sr2</string>
-                <string>raf</string>
-                <string>orf</string>
-                <string>rw2</string>
-                <string>rwl</string>
-                <string>pef</string>
-                <string>3fr</string>
-                <string>fff</string>
-                <string>iiq</string>
-                <string>mos</string>
-                <string>mrw</string>
-                <string>x3f</string>
-                <string>erf</string>
-                <string>kdc</string>
-                <string>dcr</string>
-                <string>avif</string>
-                <string>svg</string>
-                <string>ico</string>
-                <string>icns</string>
-                <string>jp2</string>
-                <string>j2k</string>
-                <string>jpf</string>
-                <string>jpx</string>
-                <string>psd</string>
-                <string>psb</string>
-                <string>tga</string>
-                <string>dds</string>
-                <string>exr</string>
-                <string>hdr</string>
-                <string>jxl</string>
-            </array>
-        </dict>
-    </array>
 </dict>
 </plist>
 PLIST
+
+cat Sources/PicSee/App/ImageFormatCatalog.swift Scripts/register-image-formats.swift | swift - "$CONTENTS_DIR/Info.plist"
 
 echo "Built $APP_DIR"
 

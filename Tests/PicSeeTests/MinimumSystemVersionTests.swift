@@ -85,25 +85,44 @@ final class MinimumSystemVersionTests: XCTestCase {
         XCTAssertTrue(script.contains("if [ \"$CODESIGN_IDENTITY\" != \"-\" ]; then"))
     }
 
-    func testBuildScriptRegistersCameraRawDocumentTypes() throws {
+    func testBuildScriptRegistersImageTypesWithoutPDF() throws {
         let script = try repositoryFile("Scripts/build-app.sh")
-
-        XCTAssertTrue(script.contains("<string>public.camera-raw-image</string>"))
-        XCTAssertTrue(script.contains("<string>dng</string>"))
-        XCTAssertTrue(script.contains("<string>cr3</string>"))
-        XCTAssertTrue(script.contains("<string>nef</string>"))
-        XCTAssertTrue(script.contains("<string>arw</string>"))
-        XCTAssertTrue(script.contains("<string>raf</string>"))
-        XCTAssertTrue(script.contains("<string>rw2</string>"))
-    }
-
-    func testBuildScriptRegistersAdditionalImageExtensionsWithoutPDF() throws {
-        let script = try repositoryFile("Scripts/build-app.sh")
-
-        for fileExtension in ["avif", "svg", "ico", "icns", "jp2", "psd", "psb", "tga", "dds", "exr", "hdr", "jxl"] {
-            XCTAssertTrue(script.contains("<string>\(fileExtension)</string>"), "Missing \(fileExtension)")
+        let catalog = "Sources/PicSee/App/ImageFormatCatalog.swift"
+        let generator = "Scripts/register-image-formats.swift"
+        XCTAssertTrue(script.contains("cat \(catalog) \(generator) | swift -"))
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let plist = folder.appendingPathComponent("Info.plist")
+        let source = folder.appendingPathComponent("main.swift")
+        try (repositoryFile(catalog) + repositoryFile(generator)).write(to: source, atomically: true, encoding: .utf8)
+        try PropertyListSerialization.data(fromPropertyList: ["CFBundleVersion": "1"], format: .xml, options: 0).write(to: plist)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/swift")
+        process.arguments = [source.path, plist.path]
+        try process.run()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0)
+        let info = try XCTUnwrap(PropertyListSerialization.propertyList(from: Data(contentsOf: plist), format: nil) as? [String: Any])
+        XCTAssertEqual(info["CFBundleVersion"] as? String, "1")
+        let documents = try XCTUnwrap(info["CFBundleDocumentTypes"] as? [[String: Any]])
+        let types = try XCTUnwrap(documents.first?["LSItemContentTypes"] as? [String])
+        let extensions = try XCTUnwrap(documents.first?["CFBundleTypeExtensions"] as? [String])
+        XCTAssertTrue(types.contains("public.camera-raw-image"))
+        XCTAssertTrue(types.contains("public.heif"))
+        XCTAssertTrue(types.contains("public.pbm"))
+        XCTAssertFalse(types.contains("com.adobe.pdf"))
+        XCTAssertFalse(extensions.contains("pdf"))
+        for suffix in ["dng", "cr3", "nef", "arw", "raf", "rw2", "avif", "svg", "ico", "icns",
+                       "jp2", "psd", "psb", "tga", "dds", "exr", "hdr", "jxl", "heif", "hif",
+                       "jfif", "jpe", "apng", "dib", "j2c", "crw", "srw", "pbm", "pgm", "ppm", "pfm"] {
+            XCTAssertTrue(extensions.contains(suffix), "Missing \(suffix)")
         }
-        XCTAssertFalse(script.contains("<string>com.adobe.pdf</string>"))
+        let imports = try XCTUnwrap(info["UTImportedTypeDeclarations"] as? [[String: Any]])
+        for suffix in ["jfif", "apng"] {
+            XCTAssertTrue(types.contains("local.picsee.\(suffix)"))
+            XCTAssertTrue(imports.contains { $0["UTTypeIdentifier"] as? String == "local.picsee.\(suffix)" })
+        }
     }
 
     func testResourceBundleLookupUsesPackagedAppBundleBeforeSwiftPMBundleModule() throws {

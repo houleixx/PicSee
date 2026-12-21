@@ -80,7 +80,8 @@ struct ImageLoaderRepresentationTests {
 
     @Test(arguments: [UTType.gif.identifier, UTType.png.identifier])
     func multiFrameImagesKeepNativeFrameRepresentations(type: String) throws {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).image")
+        let suffix = type == UTType.png.identifier ? "apng" : "gif"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).\(suffix)")
         defer { try? FileManager.default.removeItem(at: url) }
         let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, type as CFString, 2, nil))
         let properties = [kCGImagePropertyPNGDictionary: [kCGImagePropertyAPNGDelayTime: 0.1],

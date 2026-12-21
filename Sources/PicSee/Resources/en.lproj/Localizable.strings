@@ -63,7 +63,7 @@
 "应用时，勾选的格式改用 PicSee，本次取消勾选且默认用 PicSee 的格式改用“预览”。" = "When you apply, selected formats switch to PicSee. Formats you deselect switch to Preview if PicSee is their current default.";
 "支持的图片格式" = "Supported Image Formats";
 "常用图片格式" = "Common Image Formats";
-"dng, cr2, cr3 等" = "dng, cr2, cr3…";
+"%1$@ 等" = "%1$@…";
 "全选" = "Select All";
 "清除" = "Clear";
 "设为默认" = "Set as Default";

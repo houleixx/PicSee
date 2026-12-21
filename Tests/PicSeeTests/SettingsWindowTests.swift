@@ -151,7 +151,7 @@ final class SettingsWindowTests: XCTestCase {
         let formats = DefaultImageAppSettings.formats
         let pngFormat = try XCTUnwrap(formats.first { $0.label == "PNG" })
         let jpegFormat = try XCTUnwrap(formats.first { $0.label == "JPEG" })
-        let handler = RecordingDefaultHandler(defaults: [pngFormat.id, jpegFormat.id])
+        let handler = RecordingDefaultHandler(defaults: Set(pngFormat.contentTypes + jpegFormat.contentTypes))
         let controller = DefaultImageAppSettingsViewController(handler: handler, defaults: defaults)
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: SettingsWindowController.contentSize),
@@ -167,6 +167,13 @@ final class SettingsWindowTests: XCTestCase {
         }
 
         let controls = buttons(in: try XCTUnwrap(window.contentView))
+        window.contentView?.layoutSubtreeIfNeeded()
+        for (label, hiddenSuffix) in [("JPEG 2000", ".j2c"), ("Netpbm", ".pfm")] {
+            let option = try XCTUnwrap(controls.first { $0.title.hasPrefix(label + " ") })
+            XCTAssertTrue(option.toolTip?.contains(hiddenSuffix) == true)
+            XCTAssertFalse(option.title.contains(hiddenSuffix))
+            XCTAssertLessThanOrEqual(option.intrinsicContentSize.width, option.bounds.width + 1, label)
+        }
         let png = try XCTUnwrap(controls.first { $0.title.hasPrefix("PNG ") })
         XCTAssertEqual(png.state, .on)
         png.performClick(nil)
@@ -182,7 +189,7 @@ final class SettingsWindowTests: XCTestCase {
         await submission.value
 
         XCTAssertEqual(window.frame, initialFrame)
-        XCTAssertEqual(handler.previewAttempts, [pngFormat.id])
+        XCTAssertEqual(handler.previewAttempts, Array(pngFormat.contentTypes.reversed()))
         XCTAssertEqual(png.state, .off)
         let toast = try XCTUnwrap(window.childWindows?.first)
         XCTAssertTrue(toast.ignoresMouseEvents)
@@ -204,7 +211,7 @@ final class SettingsWindowTests: XCTestCase {
         let reopenedControls = buttons(in: reopened.view)
         XCTAssertEqual(try XCTUnwrap(reopenedControls.first { $0.title.hasPrefix("PNG ") }).state, .off)
         XCTAssertEqual(try XCTUnwrap(reopenedControls.first { $0.title.hasPrefix("JPEG ") }).state, .on)
-        XCTAssertEqual(handler.previewAttempts, [pngFormat.id])
+        XCTAssertEqual(handler.previewAttempts, Array(pngFormat.contentTypes.reversed()))
 
         let jpeg = try XCTUnwrap(reopenedControls.first { $0.title.hasPrefix("JPEG ") })
         jpeg.performClick(nil)
@@ -213,7 +220,7 @@ final class SettingsWindowTests: XCTestCase {
         })
         reopenedApply.performClick(nil)
         await reopened.applyTask?.value
-        XCTAssertEqual(handler.previewAttempts, [pngFormat.id, jpegFormat.id])
+        XCTAssertEqual(handler.previewAttempts, Array(pngFormat.contentTypes.reversed()) + Array(jpegFormat.contentTypes.reversed()))
         reopened.setPageActive(false)
         reopened.setPageActive(true)
         XCTAssertEqual(jpeg.state, .off)

@@ -9,14 +9,14 @@ struct DefaultImageFormat: Equatable, Identifiable {
     let extensions: String
     let contentTypes: [String]
 
-    init(label: String, contentType: String, extensions: String) {
-        self.id = contentType
-        self.label = label
-        self.contentType = contentType
-        self.extensions = extensions
+    init(_ format: ImageFormatCatalog) {
+        id = format.contentType
+        label = format.label
+        contentType = format.contentType
+        let suffixes = format.suffixes
+        extensions = suffixes.joined(separator: ", ")
 
         // Resolve one specific image type per extension. Avoid catch-all document handlers.
-        let suffixes = extensions.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
         var types = [contentType]
         for suffix in suffixes {
             guard let type = UTType(filenameExtension: suffix, conformingTo: .image),
@@ -31,27 +31,7 @@ struct DefaultImageFormat: Equatable, Identifiable {
 }
 
 enum DefaultImageAppSettings {
-    static let formats: [DefaultImageFormat] = [
-        DefaultImageFormat(label: "JPEG", contentType: "public.jpeg", extensions: "jpg, jpeg"),
-        DefaultImageFormat(label: "PNG", contentType: "public.png", extensions: "png"),
-        DefaultImageFormat(label: "GIF", contentType: "com.compuserve.gif", extensions: "gif"),
-        DefaultImageFormat(label: "HEIC", contentType: "public.heic", extensions: "heic"),
-        DefaultImageFormat(label: "TIFF", contentType: "public.tiff", extensions: "tif, tiff"),
-        DefaultImageFormat(label: "BMP", contentType: "com.microsoft.bmp", extensions: "bmp"),
-        DefaultImageFormat(label: "WebP", contentType: "org.webmproject.webp", extensions: "webp"),
-        DefaultImageFormat(label: "RAW", contentType: "public.camera-raw-image", extensions: "dng, cr2, cr3, nef, arw, raf, rw2"),
-        DefaultImageFormat(label: "AVIF", contentType: "public.avif", extensions: "avif"),
-        DefaultImageFormat(label: "SVG", contentType: "public.svg-image", extensions: "svg"),
-        DefaultImageFormat(label: "ICO", contentType: "com.microsoft.ico", extensions: "ico"),
-        DefaultImageFormat(label: "ICNS", contentType: "com.apple.icns", extensions: "icns"),
-        DefaultImageFormat(label: "JPEG 2000", contentType: "public.jpeg-2000", extensions: "jp2, j2k, jpf, jpx"),
-        DefaultImageFormat(label: "Photoshop", contentType: "com.adobe.photoshop-image", extensions: "psd, psb"),
-        DefaultImageFormat(label: "TGA", contentType: "com.truevision.tga-image", extensions: "tga"),
-        DefaultImageFormat(label: "DDS", contentType: "com.microsoft.dds", extensions: "dds"),
-        DefaultImageFormat(label: "OpenEXR", contentType: "com.ilm.openexr-image", extensions: "exr"),
-        DefaultImageFormat(label: "Radiance HDR", contentType: "public.radiance", extensions: "hdr"),
-        DefaultImageFormat(label: "JPEG XL", contentType: "public.jpeg-xl", extensions: "jxl")
-    ]
+    static let formats = ImageFormatCatalog.formats.map(DefaultImageFormat.init)
 
     static var fallbackInstructions: String { L10n.text("其他格式可在 Finder 的“显示简介”→“打开方式”中选择 PicSee，并点“全部更改…”。") }
 

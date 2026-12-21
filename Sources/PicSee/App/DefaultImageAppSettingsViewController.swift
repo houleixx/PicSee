@@ -259,7 +259,14 @@ final class DefaultImageAppSettingsViewController: NSViewController {
     }
 
     private func displayExtensions(for format: DefaultImageFormat) -> String {
-        format.label == "RAW" ? L10n.text("dng, cr2, cr3 等") : format.extensions
+        let limit: Int
+        switch format.contentType {
+        case "public.camera-raw-image", "public.pbm": limit = 3
+        case "public.jpeg-2000": limit = 2
+        default: return format.extensions
+        }
+        let summary = format.extensions.components(separatedBy: ", ").prefix(limit).joined(separator: ", ")
+        return L10n.text("%1$@ 等", summary)
     }
 
     private func buildSelectionActionsView() -> NSView {

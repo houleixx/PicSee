@@ -10,7 +10,7 @@ struct DefaultImageAppApplyTests {
         let exr = try format("OpenEXR")
         let hdr = try format("Radiance HDR")
         let jxl = try format("JPEG XL")
-        let handler = RecordingDefaultHandler(defaults: [png.id], failures: [dds.id: -50])
+        let handler = RecordingDefaultHandler(defaults: Set(png.contentTypes), failures: [dds.id: -50])
 
         let result = await DefaultImageAppSettings.apply([png, dds, exr, hdr, jxl], deselected: [], using: handler)
 
@@ -39,12 +39,12 @@ struct DefaultImageAppApplyTests {
         let jpeg = try format("JPEG")
         let gif = try format("GIF")
         let tiff = try format("TIFF")
-        let handler = RecordingDefaultHandler(defaults: [png.id, jpeg.id, tiff.id])
+        let handler = RecordingDefaultHandler(defaults: Set(png.contentTypes + jpeg.contentTypes + tiff.contentTypes))
 
         let result = await DefaultImageAppSettings.apply([jpeg], deselected: [png, gif], using: handler)
 
         #expect(handler.attempted.isEmpty)
-        #expect(handler.previewAttempts == [png.id])
+        #expect(handler.previewAttempts == Array(png.contentTypes.reversed()))
         #expect(handler.defaultApp(for: tiff.id) == .picSee)
         #expect(result.completed == [jpeg, png])
         #expect(result.failures.isEmpty)
@@ -76,8 +76,8 @@ struct DefaultImageAppApplyTests {
 
     @Test func failedPreviewRestoreKeepsPicSeeChecked() async throws {
         let png = try format("PNG")
-        let handler = RecordingDefaultHandler(defaults: [png.id])
-        handler.ignored = [png.id]
+        let handler = RecordingDefaultHandler(defaults: Set(png.contentTypes))
+        handler.ignored = Set(png.contentTypes)
         let result = await DefaultImageAppSettings.apply([], deselected: [png], using: handler)
         #expect(result.completed.isEmpty)
         #expect(result.failures.map(\.format) == [png])
@@ -105,9 +105,15 @@ struct DefaultImageAppApplyTests {
         let raw = try format("RAW")
         #expect(raw.contentTypes.contains("com.adobe.raw-image"))
         #expect(raw.contentTypes.contains("com.canon.cr2-raw-image"))
-        #expect(raw.contentTypes.count == 8)
+        #expect(raw.contentTypes.contains("com.canon.crw-raw-image"))
+        #expect(raw.contentTypes.contains("com.samsung.raw-image"))
+        #expect(Set(raw.contentTypes).count == raw.contentTypes.count)
+        #expect(!raw.contentTypes.contains("public.image"))
         let jpeg = try format("JPEG")
-        #expect(jpeg.contentTypes == ["public.jpeg"])
+        #expect(jpeg.contentTypes.first == "public.jpeg")
+        #expect(Set(jpeg.contentTypes).count == jpeg.contentTypes.count)
+        let heif = try format("HEIF")
+        #expect(heif.contentTypes == ["public.heif"])
     }
 
     private func format(_ label: String) throws -> DefaultImageFormat {

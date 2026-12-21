@@ -12,15 +12,23 @@ struct DefaultImageFormatRegistrationTests {
         #expect(UTType(format.contentType) != nil)
     }
 
-    @Test func appDeclaresEverySelectableContentType() throws {
-        let root = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let script = try String(contentsOf: root.appendingPathComponent("Scripts/build-app.sh"), encoding: .utf8)
-        let types = try #require(script.components(separatedBy: "<key>LSItemContentTypes</key>").last?
-            .components(separatedBy: "</array>").first)
-
-        for format in DefaultImageAppSettings.formats {
-            #expect(types.contains("<string>\(format.contentType)</string>"), "Missing registration for \(format.label)")
+    @Test func registrationSettingsAndNavigationUseTheSameFormats() throws {
+        let document = ImageFormatCatalog.documentType
+        let types = try #require(document["LSItemContentTypes"] as? [String])
+        let suffixes = try #require(document["CFBundleTypeExtensions"] as? [String])
+        let settings = DefaultImageAppSettings.formats
+        #expect(document["LSHandlerRank"] as? String == "Alternate")
+        #expect(Set(suffixes).count == suffixes.count)
+        #expect(Set(suffixes) == FolderImageNavigator.supportedExtensions)
+        #expect(settings.flatMap { $0.extensions.components(separatedBy: ", ") } == suffixes)
+        #expect(settings.allSatisfy { types.contains($0.contentType) })
+        #expect(settings.map(\.id).count == Set(settings.map(\.id)).count)
+        for format in ImageFormatCatalog.formats {
+            for declaration in format.importedTypes {
+                let id = try #require(declaration["UTTypeIdentifier"] as? String)
+                #expect(types.contains(id))
+                #expect(declaration["UTTypeConformsTo"] as? [String] == [format.contentType])
+            }
         }
     }
 }

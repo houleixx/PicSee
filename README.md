@@ -116,7 +116,11 @@ PicSee 提供简洁的无边框看图界面，可直接查看图片信息，并�
 
 “关于”页右下角提供固定的“问题反馈”链接，检查更新和滚动内容时位置保持不变。点击后通过官网的 `/feedback` 地址跳转至小红书反馈帖；以后更换反馈帖只需更新网站跳转配置。
 
-设置中的“打开方式”页和文件夹浏览支持 JPEG、PNG、GIF、HEIC、TIFF、BMP、WebP、常见 RAW、AVIF、SVG、ICO/ICNS、JPEG 2000、PSD/PSB、TGA、DDS、EXR/HDR 和 JPEG XL，可按需选择希望交给 PicSee 打开的图片类型。批量设置会跳过已是默认的格式；个别格式失败时继续处理其他格式，并显示具体错误及实际设置结果。专业格式是否能完整解码取决于当前 macOS 的 ImageIO 解码器及文件内嵌预览。
+设置中的“打开方式”页和文件夹浏览支持 JPEG（含 .jfif、.jpe）、PNG（含 .apng）、GIF、HEIC、HEIF（.heif、.hif）、TIFF、BMP（含 .dib）、WebP、常见 RAW（含佳能 .crw、三星 .srw）、AVIF、SVG、ICO/ICNS、JPEG 2000（含 .j2c）、PSD/PSB、TGA、DDS、EXR/HDR、JPEG XL 和 Netpbm（.pbm、.pgm、.ppm、.pfm），共 21 类、60 个扩展名。鼠标悬停在格式名称上可查看完整扩展名列表。HEIF 和 HEIC 可以分别选择。批量设置会跳过已是默认的格式；个别格式失败时继续处理其他格式，并显示具体错误及实际设置结果。专业格式是否能完整解码取决于当前 macOS 的 ImageIO 解码器及文件内嵌预览。
+
+部分三星 SRW 在系统无法直接解码时使用相机内嵌预览，查看和导出以实际读取的预览像素为准。APNG 沿用系统多帧图片支持。常见独立 DIB 和裸 JPEG 2000 码流在系统无法直接读取时会在内存中补齐文件头或容器，不改写原文件。裸码流回退支持等精度、无符号、无子采样的灰度或三通道数据，按灰度或 sRGB 解释。
+
+文件夹翻图、“打开方式”和安装包的文件类型声明共用 [ImageFormatCatalog.swift](Sources/PicSee/App/ImageFormatCatalog.swift)。新增扩展名时修改该清单，并验证真实文件能否解码。
 
 <p align="center">
   <img src="Images/preview-default.png" alt="PicSee 设置默认图片打开方式窗口" width="700">
@@ -186,7 +190,7 @@ PICSEE_SKIP_LOCAL_INSTALL=1 Scripts/build-app.sh
 指定版本号构建：
 
 ```bash
-PICSEE_VERSION=0.2.118 PICSEE_BUILD_NUMBER=118 Scripts/build-app.sh
+PICSEE_VERSION=0.2.119 PICSEE_BUILD_NUMBER=119 Scripts/build-app.sh
 ```
 
 ## 生成 DMG 安装包
@@ -203,15 +207,15 @@ Scripts/build-dmg.sh
 
 构建完成后会得到：
 
-- DMG: `build/dmg/PicSee-0.2.118.dmg`
+- DMG: `build/dmg/PicSee-0.2.119.dmg`
 
 同样可以指定版本号：
 
 ```bash
-PICSEE_VERSION=0.2.118 Scripts/build-dmg.sh
+PICSEE_VERSION=0.2.119 Scripts/build-dmg.sh
 ```
 
-可运行 `bash Tests/build-dmg-tests.sh` 检查打包参数传递，运行 `bash Tests/verify-dmg.sh build/dmg/PicSee-0.2.118.dmg` 挂载并验证实际安装包的应用签名、应用内容与构建产物一致、Applications 链接、背景和图标布局。GitHub Actions 会在公证前执行安装包验证。
+可运行 `bash Tests/build-dmg-tests.sh` 检查打包参数传递，运行 `bash Tests/verify-dmg.sh build/dmg/PicSee-0.2.119.dmg` 挂载并验证实际安装包的应用签名、应用内容与构建产物一致、Applications 链接、背景和图标布局。GitHub Actions 会在公证前执行安装包验证。
 
 ## 使用方式
 
@@ -350,14 +354,14 @@ git push origin master
 再创建版本标签并推送：
 
 ```bash
-git tag v0.2.118
-git push origin v0.2.118
+git tag v0.2.119
+git push origin v0.2.119
 ```
 
 工作流会自动生成：
 
-- Release: `v0.2.118`
-- Asset: `PicSee-0.2.118.dmg`
+- Release: `v0.2.119`
+- Asset: `PicSee-0.2.119.dmg`
 
 ## Release 说明
 

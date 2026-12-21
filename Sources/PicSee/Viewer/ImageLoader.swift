@@ -24,7 +24,7 @@ struct LoadedImage: Sendable {
                let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] {
                 guard !Task.isCancelled else { return nil }
                 if url.pathExtension.lowercased() == "cr3",
-                   let preview = embeddedCR3Preview(source, url: url, properties: properties) {
+                   let preview = embeddedRAWPreview(source, url: url, properties: properties) {
                     return preview
                 }
                 if LargeImageSource.needsPreview(source: source, properties: properties) {
@@ -37,10 +37,20 @@ struct LoadedImage: Sendable {
                         containsTransparency: large.hasAlpha)
                 }
             }
-            guard !Task.isCancelled, let image = NSImage(contentsOf: url), image.isValid else { return nil }
-            // Warm the representation before presentation/OCR asks for pixels.
-            let decoded = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
             guard !Task.isCancelled else { return nil }
+            let native = NSImage(contentsOf: url)
+            let image = native?.isValid == true ? native : nil
+            // Some RAW representations report isValid with zero size and no pixels.
+            let decoded = image?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+            if decoded == nil, !Task.isCancelled, url.pathExtension.lowercased() == "srw",
+               let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+               CGImageSourceGetType(source) as String? == "com.samsung.raw-image" {
+                let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:]
+                return embeddedRAWPreview(source, url: url, properties: properties, requiresFullSize: false)
+            }
+            guard !Task.isCancelled else { return nil }
+            if decoded == nil, let standalone = StandaloneImageData.read(url) { return standalone }
+            guard let image else { return nil }
             let pixels = decoded.map { CGSize(width: $0.width, height: $0.height) } ?? ImageExporter.pixelSize(of: image)
             let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
             let transparent = TransparencyBackground.containsTransparency(image)
@@ -51,23 +61,25 @@ struct LoadedImage: Sendable {
         }
     }
 
-    private static func embeddedCR3Preview(
-        _ source: CGImageSource, url: URL, properties: [CFString: Any]
+    private static func embeddedRAWPreview(
+        _ source: CGImageSource, url: URL, properties: [CFString: Any], requiresFullSize: Bool = true
     ) -> LoadedImage? {
         // Keep the camera-rendered colors, and let the normal RAW loader handle
         // files for which Image I/O exposes no embedded preview.
-        guard let width = properties[kCGImagePropertyPixelWidth] as? Int,
-              let height = properties[kCGImagePropertyPixelHeight] as? Int,
-              let bitmap = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+        guard !Task.isCancelled, let bitmap = CGImageSourceCreateThumbnailAtIndex(source, 0, [
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: 8000,
             kCGImageSourceShouldCacheImmediately: true
         ] as CFDictionary) else { return nil }
-        let orientation = properties[kCGImagePropertyOrientation] as? Int ?? 1
-        let transposed = (5...8).contains(orientation)
-        // The viewer also uses these pixels for zoom and export.
-        guard bitmap.width == (transposed ? height : width),
-              bitmap.height == (transposed ? width : height) else { return nil }
+        // CR3 prefers a full-size preview. When native SRW decoding failed,
+        // report the actual preview size even if the RAW header lacks dimensions.
+        if requiresFullSize {
+            let transposed = (5...8).contains(properties[kCGImagePropertyOrientation] as? Int ?? 1)
+            guard let width = properties[kCGImagePropertyPixelWidth] as? Int,
+                  let height = properties[kCGImagePropertyPixelHeight] as? Int,
+                  bitmap.width == (transposed ? height : width),
+                  bitmap.height == (transposed ? width : height) else { return nil }
+        }
         let size = CGSize(width: bitmap.width, height: bitmap.height)
         let bytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
         return LoadedImage(image: NSImage(cgImage: bitmap, size: size),

@@ -26,6 +26,7 @@ struct FilenameFolderOrderProvider: FinderFolderOrderProviding {
 }
 
 private enum FinderOrderInstruction: Equatable {
+    case icons
     case exact([URL])
     case positions([PositionedURL])
     case rule(ImageSortOrder)
@@ -39,7 +40,10 @@ struct FinderFolderOrderProvider: FinderFolderOrderProviding {
     typealias PermissionRequester = @Sendable () async -> Bool
 
     private let scriptRunner: ScriptRunner
-    private let directoryReader: DirectoryReader
+    // One Finder event fetches every entry, including non-media files.
+    // Keep live coordinates for small folders and bound IPC for larger ones.
+    static let liveIconLimit = 512
+    private let directoryReader: @Sendable (URL) -> FolderImageNavigator.DirectorySnapshot?
     private let permissionRequester: PermissionRequester
     private let settingsReader: @Sendable (URL) -> FinderStoredViewSettings
     private static let logger = Logger(subsystem: "local.picsee.viewer", category: "FinderOrder")
@@ -55,7 +59,12 @@ struct FinderFolderOrderProvider: FinderFolderOrderProviding {
         onAuthorizationPromptFinished: @escaping @MainActor @Sendable () -> Void = {}
     ) {
         self.scriptRunner = scriptRunner ?? Self.execute
-        self.directoryReader = directoryReader ?? Self.directoryImageURLs
+        self.directoryReader = { folder in
+            if let directoryReader {
+                return directoryReader(folder).map { .init(urls: $0, itemCount: $0.count) }
+            }
+            return try? FolderImageNavigator.scan(folder)
+        }
         self.settingsReader = settingsReader
         self.permissionRequester = permissionRequester ?? {
             await Self.requestPermission(
@@ -90,35 +99,77 @@ struct FinderFolderOrderProvider: FinderFolderOrderProviding {
             Self.logger.notice("Finder sorting rule unavailable")
             return .unavailable
         }
-        guard let directoryURLs = directoryReader(folderURL), !directoryURLs.isEmpty else { return .unavailable }
+        guard let directory = directoryReader(folderURL) else { return .unavailable }
+        var result = order(instruction, in: folderURL, directory: directory)
+        result.navigationSnapshot = result.urls ?? FolderImageNavigator.filenameOrder(directory.urls)
+        return result
+    }
+
+    private func order(_ instruction: FinderOrderInstruction, in folderURL: URL,
+                       directory: FolderImageNavigator.DirectorySnapshot) -> FolderOrderingResult {
+        let directoryURLs = directory.urls
+        guard !directoryURLs.isEmpty else { return .unavailable }
         let urls: [URL]?
         let status: String
+        let settings = settingsReader(folderURL)
+        var instruction = instruction
+        if instruction == .icons, !settings.hasGrouping, directory.itemCount <= Self.liveIconLimit,
+           let output = scriptRunner(Self.scriptSource(folderURL: folderURL, readPositions: true)),
+           case let .positions(positions) = Self.parseInstruction(output) {
+            instruction = .positions(positions)
+        }
         switch instruction {
-        case .rule(let rule):
-            guard settingsReader(folderURL).supportsGrouping(for: rule) else {
+        case .icons:
+            if let rule = settings.iconOrder {
+                urls = rule.sorted(directoryURLs, groupedBy: settings.dateGroup)
+                status = L10n.text("按 Finder 保存的排列：") + rule.title
+            } else {
+                guard !settings.hasGrouping else { return .unavailable }
+                let icons = directoryURLs.compactMap { url -> PositionedURL? in
+                    guard let point = settings.iconPosition(for: url.lastPathComponent) else { return nil }
+                    return PositionedURL(url: url, x: point.x, y: point.y)
+                }
+                guard icons.count == directoryURLs.count else { return .unavailable }
+                urls = Self.iconOrder(icons)
+                status = L10n.text("按 Finder 图标位置")
+            }
+        case .rule(let liveRule):
+            guard settings.supportsGrouping else {
                 return FolderOrderingResult(urls: nil, status: L10n.text("暂不支持此分组组合，当前按名称升序"))
             }
-            urls = rule.sorted(directoryURLs)
-            status = L10n.text("跟随 Finder：") + rule.title
+            let saved = liveRule.field == .name ? settings.savedAddedDateOrder : nil
+            let rule = saved ?? liveRule
+            urls = rule.sorted(directoryURLs, groupedBy: settings.dateGroup)
+            status = (saved == nil ? L10n.text("跟随 Finder：") : L10n.text("按 Finder 保存的排列：")) + rule.title
         case .savedList(let ascending):
-            guard let rule = settingsReader(folderURL).listOrder(ascending: ascending) else { return .unavailable }
-            urls = rule.sorted(directoryURLs)
+            guard let rule = settings.listOrder(ascending: ascending) else { return .unavailable }
+            urls = rule.sorted(directoryURLs, groupedBy: settings.dateGroup)
             status = L10n.text("按 Finder 保存的排列：") + rule.title
         case .column:
-            guard let rule = settingsReader(folderURL).columnOrder else { return .unavailable }
-            urls = rule.sorted(directoryURLs)
+            guard let rule = settings.columnOrder else { return .unavailable }
+            urls = rule.sorted(directoryURLs, groupedBy: settings.dateGroup)
             status = L10n.text("按 Finder 保存的排列：") + rule.title
         case .exact(let ordered):
-            guard !settingsReader(folderURL).hasGrouping else { return .unavailable }
-            urls = Self.validatedImageOrder(ordered, directoryURLs: directoryURLs)
+            guard !settings.hasGrouping else { return .unavailable }
+            let normalize = Self.folderMapper(folderURL)
+            urls = Self.validatedImageOrder(ordered.map(normalize), directoryURLs: directoryURLs)
             status = L10n.text("跟随 Finder")
         case .positions(let positioned):
-            guard !settingsReader(folderURL).hasGrouping else { return .unavailable }
-            let ordered = positioned.sorted {
-                if $0.y != $1.y { return $0.y < $1.y }
-                if $0.x != $1.x { return $0.x < $1.x }
-                return Self.nameComesBefore($0.url, $1.url)
-            }.map(\.url)
+            if settings.hasGrouping {
+                // Finder commonly returns (-1, -1) throughout grouped icon views.
+                guard let rule = settings.iconOrder else { return .unavailable }
+                urls = rule.sorted(directoryURLs, groupedBy: settings.dateGroup)
+                status = L10n.text("按 Finder 保存的排列：") + rule.title
+                break
+            }
+            // Unrelated files must not anchor a row or invalidate the media layout.
+            let media = Set(directoryURLs.map { $0.standardizedFileURL })
+            let normalize = Self.folderMapper(folderURL)
+            let visible = positioned.compactMap { icon -> PositionedURL? in
+                let url = normalize(icon.url)
+                return media.contains(url) ? PositionedURL(url: url, x: icon.x, y: icon.y) : nil
+            }
+            guard let ordered = Self.iconOrder(visible) else { return .unavailable }
             urls = Self.validatedImageOrder(ordered, directoryURLs: directoryURLs)
             status = L10n.text("按 Finder 图标位置")
         }
@@ -128,20 +179,59 @@ struct FinderFolderOrderProvider: FinderFolderOrderProviding {
     static func parseOutput(_ output: String) -> [URL]? {
         guard let instruction = parseInstruction(output) else { return nil }
         switch instruction {
-        case .rule, .column, .savedList: return nil
+        case .rule, .column, .savedList, .icons: return nil
         case let .exact(urls):
             return urls
         case let .positions(positionedURLs):
-            return positionedURLs.sorted {
-                if $0.y != $1.y { return $0.y < $1.y }
-                if $0.x != $1.x { return $0.x < $1.x }
-                return Self.nameComesBefore($0.url, $1.url)
-            }.map(\.url)
+            return iconOrder(positionedURLs)
         }
     }
 
-    static func scriptSource(folderURL: URL) -> String {
-        let folderLiteral = appleScriptLiteral(folderURL.standardizedFileURL.absoluteString)
+    private static func iconOrder(_ icons: [PositionedURL]) -> [URL]? {
+        guard !icons.isEmpty, !icons.contains(where: { $0.x == -1 && $0.y == -1 }) else { return nil }
+        let sorted = icons.sorted { $0.y < $1.y }
+        var result: [URL] = []
+        var start = 0
+        while start < sorted.count {
+            // Anchor each row at its topmost icon. Pairwise tolerance in a sort
+            // comparator would be non-transitive and could merge successive rows.
+            var end = start + 1
+            while end < sorted.count, sorted[end].y - sorted[start].y <= 6 { end += 1 }
+            let row = sorted[start..<end].sorted {
+                if $0.x != $1.x { return $0.x < $1.x }
+                if $0.y != $1.y { return $0.y < $1.y }
+                return nameComesBefore($0.url, $1.url)
+            }
+            // Automatically arranged icons cannot overlap. Finder may return
+            // identical placeholder coordinates until a window has laid out.
+            if zip(row, row.dropFirst()).contains(where: { $0.x == $1.x && $0.y == $1.y }) { return nil }
+            result.append(contentsOf: row.map(\.url))
+            start = end
+        }
+        return result
+    }
+
+    // Foundation can shorten /private/tmp to /tmp while Finder reports the
+    // physical path. Resolve only the requested folder on the worker queue.
+    private static func physicalFolder(_ folder: URL) -> URL? {
+        guard let path = realpath(folder.path, nil) else { return nil }
+        defer { free(path) }
+        return URL(fileURLWithFileSystemRepresentation: path, isDirectory: true, relativeTo: nil)
+    }
+
+    private static func folderMapper(_ folder: URL) -> (URL) -> URL {
+        let requested = folder.standardizedFileURL
+        guard let physical = physicalFolder(folder)?.standardizedFileURL, physical != requested else { return { $0 } }
+        return { url in
+            guard url.deletingLastPathComponent() == physical else { return url }
+            return requested.appendingPathComponent(url.lastPathComponent, isDirectory: false)
+        }
+    }
+
+    static func scriptSource(folderURL: URL, readPositions: Bool = false) -> String {
+        let folder = folderURL.standardizedFileURL
+        let folderLiteral = appleScriptLiteral(folder.absoluteString)
+        let physicalLiteral = appleScriptLiteral((physicalFolder(folder) ?? folder).absoluteString)
         return """
         on reversedItems(itemsToReverse)
             set reversedResult to {}
@@ -161,79 +251,95 @@ struct FinderFolderOrderProvider: FinderFolderOrderProviding {
             return outputText
         end encodeOrdered
 
-        on encodePositions(folderItems)
-            set outputText to "POSITION"
+        on encodePositions(folderTarget)
             tell application "Finder"
-                repeat with folderItem in folderItems
-                    set itemPosition to position of folderItem
-                    set outputText to outputText & linefeed & (URL of folderItem) & tab & (item 1 of itemPosition as text) & tab & (item 2 of itemPosition as text)
-                end repeat
+                set itemURLs to URL of every item of folderTarget
+                set itemPositions to position of every item of folderTarget
+                if (count itemURLs) is not (count itemPositions) then return ""
+                if itemURLs is not equal to (URL of every item of folderTarget) then return ""
             end tell
+            set rows to {"POSITION"}
+            repeat with i from 1 to count itemURLs
+                set xy to item i of itemPositions
+                if class of xy is list and (count xy) is 2 then
+                    set end of rows to (item i of itemURLs) & tab & (item 1 of xy as text) & tab & (item 2 of xy as text)
+                end if
+            end repeat
+            set previousDelimiters to AppleScript's text item delimiters
+            set AppleScript's text item delimiters to linefeed
+            set outputText to rows as text
+            set AppleScript's text item delimiters to previousDelimiters
             return outputText
         end encodePositions
 
         set requestedFolderURL to "\(folderLiteral)"
+        set physicalFolderURL to "\(physicalLiteral)"
         with timeout of 3 seconds
             tell application "Finder"
                 set finderWindowCount to count of Finder windows
+                set finderWindow to missing value
                 repeat with finderWindowIndex from 1 to finderWindowCount
                     try
-                        set finderWindow to Finder window finderWindowIndex
-                        if (URL of target of finderWindow) is requestedFolderURL then
-                            set viewMode to current view of finderWindow
-                            if viewMode is list view then
-                                set activeColumn to sort column of list view options of finderWindow
-                                set activeColumnName to name of activeColumn
-                                set directionName to "ASC"
-                                if (sort direction of activeColumn) is reversed then set directionName to "DESC"
-                                if activeColumnName is name column then
-                                    return "RULE" & tab & "name" & tab & directionName
-                                else if activeColumnName is modification date column then
-                                    return "RULE" & tab & "modificationDate" & tab & directionName
-                                else if activeColumnName is creation date column then
-                                    return "RULE" & tab & "creationDate" & tab & directionName
-                                else if activeColumnName is size column then
-                                    return "RULE" & tab & "size" & tab & directionName
-                                else if activeColumnName is kind column then
-                                    return "RULE" & tab & "kind" & tab & directionName
-                                else if activeColumnName is label column then
-                                    set orderedItems to sort (every item of target of finderWindow) by label index
-                                else if activeColumnName is version column then
-                                    set orderedItems to sort (every item of target of finderWindow) by version
-                                else if activeColumnName is comment column then
-                                    set orderedItems to sort (every item of target of finderWindow) by comment
-                                else
-                                    return "LIST_SAVED" & tab & directionName
-                                end if
-                                if (sort direction of activeColumn) is reversed then
-                                    set orderedItems to my reversedItems(orderedItems)
-                                end if
-                                return my encodeOrdered(orderedItems)
-                            else if viewMode is icon view then
-                                set iconArrangement to arrangement of icon view options of finderWindow
-                                if iconArrangement is not arranged or iconArrangement is snap to grid then
-                                    return my encodePositions(every item of target of finderWindow)
-                                else
-                                    -- Finder does not expose the sort direction for
-                                    -- arranged icon views. Do not guess an ascending
-                                    -- order when the visible order may be descending.
-                                    return ""
-                                end if
-                            else if viewMode is column view then
-                                return "COLUMN"
-                            else if viewMode is group view then
-                                return "UNSUPPORTED_VIEW"
-                            else
-                                return ""
+                        set candidateWindow to Finder window finderWindowIndex
+                        set candidateURL to URL of target of candidateWindow
+                        considering case
+                            if candidateURL does not end with "/" then set candidateURL to candidateURL & "/"
+                            set matchesFolder to candidateURL is requestedFolderURL or candidateURL is physicalFolderURL
+                        end considering
+                        if matchesFolder then
+                            if finderWindow is missing value then set finderWindow to candidateWindow
+                            if not (collapsed of candidateWindow) then
+                                set finderWindow to candidateWindow
+                                exit repeat
                             end if
                         end if
-                    on error errorMessage number errorNumber
-                        return "SCRIPT_ERROR" & tab & errorNumber & tab & errorMessage
                     end try
                 end repeat
+                if finderWindow is missing value then return "NO_MATCHING_WINDOW"
+                try
+                    set viewMode to current view of finderWindow
+                    if viewMode is list view then
+                        set activeColumn to sort column of list view options of finderWindow
+                        set activeColumnName to name of activeColumn
+                        set directionName to "ASC"
+                        if (sort direction of activeColumn) is reversed then set directionName to "DESC"
+                        if activeColumnName is name column then
+                            return "RULE" & tab & "name" & tab & directionName
+                        else if activeColumnName is modification date column then
+                            return "RULE" & tab & "modificationDate" & tab & directionName
+                        else if activeColumnName is creation date column then
+                            return "RULE" & tab & "creationDate" & tab & directionName
+                        else if activeColumnName is size column then
+                            return "RULE" & tab & "size" & tab & directionName
+                        else if activeColumnName is kind column then
+                            return "RULE" & tab & "kind" & tab & directionName
+                        else if activeColumnName is label column then
+                            set orderedItems to sort (every item of target of finderWindow) by label index
+                        else if activeColumnName is version column then
+                            set orderedItems to sort (every item of target of finderWindow) by version
+                        else if activeColumnName is comment column then
+                            set orderedItems to sort (every item of target of finderWindow) by comment
+                        else
+                            return "LIST_SAVED" & tab & directionName
+                        end if
+                        if (sort direction of activeColumn) is reversed then
+                            set orderedItems to my reversedItems(orderedItems)
+                        end if
+                        return my encodeOrdered(orderedItems)
+                    else if viewMode is icon view then
+                        \(readPositions ? "return my encodePositions(target of finderWindow)" : "return \"ICON\"")
+                    else if viewMode is column view then
+                        return "COLUMN"
+                    else if viewMode is group view then
+                        return "UNSUPPORTED_VIEW"
+                    else
+                        return ""
+                    end if
+                on error errorMessage number errorNumber
+                    return "SCRIPT_ERROR" & tab & errorNumber & tab & errorMessage
+                end try
             end tell
         end timeout
-        return "NO_MATCHING_WINDOW"
         """
     }
 
@@ -251,6 +357,7 @@ struct FinderFolderOrderProvider: FinderFolderOrderProviding {
         case "LIST_SAVED":
             guard header.count == 2, ["ASC", "DESC"].contains(header[1]) else { return nil }
             return .savedList(ascending: header[1] == "ASC")
+        case "ICON": return .icons
         case "COLUMN": return .column
         case "ORDERED":
             let urls = lines.dropFirst().compactMap(fileURL)
@@ -262,8 +369,8 @@ struct FinderFolderOrderProvider: FinderFolderOrderProviding {
                 guard
                     fields.count == 3,
                     let url = fileURL(String(fields[0])),
-                    let x = Double(fields[1]),
-                    let y = Double(fields[2])
+                    let x = Double(fields[1]), x.isFinite,
+                    let y = Double(fields[2]), y.isFinite
                 else {
                     return nil
                 }
@@ -293,27 +400,6 @@ struct FinderFolderOrderProvider: FinderFolderOrderProviding {
         }
         guard images.count == expected.count, Set(images) == expected else { return nil }
         return images
-    }
-
-    private static func directoryImageURLs(in folderURL: URL) -> [URL]? {
-        guard let urls = try? FileManager.default.contentsOfDirectory(
-            at: folderURL,
-            includingPropertiesForKeys: [.isRegularFileKey],
-            options: [.skipsHiddenFiles]
-        ) else {
-            return nil
-        }
-
-        return urls.compactMap { url in
-            let standardizedURL = url.standardizedFileURL
-            guard
-                FolderImageNavigator.isBrowsableMedia(standardizedURL),
-                (try? standardizedURL.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
-            else {
-                return nil
-            }
-            return standardizedURL
-        }
     }
 
     private static func nameComesBefore(_ lhs: URL, _ rhs: URL) -> Bool {

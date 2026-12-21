@@ -8,7 +8,7 @@ final class FinderFolderOrderProviderTests: XCTestCase {
 
         let source = FinderFolderOrderProvider.scriptSource(folderURL: folderURL)
 
-        XCTAssertTrue(source.contains("URL of target of finderWindow"))
+        XCTAssertTrue(source.contains("URL of target of candidateWindow"))
         XCTAssertTrue(source.contains("set finderWindowCount to count of Finder windows"))
         XCTAssertTrue(source.contains("file:///tmp/a%20%22quoted%22%20folder/"))
         XCTAssertTrue(source.contains("SCRIPT_ERROR"))
@@ -32,15 +32,107 @@ final class FinderFolderOrderProviderTests: XCTestCase {
         }
     }
 
-    func testScriptUsesExactPositionsForManualIconView() {
+    func testScriptReadsIconPositionsWithoutGuessingDirection() {
         let source = scriptSource()
 
-        XCTAssertTrue(source.contains("arrangement of icon view options"))
-        XCTAssertTrue(source.contains("not arranged"))
-        XCTAssertTrue(source.contains("snap to grid"))
-        XCTAssertTrue(source.contains("position of folderItem"))
+        XCTAssertFalse(source.contains("is not arranged"))
+        XCTAssertTrue(source.contains("position of every item"))
+        XCTAssertTrue(source.contains("collapsed of"))
+        XCTAssertTrue(source.contains("return \"ICON\""))
+        XCTAssertFalse(source.contains("return my encodePositions"))
+        XCTAssertTrue(FinderFolderOrderProvider.scriptSource(folderURL: URL(fileURLWithPath: "/tmp/"),
+            readPositions: true).contains("return my encodePositions"))
         XCTAssertFalse(source.contains("iconArrangement is arranged by name"))
         XCTAssertFalse(source.contains("iconArrangement is arranged by size"))
+    }
+
+    func testIconRowsTolerateJitterWithoutChainingAcrossRows() {
+        let output = "POSITION\nfile:///tmp/c.png\t10\t110\nfile:///tmp/b.png\t200\t100\nfile:///tmp/a.png\t20\t105"
+        XCTAssertEqual(FinderFolderOrderProvider.parseOutput(output)?.map(\.lastPathComponent),
+                       ["a.png", "b.png", "c.png"])
+    }
+
+    func testLargeIconFolderUsesOnlyCompleteSavedPositions() async {
+        let folder = URL(fileURLWithPath: "/tmp/photos", isDirectory: true)
+        let files = (0...FinderFolderOrderProvider.liveIconLimit).map { folder.appendingPathComponent("\($0).jpg") }
+        let positions = Dictionary(uniqueKeysWithValues: files.enumerated().map { index, url in
+            var x = UInt32(files.count - index).bigEndian
+            return (url.lastPathComponent, withUnsafeBytes(of: &x) { Data($0) } + Data(repeating: 0, count: 12))
+        })
+        for complete in [true, false] {
+            let queriedPositions = ThreadSafeFlag()
+            let locations = complete ? positions : positions.filter { $0.key != "0.jpg" }
+            let provider = FinderFolderOrderProvider({ source in
+                if source.contains("return my encodePositions") { queriedPositions.set() }
+                return "ICON"
+            }, directoryReader: { _ in files }, permissionRequester: { true }, settingsReader: { _ in
+                FinderStoredViewSettings(records: [:], columnOptions: [:], iconLocations: locations)
+            })
+            let result = await provider.ordering(for: folder)
+            XCTAssertFalse(queriedPositions.value)
+            XCTAssertEqual(result.urls, complete ? Array(files.reversed()) : nil)
+            XCTAssertEqual(result.navigationSnapshot, complete ? Array(files.reversed()) : files)
+        }
+    }
+
+    func testNonMediaItemsAlsoCountTowardLiveIconLimit() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for i in 0..<FinderFolderOrderProvider.liveIconLimit {
+            try Data().write(to: folder.appendingPathComponent("\(i).txt"))
+        }
+        let photo = folder.appendingPathComponent("only.jpg").standardizedFileURL
+        try Data().write(to: photo)
+        let options = try PropertyListSerialization.data(fromPropertyList: ["arrangeBy": "name"], format: .binary, options: 0)
+        let queriedPositions = ThreadSafeFlag()
+        let provider = FinderFolderOrderProvider({ source in
+            if source.contains("return my encodePositions") { queriedPositions.set() }
+            return "ICON"
+        }, permissionRequester: { true }, settingsReader: { _ in
+            FinderStoredViewSettings(records: ["icvp": options], columnOptions: [:])
+        })
+        let result = await provider.ordering(for: folder)
+        XCTAssertFalse(queriedPositions.value)
+        XCTAssertEqual(result.urls, [photo])
+    }
+
+    func testSmallIconFolderPrefersLivePositions() async {
+        let folder = URL(fileURLWithPath: "/tmp/photos", isDirectory: true)
+        let a = folder.appendingPathComponent("a.png")
+        let b = folder.appendingPathComponent("b.png")
+        let provider = FinderFolderOrderProvider({ source in
+            source.contains("return my encodePositions") ?
+                "POSITION\n\(a.absoluteString)\t100\t20\n\(b.absoluteString)\t10\t20" : "ICON"
+        }, directoryReader: { _ in [a, b] }, permissionRequester: { true }, settingsReader: { _ in
+            FinderStoredViewSettings(records: [:], columnOptions: [:])
+        })
+        let result = await provider.ordering(for: folder)
+        XCTAssertEqual(result.navigationSnapshot, [b, a])
+    }
+
+    func testArrangedIconsRequireReliableCoordinatesAndCompleteCoverage() async {
+        let folder = URL(fileURLWithPath: "/tmp/photos", isDirectory: true)
+        let one = folder.appendingPathComponent("1.png")
+        let two = folder.appendingPathComponent("2.png")
+        func read(_ rows: String) async -> [URL]? {
+            let provider = FinderFolderOrderProvider(
+                { _ in "POSITION\n" + rows }, directoryReader: { _ in [one, two] },
+                permissionRequester: { true },
+                settingsReader: { _ in FinderStoredViewSettings(records: [:], columnOptions: [:]) }
+            )
+            return await provider.orderedURLs(for: folder)
+        }
+        let first = "\(one.absoluteString)\t200\t40"
+        let second = "\(two.absoluteString)\t30\t40"
+        let order = await read("\(first)\n\(second)")
+        XCTAssertEqual(order, [two, one])
+        for invalid in [first, "\(first)\n\(two.absoluteString)\t200\t40",
+                        "\(first)\n\(two.absoluteString)\t-1\t-1",
+                        "\(first)\n\(two.absoluteString)\tnan\t40"] {
+            let result = await read(invalid)
+            XCTAssertNil(result)
+        }
     }
 
     func testColumnViewRequestsSavedRuleWithoutChangingFinderSelection() {
@@ -135,6 +227,25 @@ final class FinderFolderOrderProviderTests: XCTestCase {
         XCTAssertEqual(completeResult, [two, one])
         XCTAssertNil(partialResult)
         XCTAssertNil(duplicateResult)
+    }
+
+    func testIconOrderMatchesPhysicalFinderWindowThroughFolderSymlink() async throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let physical = root.appendingPathComponent("physical", isDirectory: true)
+        let link = root.appendingPathComponent("link", isDirectory: true)
+        try files.createDirectory(at: physical, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: root) }
+        try files.createSymbolicLink(at: link, withDestinationURL: physical)
+        for name in ["1.png", "2.png"] { try Data().write(to: physical.appendingPathComponent(name)) }
+        let source = FinderFolderOrderProvider.scriptSource(folderURL: link)
+        XCTAssertTrue(source.contains("/physical/"))
+        let provider = FinderFolderOrderProvider(
+            { _ in "POSITION\n\(physical.absoluteString)1.png\t200\t80\n\(physical.absoluteString)2.png\t20\t78" },
+            permissionRequester: { true }
+        )
+        let result = await provider.orderedURLs(for: link)
+        XCTAssertEqual(result, ["2.png", "1.png"].map { link.appendingPathComponent($0).standardizedFileURL })
     }
 
     func testProviderReturnsNilForUnavailableSystemResultOrMissingDirectory() async {

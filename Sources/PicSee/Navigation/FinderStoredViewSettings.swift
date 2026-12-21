@@ -1,16 +1,18 @@
 import Foundation
 
 /// A bounded, read-only reader for the folder's view records. Never writes Finder preferences.
-/// Saved records may lag behind Finder; live list-view sorting always takes precedence.
+/// Saved records may lag behind Finder; prefer live rules for columns exposed by Finder.
 struct FinderStoredViewSettings {
     let records: [String: Data]
     let columnOptions: [String: Any]
+    let iconLocations: [String: Data]
 
     init(folder: URL) {
         let parent = folder.deletingLastPathComponent()
         let parentRecords = Self.read(parent.appendingPathComponent(".DS_Store"), name: folder.lastPathComponent)
         let ownRecords = Self.read(folder.appendingPathComponent(".DS_Store"), name: ".")
-        records = parentRecords.merging(ownRecords) { current, _ in current }
+        iconLocations = ownRecords.icons
+        records = parentRecords.fields.merging(ownRecords.fields) { current, _ in current }
         let preferencesURL = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Preferences/com.apple.finder.plist")
         let preferences = (try? Data(contentsOf: preferencesURL)).flatMap {
@@ -19,7 +21,8 @@ struct FinderStoredViewSettings {
         columnOptions = (preferences?["StandardViewOptions"] as? [String: Any])?["ColumnViewOptions"] as? [String: Any] ?? [:]
     }
 
-    init(records: [String: Data], columnOptions: [String: Any]) {
+    init(records: [String: Data], columnOptions: [String: Any], iconLocations: [String: Data] = [:]) {
+        self.iconLocations = iconLocations
         self.records = records
         self.columnOptions = columnOptions
     }
@@ -28,29 +31,64 @@ struct FinderStoredViewSettings {
 
     var hasGrouping: Bool { group.map { !$0.isEmpty && $0 != "None" } ?? false }
 
-    func supportsGrouping(for rule: ImageSortOrder) -> Bool {
-        guard hasGrouping, let group else { return true }
-        // Chronological grouping preserves a descending date order when the group
-        // and item fields agree. Other combinations need explicit bucket rules.
-        return rule.field.isDate && !rule.ascending && Self.field(group) == rule.field
+    var dateGroup: ImageSortOrder.Field? {
+        guard let key = group, let field = Self.field(key), field.isDate else { return nil }
+        return field
+    }
+
+    var supportsGrouping: Bool { !hasGrouping || dateGroup != nil }
+
+    // Finder's scripting dictionary has no Date Added column. Even a visible
+    // Date Added sort can be reported as Name, with Name's own direction.
+    var savedAddedDateOrder: ImageSortOrder? {
+        guard let list = listOptions, let name = list["sortColumn"] as? String,
+              Self.field(name) == .addedDate else { return nil }
+        let column: [String: Any]?
+        if let columns = list["columns"] as? [[String: Any]] {
+            column = columns.first { $0["identifier"] as? String == "dateAdded" }
+        } else {
+            column = (list["columns"] as? [String: [String: Any]])?["dateAdded"]
+        }
+        guard let column, column["visible"] as? Bool == true,
+              let ascending = column["ascending"] as? Bool else { return nil }
+        return ImageSortOrder(field: .addedDate, ascending: ascending)
+    }
+
+    private var listOptions: [String: Any]? {
+        for key in ["lsvC", "lsvP", "lsvp"] {
+            if let data = records[key],
+               let values = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+               values["sortColumn"] is String { return values }
+        }
+        return nil
+    }
+
+    func iconPosition(for name: String) -> (x: Double, y: Double)? {
+        guard let data = iconLocations[name], data.count == 16 else { return nil }
+        // Iloc stores big-endian coordinates followed by eight reserved bytes.
+        let x = data.prefix(4).reduce(0) { ($0 << 8) | Int($1) }
+        let y = data.dropFirst(4).prefix(4).reduce(0) { ($0 << 8) | Int($1) }
+        guard x <= Int32.max, y <= Int32.max else { return nil }
+        return (Double(x), Double(y))
+    }
+
+    var iconOrder: ImageSortOrder? {
+        guard supportsGrouping, let data = records["icvp"],
+              let options = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let key = options["arrangeBy"] as? String, let field = Self.field(key) else { return nil }
+        return ImageSortOrder(field: field, ascending: !field.isDate && field != .size)
     }
 
     var columnOrder: ImageSortOrder? {
         guard let key = columnOptions["ArrangeBy"] as? String, let field = Self.field(key) else { return nil }
         let rule = ImageSortOrder(field: field, ascending: !field.isDate && field != .size)
-        return supportsGrouping(for: rule) ? rule : nil
+        return supportsGrouping ? rule : nil
     }
 
     func listOrder(ascending: Bool) -> ImageSortOrder? {
-        for key in ["lsvC", "lsvP", "lsvp"] {
-            guard let data = records[key],
-                  let values = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-                  let name = values["sortColumn"] as? String,
-                  let field = Self.field(name) else { continue }
-            let rule = ImageSortOrder(field: field, ascending: ascending)
-            return supportsGrouping(for: rule) ? rule : nil
-        }
-        return nil
+        guard supportsGrouping, let name = listOptions?["sortColumn"] as? String,
+              let field = Self.field(name) else { return nil }
+        return ImageSortOrder(field: field, ascending: ascending)
     }
 
     static func field(_ value: String) -> ImageSortOrder.Field? {
@@ -65,11 +103,11 @@ struct FinderStoredViewSettings {
         }
     }
 
-    private static func read(_ url: URL, name: String) -> [String: Data] {
+    private static func read(_ url: URL, name: String) -> FinderViewRecordReader.Contents {
         guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
               size <= 16 * 1024 * 1024, let data = try? Data(contentsOf: url)
-        else { return [:] }
-        return (try? FinderViewRecordReader.records(in: data, filename: name)) ?? [:]
+        else { return .init() }
+        return (try? FinderViewRecordReader.read(in: data, filename: name)) ?? .init()
     }
 }
 
@@ -93,7 +131,12 @@ struct FinderViewRecordReader {
         }
     }
 
-    static func records(in data: Data, filename: String) throws -> [String: Data] {
+    struct Contents {
+        var fields: [String: Data] = [:]
+        var icons: [String: Data] = [:]
+    }
+
+    static func read(in data: Data, filename: String) throws -> Contents {
         var header = Cursor(data: data)
         guard try header.uint32() == 1, try header.text(4) == "Bud1" else { throw InvalidStore.malformed }
         let rootOffset = try header.uint32()
@@ -127,12 +170,16 @@ struct FinderViewRecordReader {
         guard let database else { throw InvalidStore.malformed }
         var superblock = try block(database)
         let rootNode = try superblock.uint32()
+        let leafDepth = try superblock.uint32()
         var visited: Set<Int> = []
-        var result: [String: Data] = [:]
+        var result = Contents()
         func visit(_ id: Int, depth: Int) throws {
             guard depth < 32, visited.count < 8192, visited.insert(id).inserted else { throw InvalidStore.malformed }
             var node = try block(id)
             let lastChild = try node.uint32()
+            // Finder ignores icon locations in structurally invalid trees.
+            guard (lastChild == 0 && depth == leafDepth) || (lastChild != 0 && depth < leafDepth)
+            else { throw InvalidStore.malformed }
             let entryCount = try node.uint32()
             guard entryCount <= 65536 else { throw InvalidStore.malformed }
             for _ in 0..<entryCount {
@@ -150,7 +197,10 @@ struct FinderViewRecordReader {
                 case "comp", "dutc": value = try node.bytes(8)
                 default: throw InvalidStore.malformed
                 }
-                if name == filename { result[code] = value }
+                if name == filename { result.fields[code] = value }
+                if filename == ".", code == "Iloc", type == "blob", value.count == 16 {
+                    result.icons[name] = value
+                }
             }
             if lastChild != 0 { try visit(lastChild, depth: depth + 1) }
         }

@@ -162,7 +162,9 @@ final class ImageViewerViewModel: ObservableObject {
             let result = await provider.ordering(for: folderURL)
             guard !Task.isCancelled else { return }
             let snapshot: [URL]?
-            if mode == .background {
+            if let validated = result.navigationSnapshot {
+                snapshot = validated
+            } else if mode == .background {
                 let preferredOrder = result.urls
                 snapshot = await Task.detached(priority: .userInitiated) {
                     try? FolderImageNavigator(currentImageURL: initialURL, fileManager: FileManager(), preferredOrder: preferredOrder).images
@@ -415,7 +417,10 @@ final class ImageViewerViewModel: ObservableObject {
             return true
         }
         let url = url.standardizedFileURL
-        if url == currentURL, image != nil, !isFolderEmpty { return true }
+        if url == currentURL, image != nil, !isFolderEmpty {
+            refreshOrderOnReopen()
+            return true
+        }
         guard load(imageURL: url, preservesCurrentImageOnFailure: true) else {
             fileOperationMessage = { L10n.text("无法打开“%1$@”，当前图片已保留。", String(describing: url.lastPathComponent)) }
             return false
@@ -649,6 +654,12 @@ final class ImageViewerViewModel: ObservableObject {
         }
     }
 
+    private func refreshOrderOnReopen() {
+        // Don't discard queued keystrokes or interrupt an active edit.
+        guard isNavigationOrderReady, !isScreenshotEditing else { return }
+        startImageOrder(waitForResult: true)
+    }
+
     private func requestExternalImage(_ url: URL, startsNewSession: Bool) {
         prefetchCache.clear()
         let url = url.standardizedFileURL
@@ -660,6 +671,7 @@ final class ImageViewerViewModel: ObservableObject {
             imageLoadTask = nil
             requestedURL = nil
             isImageLoading = false
+            if startsNewSession { refreshOrderOnReopen() }
             slideshow.setReady(isNavigationOrderReady)
             return
         }

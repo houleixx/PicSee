@@ -264,6 +264,45 @@ final class ImageViewerViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testMissingFinderWindowUsesNaturalOrderForQueuedNavigation() async throws {
+        let first = try writePNG(named: "1.png", color: .red)
+        let last = try writePNG(named: "10.png", color: .green)
+        let second = try writePNG(named: "2.png", color: .blue)
+        let provider = FinderFolderOrderProvider(
+            { _ in "NO_MATCHING_WINDOW" }, permissionRequester: { true }
+        )
+        let model = ImageViewerViewModel(loadingMode: .background, imageURL: first, finderOrderProvider: provider)
+        model.navigateToNext()
+        try await waitUntil { model.isNavigationOrderReady && !model.isImageLoading }
+        XCTAssertEqual(model.currentURL, second)
+        XCTAssertEqual(model.previousURL, first)
+        XCTAssertEqual(model.nextURL, last)
+    }
+
+    @MainActor
+    func testReopeningCurrentImageRefreshesOrderAndQueuesNavigation() async throws {
+        let first = try writePNG(named: "001.png", color: .red)
+        let second = try writePNG(named: "002.png", color: .blue)
+        let third = try writePNG(named: "003.png", color: .green)
+        let provider = StubFinderOrderProvider(orderedURLs: [first, second, third])
+        let model = ImageViewerViewModel(imageURL: first, finderOrderProvider: provider)
+        try await waitUntil { model.image != nil && model.nextURL == second }
+        let session = model.sessionID
+        let original = model.image
+        model.zoomScale = 3
+        provider.orderedURLs = [first, third, second]
+        XCTAssertTrue(model.openImage(first))
+        XCTAssertFalse(model.isNavigationOrderReady)
+        XCTAssertEqual(model.sessionID, session)
+        XCTAssertTrue(model.image === original)
+        XCTAssertEqual(model.zoomScale, 3)
+        model.navigateToNext()
+        try await waitUntil { model.isNavigationOrderReady && !model.isImageLoading }
+        XCTAssertEqual(model.currentURL, third)
+        XCTAssertEqual(provider.requestedFolders.count, 2)
+    }
+
+    @MainActor
     func testReopeningViewerReadsCurrentFinderOrderAgain() async throws {
         let first = try writePNG(named: "001.png", color: .red)
         let second = try writePNG(named: "002.png", color: .blue)

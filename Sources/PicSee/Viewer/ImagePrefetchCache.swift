@@ -1,6 +1,47 @@
 import AppKit
 import Foundation
 
+/// The process budget covers reusable neighbors, never the visible images.
+@MainActor
+final class ImageCacheBudget {
+    static let shared = ImageCacheBudget(limit: 2 * ImagePrefetchCache.defaultByteLimit, monitorPressure: true)
+    private let caches = NSHashTable<ImagePrefetchCache>.weakObjects()
+    private let limit: Int
+    private var source: DispatchSourceMemoryPressure?
+    private(set) var suspended = false
+
+    init(limit: Int, monitorPressure: Bool = false) {
+        self.limit = max(0, limit)
+        guard monitorPressure else { return }
+        let monitor = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: .main)
+        monitor.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let event = self.source?.data else { return }
+                self.setSuspended(!event.intersection([.warning, .critical]).isEmpty)
+            }
+        }
+        source = monitor
+        monitor.activate()
+    }
+
+    func setSuspended(_ value: Bool) {
+        suspended = value
+        if value { caches.allObjects.forEach { $0.releaseForPressure() } }
+    }
+
+    fileprivate func register(_ cache: ImagePrefetchCache) { caches.add(cache) }
+
+    fileprivate func trim() {
+        let windows = caches.allObjects
+        var total = windows.reduce(0) { $0 + $1.cachedBytes }
+        while total > limit {
+            let candidates = windows.compactMap { cache in cache.oldestUse.map { (cache, $0) } }
+            guard let oldest = candidates.min(by: { $0.1 < $1.1 }) else { break }
+            total -= oldest.0.evictOldest()
+        }
+    }
+}
+
 /// Per-viewer cache. Opening a file never starts speculative work; only a
 /// completed manual page turn does. Cache misses still use the foreground reader.
 @MainActor
@@ -26,17 +67,39 @@ final class ImagePrefetchCache {
         let stamp: Stamp
         let image: LoadedImage
         let cost: Int
+        var lastUse = ContinuousClock.now
     }
     private var entries: [Entry] = []
     private var displayed: Entry?
+    // Keep the file identity independently of the evictable pixel cache.
+    private var displayedStamp: Stamp?
+
+    func displayedFileChanged(at url: URL) -> Bool {
+        guard let displayedStamp else { return false }
+        return Stamp(url) != displayedStamp
+    }
+
     private var speculative: (url: URL, stamp: Stamp, id: UUID, task: Task<LoadedImage?, Never>)?
+    private let budget: ImageCacheBudget
+    private weak var detailSource: LargeImageSource?
+    fileprivate var cachedBytes: Int { entries.reduce(0) { $0 + $1.cost } }
+    fileprivate var oldestUse: ContinuousClock.Instant? { entries.first?.lastUse }
+    fileprivate func evictOldest() -> Int { entries.removeFirst().cost }
+
+    fileprivate func releaseForPressure() {
+        clear()
+        detailSource?.discardDetailCache()
+    }
+
     private let byteLimit: Int
     private let prefetchReader: @Sendable (URL, Int) async -> LoadedImage?
 
-    init(byteLimit: Int = defaultByteLimit,
+    init(byteLimit: Int = defaultByteLimit, budget: ImageCacheBudget = .shared,
          prefetchReader: @escaping @Sendable (URL, Int) async -> LoadedImage? = ImageLoadWorker.prefetch) {
         self.byteLimit = max(0, byteLimit)
         self.prefetchReader = prefetchReader
+        self.budget = budget
+        budget.register(self)
     }
 
     deinit { speculative?.task.cancel() }
@@ -54,8 +117,9 @@ final class ImagePrefetchCache {
 
     private func cached(_ url: URL) -> LoadedImage? {
         guard let index = entries.firstIndex(where: { $0.url == url }) else { return nil }
-        let entry = entries.remove(at: index)
+        var entry = entries.remove(at: index)
         guard Stamp(url) == entry.stamp else { return nil }
+        entry.lastUse = .now
         entries.append(entry)
         return entry.image
     }
@@ -75,16 +139,20 @@ final class ImagePrefetchCache {
     }
 
     func didDisplay(_ url: URL, image: LoadedImage?, retainingPrevious: Bool) {
-        if retainingPrevious, let previous = displayed, previous.url != url,
+        displayedStamp = image == nil ? nil : Stamp(url)
+        detailSource = image?.image.largeImageSource
+        guard !budget.suspended else { return }
+        if retainingPrevious, var previous = displayed, previous.url != url,
            Stamp(previous.url) == previous.stamp {
+            previous.lastUse = .now
             insert(previous)
         }
         entries.removeAll { $0.url == url }
-        displayed = image.flatMap { makeEntry(url, image: $0) }
+        displayed = image.flatMap { makeEntry(url, image: $0, stamp: displayedStamp) }
     }
 
     func prefetch(_ url: URL?) {
-        guard let url = url?.standardizedFileURL, url != displayed?.url, !FolderImageNavigator.isSupportedVideo(url),
+        guard !budget.suspended, let url = url?.standardizedFileURL, url != displayed?.url, !FolderImageNavigator.isSupportedVideo(url),
               byteLimit > 0 else { cancelPrefetch(); return }
         if cached(url) != nil { cancelPrefetch(); return }
         if speculative?.url == url { return }
@@ -94,18 +162,19 @@ final class ImagePrefetchCache {
         let reader = prefetchReader
         let limit = byteLimit
         let task = Task(priority: .utility) { [weak self] in
+            guard !Task.isCancelled else { return nil as LoadedImage? }
             let image = await reader(url, limit)
             guard !Task.isCancelled, let self, self.speculative?.id == id else { return nil as LoadedImage? }
             self.speculative = nil
             guard Stamp(url) == stamp else { return nil }
-            if let image, let entry = self.makeEntry(url, image: image) { self.insert(entry) }
+            if let image, let entry = self.makeEntry(url, image: image, stamp: stamp) { self.insert(entry) }
             return image
         }
         speculative = (url, stamp, id, task)
     }
 
-    private func makeEntry(_ url: URL, image: LoadedImage) -> Entry? {
-        guard let stamp = Stamp(url), let size = image.pixelSize,
+    private func makeEntry(_ url: URL, image: LoadedImage, stamp: Stamp?) -> Entry? {
+        guard let stamp, let size = image.pixelSize,
               size.width.isFinite, size.height.isFinite,
               size.width > 0, size.height > 0 else { return nil }
         // Budget for decoded pixels and retained encoded data, rather than the
@@ -121,8 +190,9 @@ final class ImagePrefetchCache {
     private func insert(_ entry: Entry) {
         entries.removeAll { $0.url == entry.url }
         entries.append(entry)
-        while entries.count > 2 || entries.reduce(0, { $0 + $1.cost }) > byteLimit {
+        while entries.count > 2 || cachedBytes > byteLimit {
             entries.removeFirst()
         }
+        budget.trim()
     }
 }

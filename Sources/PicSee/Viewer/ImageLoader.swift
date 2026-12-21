@@ -16,6 +16,7 @@ struct LoadedImage: Sendable {
 
     static func read(_ url: URL) -> LoadedImage? {
         autoreleasepool {
+            guard !Task.isCancelled else { return nil }
             // Read headers before asking AppKit for pixels. Oversized static JPEG,
             // PNG, TIFF, HEIC, etc. must never decode in full just to fit a window.
             if let source = CGImageSourceCreateWithURL(url as CFURL,
@@ -39,9 +40,11 @@ struct LoadedImage: Sendable {
             guard !Task.isCancelled, let image = NSImage(contentsOf: url), image.isValid else { return nil }
             // Warm the representation before presentation/OCR asks for pixels.
             let decoded = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+            guard !Task.isCancelled else { return nil }
             let pixels = decoded.map { CGSize(width: $0.width, height: $0.height) } ?? ImageExporter.pixelSize(of: image)
             let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
             let transparent = TransparencyBackground.containsTransparency(image)
+            guard !Task.isCancelled else { return nil }
             let displayImage = decoded.flatMap { preparedPNG(image, bitmap: $0, url: url) } ?? image
             return LoadedImage(image: displayImage, metadata: ImageParameterMetadata(url: url), pixelSize: pixels, byteCount: size.map(Int64.init),
                                containsTransparency: transparent)
@@ -84,7 +87,7 @@ struct LoadedImage: Sendable {
               let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               CGImageSourceGetType(source) as String? == UTType.png.identifier,
               CGImageSourceGetCount(source) == 1,
-              let data = bitmap.dataProvider?.data,
+              !Task.isCancelled, let data = bitmap.dataProvider?.data, !Task.isCancelled,
               let provider = CGDataProvider(data: data),
               let fullResolution = CGImage(width: bitmap.width, height: bitmap.height,
                 bitsPerComponent: bitmap.bitsPerComponent, bitsPerPixel: bitmap.bitsPerPixel,
@@ -101,7 +104,7 @@ struct LoadedImage: Sendable {
         context.interpolationQuality = .high
         context.setBlendMode(.copy)
         context.draw(fullResolution, in: CGRect(x: 0, y: 0, width: width, height: height))
-        guard let preview = context.makeImage() else { return nil }
+        guard !Task.isCancelled, let preview = context.makeImage() else { return nil }
         let prepared = NSImage(size: image.size)
         // Keep original pixels authoritative for export sizing, including high-DPI files.
         let originalRepresentation = NSBitmapImageRep(cgImage: fullResolution)

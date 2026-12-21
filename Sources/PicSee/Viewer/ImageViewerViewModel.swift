@@ -24,7 +24,7 @@ final class ImageViewerViewModel: ObservableObject {
     private let prefetchCache: ImagePrefetchCache
     private var imageLoadTask: Task<Void, Never>?
     private var imageLoadRevision = 0
-    private var requestedURL: URL?
+    private var requested: (url: URL, index: Int?)?
 
     private enum Media {
         case image(LoadedImage)
@@ -582,7 +582,7 @@ final class ImageViewerViewModel: ObservableObject {
         imageURL: URL, loaded: Media?,
         preservesCurrentImageWhenMissing: Bool = false,
         preservesCurrentImageOnFailure: Bool = false,
-        direction: Int? = nil
+        direction: Int? = nil, navigationIndex: Int? = nil
     ) -> Bool {
         let standardizedURL = imageURL.standardizedFileURL
         if loaded == nil {
@@ -617,7 +617,7 @@ final class ImageViewerViewModel: ObservableObject {
         loadedPixelSize = photo?.pixelSize
         image = photo?.image
         mediaOpenFailed = loaded == nil
-        navigator?.move(to: standardizedURL)
+        navigator?.move(to: standardizedURL, hint: navigationIndex)
         if case .video = loaded {
             video = VideoPlayback(url: standardizedURL) { [weak self] in
                 guard let self, self.currentURL == standardizedURL else { return }
@@ -629,11 +629,11 @@ final class ImageViewerViewModel: ObservableObject {
     }
 
     /// Revision checks apply even when a decoder cannot stop midway through a file.
-    private func requestMedia(_ url: URL, completion: @escaping @MainActor (ImageViewerViewModel, Media?) -> Void) {
+    private func requestMedia(_ url: URL, index: Int? = nil, completion: @escaping @MainActor (ImageViewerViewModel, Media?) -> Void) {
         imageLoadRevision += 1
         let revision = imageLoadRevision
         imageLoadTask?.cancel()
-        requestedURL = url.standardizedFileURL
+        requested = (url.standardizedFileURL, index)
         isImageLoading = true
         slideshow.setReady(false)
         let reader = readImage
@@ -647,7 +647,7 @@ final class ImageViewerViewModel: ObservableObject {
                 loaded = await cache.load(url, reader: reader).map(Media.image)
             }
             guard !Task.isCancelled, let self, self.imageLoadRevision == revision else { return }
-            self.requestedURL = nil
+            self.requested = nil
             self.isImageLoading = false
             completion(self, loaded)
             self.slideshow.setReady(self.isNavigationOrderReady && !self.isImageLoading)
@@ -663,13 +663,14 @@ final class ImageViewerViewModel: ObservableObject {
     private func requestExternalImage(_ url: URL, startsNewSession: Bool) {
         prefetchCache.clear()
         let url = url.standardizedFileURL
-        if url == currentURL, image != nil, !isFolderEmpty {
+        let reopening = url == currentURL && image != nil && !isFolderEmpty
+        if reopening && (isScreenshotEditing || !prefetchCache.displayedFileChanged(at: url)) {
             // Reopening the displayed file supersedes a pending replacement,
             // while preserving its zoom, editing state and session identity.
             imageLoadRevision += 1
             imageLoadTask?.cancel()
             imageLoadTask = nil
-            requestedURL = nil
+            requested = nil
             isImageLoading = false
             if startsNewSession { refreshOrderOnReopen() }
             slideshow.setReady(isNavigationOrderReady)
@@ -677,12 +678,13 @@ final class ImageViewerViewModel: ObservableObject {
         }
         slideshow.pause()
         requestMedia(url) { model, loaded in
+            guard !reopening || !model.isScreenshotEditing else { return }
             guard model.applyLoad(imageURL: url, loaded: loaded, preservesCurrentImageOnFailure: true) else {
                 model.fileOperationMessage = { L10n.text("无法打开“%1$@”，当前图片已保留。", String(describing: url.lastPathComponent)) }
                 return
             }
             model.slideshow.stop()
-            if startsNewSession {
+            if startsNewSession && !reopening {
                 model.isScreenshotEditing = false
                 model.deletions.removeAll()
                 model.deletionNoticeID = nil
@@ -699,38 +701,39 @@ final class ImageViewerViewModel: ObservableObject {
     private func requestNavigation(direction: NavigationDirection, wrapping: Bool, skipsInvalid: Bool) -> Bool {
         guard isNavigationOrderReady, !isScreenshotEditing, let navigator else { return false }
         let images = navigator.images
-        guard let index = images.firstIndex(of: requestedURL ?? currentURL) else { return false }
-        let candidates: [URL]
-        if direction == .next {
-            candidates = Array(images.dropFirst(index + 1)) + (wrapping ? Array(images.prefix(index + 1)) : [])
-        } else {
-            candidates = Array(images.prefix(index).reversed()) + (wrapping ? Array(images.dropFirst(index).reversed()) : [])
-        }
-        guard images.count > 1, !candidates.isEmpty else { return false }
-        let eligible = skipsInvalid ? candidates.filter { $0 != currentURL && !FolderImageNavigator.isSupportedVideo($0) } : candidates
-        guard !eligible.isEmpty else { return false }
-        loadNavigationCandidates(eligible, direction: direction, skipsInvalid: skipsInvalid)
-        return true
+        guard images.count > 1,
+              let index = navigator.index(of: requested?.url ?? currentURL, hint: requested?.index) else { return false }
+        let remaining = wrapping ? images.count : (direction == .next ? images.count - index - 1 : index)
+        return loadNavigationCandidate(in: images, from: index, remaining: remaining,
+                                       direction: direction, skipsInvalid: skipsInvalid)
     }
 
-    private func loadNavigationCandidates(_ candidates: [URL], direction: NavigationDirection, skipsInvalid: Bool) {
-        guard let candidate = candidates.first else {
-            if slideshow.isActive { slideshow.stop() }
-            return
-        }
-        stopVideo()
-        requestMedia(candidate) { model, loaded in
-            let exists = model.fileManager.fileExists(atPath: candidate.path)
-            if loaded == nil, !exists || skipsInvalid {
-                model.navigator?.removeFromSnapshot(candidate)
-                model.loadNavigationCandidates(Array(candidates.dropFirst()), direction: direction, skipsInvalid: skipsInvalid)
-                return
+    // Walk the immutable snapshot lazily. Most key presses need only one URL.
+    private func loadNavigationCandidate(in images: [URL], from start: Int, remaining: Int,
+                                         direction: NavigationDirection, skipsInvalid: Bool) -> Bool {
+        let step = direction == .next ? 1 : -1
+        var index = start
+        for left in (0..<remaining).reversed() {
+            index = (index + step + images.count) % images.count
+            let candidate = images[index]
+            if skipsInvalid && (candidate == currentURL || FolderImageNavigator.isSupportedVideo(candidate)) { continue }
+            stopVideo()
+            requestMedia(candidate, index: index) { [index] model, loaded in
+                if loaded == nil, skipsInvalid || !model.fileManager.fileExists(atPath: candidate.path) {
+                    model.navigator?.removeFromSnapshot(candidate)
+                    let started = model.loadNavigationCandidate(in: images, from: index, remaining: left,
+                                                                direction: direction, skipsInvalid: skipsInvalid)
+                    if !started && model.slideshow.isActive { model.slideshow.stop() }
+                    return
+                }
+                let displayed = model.applyLoad(imageURL: candidate, loaded: loaded, direction: step, navigationIndex: index)
+                if displayed, model.image != nil, !model.slideshow.isActive {
+                    model.prefetchCache.prefetch(direction == .next ? model.navigator?.nextURL() : model.navigator?.previousURL())
+                }
             }
-            let displayed = model.applyLoad(imageURL: candidate, loaded: loaded, direction: direction == .next ? 1 : -1)
-            if displayed, model.image != nil, !model.slideshow.isActive {
-                model.prefetchCache.prefetch(direction == .next ? model.navigator?.nextURL() : model.navigator?.previousURL())
-            }
+            return true
         }
+        return false
     }
 
     private func requestZoom(multiplier: CGFloat) {

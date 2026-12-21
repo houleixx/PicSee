@@ -119,17 +119,22 @@ final class FolderImageNavigator {
         return nil
     }
 
-    func move(to url: URL) {
-        let standardizedURL = url.standardizedFileURL
-        guard images.contains(standardizedURL) else { return }
+    // A queued turn may be ahead of the displayed image. Validate the hint
+    // against the live snapshot because deleted entries can shift indices.
+    func index(of url: URL, hint: Int? = nil) -> Int? {
+        let index = hint ?? currentIndex
+        if images.indices.contains(index), images[index] == url { return index }
+        return images.firstIndex(of: url)
+    }
 
+    func move(to url: URL, hint: Int? = nil) {
+        let standardizedURL = url.standardizedFileURL
+        guard let index = index(of: standardizedURL, hint: hint) else { return }
         let oldCurrentURL = images[currentIndex]
+        currentIndex = index
         if oldCurrentURL != standardizedURL,
            !fileManager.fileExists(atPath: oldCurrentURL.path) {
             removeFromSnapshot(oldCurrentURL)
-        }
-        if let index = images.firstIndex(of: standardizedURL) {
-            currentIndex = index
         }
     }
 

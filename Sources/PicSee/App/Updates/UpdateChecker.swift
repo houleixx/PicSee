@@ -216,10 +216,11 @@ final class UpdateChecker: ObservableObject {
         progress: @MainActor @Sendable @escaping (Double) -> Void
     ) async throws {
         let target = currentAppBundleURL()
-        let staging = try await prepareWithFallback(from: sourceURL, progress: progress) { url in
-            let dmg = try await downloadDMG(url, original: sourceURL, progress: progress)
-            return try await UpdateInstaller.prepare(dmg: dmg, target: target)
-        }
+        let staging = try await UpdateDownloadRace.run(from: sourceURL, progress: progress, transfer: { url, file, report in
+            try await downloadDMG(url, original: sourceURL, to: file, report: report)
+        }, prepare: { dmg in
+            try await UpdateInstaller.prepare(dmg: dmg, target: target)
+        })
         // Never retry the installer once control has been handed off.
         do {
             try await startInstaller(staging: staging, targetAppURL: target)
@@ -229,93 +230,63 @@ final class UpdateChecker: ObservableObject {
         }
     }
 
-    nonisolated static func prepareWithFallback(
-        from source: URL,
-        progress: @MainActor @Sendable (Double) -> Void,
-        prepare: (URL) async throws -> URL
-    ) async throws -> URL {
-        try Task.checkCancellation()
-        let prefix = "https://github.com/houleixx/PicSee/releases/download/"
-        if source.absoluteString.hasPrefix(prefix),
-           let proxy = URL(string: "https://picsee.pages.dev/download/" + source.lastPathComponent) {
+    private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate {
+        let report: UpdateDownloadRace.Report
+        let destination: URL
+        let proxy: Bool
+        let completion: AsyncThrowingStream<Void, Error>.Continuation
+
+        init(_ report: @escaping UpdateDownloadRace.Report, destination: URL, proxy: Bool,
+             completion: AsyncThrowingStream<Void, Error>.Continuation) {
+            self.report = report
+            self.destination = destination
+            self.proxy = proxy
+            self.completion = completion
+        }
+
+        func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                        didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
+                        totalBytesExpectedToWrite: Int64) {
+            report(totalBytesWritten, totalBytesExpectedToWrite)
+        }
+
+        func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                        didFinishDownloadingTo location: URL) {
             do {
-                return try await prepare(proxy)
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch let error as URLError where error.code == .cancelled {
-                throw error
-            } catch UpdateInstaller.Failure.unsupportedInstalledSignature {
-                throw UpdateInstaller.Failure.unsupportedInstalledSignature
+                guard let response = downloadTask.response else { throw UpdateInstaller.Failure.invalidResponse }
+                try UpdateInstaller.validateResponse(response)
+                if proxy, response.mimeType != "application/octet-stream" {
+                    throw UpdateInstaller.Failure.invalidResponse
+                }
+                let size = try location.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                try UpdateInstaller.validateLength(downloaded: Int64(size), expected: response.expectedContentLength)
+                try FileManager.default.moveItem(at: location, to: destination)
             } catch {
-                try Task.checkCancellation()
-                await progress(0)
+                completion.finish(throwing: error)
             }
         }
-        try Task.checkCancellation()
-        return try await prepare(source)
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            completion.finish(throwing: error)
+        }
     }
 
-    nonisolated private static func downloadDMG(
-        _ url: URL, original sourceURL: URL,
-        progress: @MainActor @Sendable @escaping (Double) -> Void
-    ) async throws -> URL {
-        var request = URLRequest(url: url)
-        if url != sourceURL {
-            request.timeoutInterval = 15
-            request.httpShouldHandleCookies = false
-        }
-        let (bytes, response) = try await URLSession.shared.bytes(for: request)
-        try UpdateInstaller.validateResponse(response)
-        if url != sourceURL, response.mimeType != "application/octet-stream" {
-            throw UpdateInstaller.Failure.invalidResponse
-        }
-        let expectedContentLength = response.expectedContentLength
-        let temporaryURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString)
-            .appendingPathExtension(sourceURL.pathExtension)
-        FileManager.default.createFile(atPath: temporaryURL.path, contents: nil)
-
-        let fileHandle = try FileHandle(forWritingTo: temporaryURL)
-        defer {
-            try? fileHandle.close()
-            try? FileManager.default.removeItem(at: temporaryURL)
-        }
-
-        var downloadedBytes: Int64 = 0
-        var lastReportedProgress = 0.0
-        var buffer = Data()
-        buffer.reserveCapacity(64 * 1024)
-
-        for try await byte in bytes {
-            buffer.append(byte)
-            downloadedBytes += 1
-
-            if buffer.count >= 64 * 1024 {
-                try fileHandle.write(contentsOf: buffer)
-                buffer.removeAll(keepingCapacity: true)
-            }
-
-            if expectedContentLength > 0 {
-                let currentProgress = Double(downloadedBytes) / Double(expectedContentLength)
-                if currentProgress - lastReportedProgress >= 0.01 {
-                    await progress(currentProgress)
-                    lastReportedProgress = currentProgress
-                }
-            }
-        }
-
-        if !buffer.isEmpty {
-            try fileHandle.write(contentsOf: buffer)
-        }
-        try UpdateInstaller.validateLength(downloaded: downloadedBytes, expected: expectedContentLength)
-        try fileHandle.close()
+    nonisolated static func downloadDMG(
+        _ url: URL, original sourceURL: URL, to file: URL,
+        report: @escaping UpdateDownloadRace.Report
+    ) async throws {
         try Task.checkCancellation()
-
-        let destinationURL = try updateDownloadDestination(for: sourceURL)
-        let fileManager = FileManager.default
-        try? fileManager.removeItem(at: destinationURL)
-        try fileManager.moveItem(at: temporaryURL, to: destinationURL)
-        return destinationURL
+        let (events, completion) = AsyncThrowingStream<Void, Error>.makeStream()
+        let delegate = DownloadDelegate(report, destination: file, proxy: url != sourceURL, completion: completion)
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 15
+        config.timeoutIntervalForResource = 600
+        config.httpShouldSetCookies = false
+        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        session.downloadTask(with: url).resume()
+        for try await _ in events {}
+        try Task.checkCancellation()
     }
 
     static func installTargetDirectory(
@@ -373,17 +344,5 @@ final class UpdateChecker: ObservableObject {
             try? FileManager.default.removeItem(at: scriptURL)
             throw error
         }
-    }
-
-    nonisolated private static func updateDownloadDestination(for sourceURL: URL) throws -> URL {
-        let cachesURL = try FileManager.default.url(
-            for: .cachesDirectory,
-            in: .userDomainMask,
-            appropriateFor: nil,
-            create: true
-        )
-        let updatesDirectory = cachesURL.appendingPathComponent("PicSee/Updates", isDirectory: true)
-        try FileManager.default.createDirectory(at: updatesDirectory, withIntermediateDirectories: true)
-        return updatesDirectory.appendingPathComponent(sourceURL.lastPathComponent)
     }
 }

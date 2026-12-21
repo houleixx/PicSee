@@ -1,3 +1,4 @@
+import CryptoKit
 import XCTest
 @testable import PicSee
 
@@ -94,37 +95,108 @@ final class GitHubReleaseClientTests: XCTestCase {
         )
     }
 
-    func testProxyFallsBackToTheSameGitHubRelease() async throws {
-        let source = GitHubReleaseClient.dmgDownloadURL(for: AppVersion("0.2.115")!)
-        var attempts: [URL] = []
-        let result = try await UpdateChecker.prepareWithFallback(from: source, progress: { _ in }) { url in
-            attempts.append(url)
-            if attempts.count == 1 { throw UpdateInstaller.Failure.invalidResponse }
-            return url
+    func testPublishedDownloadIfRequested() async throws {
+        guard ProcessInfo.processInfo.environment["PICSEE_TEST_DOWNLOAD"] == "1" else {
+            throw XCTSkip("Requires access to the public release")
         }
-        XCTAssertEqual(attempts.map(\.absoluteString), [
-            "https://picsee.pages.dev/download/PicSee-0.2.115.dmg",
-            source.absoluteString,
-        ])
-        XCTAssertEqual(result, source)
+        let source = GitHubReleaseClient.dmgDownloadURL(for: AppVersion("0.2.116")!)
+        let attempts = Attempts()
+        let progress = await MainActor.run { LiveProgress() }
+        _ = try await UpdateDownloadRace.run(from: source, progress: { progress.value = $0 }, transfer: { url, file, report in
+            await attempts.record(url)
+            try await UpdateChecker.downloadDMG(url, original: source, to: file, report: report)
+            print("Downloaded from", url.host!)
+        }, prepare: { file in
+            let data = try Data(contentsOf: file)
+            XCTAssertEqual(data.count, 4673210)
+            XCTAssertEqual(SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(),
+                           "4ffb9a0ccdb4433e20ef342230b9bd742464f5eb5122643a5166ac7cab9498c5")
+            return source
+        })
+        let fraction = await progress.value
+        XCTAssertGreaterThan(fraction, 0.1)
+        let hosts = await attempts.hosts
+        XCTAssertEqual(Set(hosts), ["github.com", "picsee.pages.dev"])
     }
 
-    func testProxySuccessAndCancellationDoNotStartAnotherDownload() async throws {
+    func testEachRouteCanWinAndFailedRoutesAreNotRetried() async throws {
         let source = GitHubReleaseClient.dmgDownloadURL(for: AppVersion("0.2.115")!)
-        for cancel in [false, true] {
-            var attempts = 0
-            do {
-                let result = try await UpdateChecker.prepareWithFallback(from: source, progress: { _ in }) { url in
-                    attempts += 1
-                    if cancel { throw CancellationError() }
-                    return url
-                }
-                XCTAssertFalse(cancel)
-                XCTAssertEqual(result.host, "picsee.pages.dev")
-            } catch is CancellationError {
-                XCTAssertTrue(cancel)
-            }
-            XCTAssertEqual(attempts, 1)
+        for winner in ["github.com", "picsee.pages.dev"] {
+            let calls = Attempts()
+            let url = try await UpdateDownloadRace.run(from: source, progress: { _ in }, transfer: { url, file, report in
+                await calls.record(url)
+                if url.host != winner { throw URLError(.noPermissionsToReadFile) }
+                try await Task.sleep(for: .milliseconds(30))
+                report(524288, 1048576)
+                try Data(url.absoluteString.utf8).write(to: file)
+            }, prepare: { file in
+                URL(string: try String(contentsOf: file, encoding: .utf8))!
+            })
+            XCTAssertEqual(url.host, winner)
+            let hosts = await calls.hosts
+            XCTAssertEqual(hosts.sorted(), ["github.com", "picsee.pages.dev"])
         }
+    }
+
+    func testSlowLeaderRetainsItsDownloadWhileStandbyRestarts() async throws {
+        let source = GitHubReleaseClient.dmgDownloadURL(for: AppVersion("0.2.115")!)
+        let calls = Attempts()
+        let url = try await UpdateDownloadRace.run(from: source, progress: { _ in }, interval: .milliseconds(30),
+            transfer: { url, file, report in
+                await calls.record(url)
+                if url == source {
+                    report(524288, 1048576)
+                    try await Task.sleep(for: .seconds(2))
+                    throw URLError(.timedOut)
+                }
+                if await calls.hosts.filter({ $0 == "picsee.pages.dev" }).count == 1 {
+                    try await Task.sleep(for: .seconds(2))
+                }
+                try Data(url.absoluteString.utf8).write(to: file)
+            }, prepare: { URL(string: try String(contentsOf: $0, encoding: .utf8))! })
+        XCTAssertEqual(url.host, "picsee.pages.dev")
+        let hosts = await calls.hosts
+        XCTAssertEqual(hosts.sorted(), ["github.com", "picsee.pages.dev", "picsee.pages.dev"])
+    }
+
+    func testFailedVerificationCanUseOtherFile() async throws {
+        let source = GitHubReleaseClient.dmgDownloadURL(for: AppVersion("0.2.115")!)
+        var checked = Set<URL>()
+        _ = try await UpdateDownloadRace.run(from: source, progress: { _ in }, transfer: { _, file, _ in
+            try Data([1]).write(to: file)
+        }, prepare: { file in
+            checked.insert(file)
+            if checked.count == 1 { throw UpdateInstaller.Failure.invalidApplication }
+            return file
+        })
+        XCTAssertEqual(checked.count, 2)
+        XCTAssertTrue(checked.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
+    }
+
+    func testCancellationStopsBothRoutes() async throws {
+        let source = GitHubReleaseClient.dmgDownloadURL(for: AppVersion("0.2.115")!)
+        let calls = Attempts()
+        let job = Task {
+            try await UpdateDownloadRace.run(from: source, progress: { _ in }, transfer: { url, _, _ in
+                await calls.record(url)
+                try await Task.sleep(for: .seconds(5))
+            }, prepare: { _ in XCTFail("Canceled download reached installer"); return source })
+        }
+        for _ in 0..<100 {
+            if await calls.hosts.count == 2 { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        job.cancel()
+        do { _ = try await job.value; XCTFail("expected cancellation") }
+        catch is CancellationError {}
+        let hosts = await calls.hosts
+        XCTAssertEqual(hosts.count, 2)
+    }
+
+    @MainActor private final class LiveProgress { var value = 0.0 }
+
+    private actor Attempts {
+        var hosts: [String] = []
+        func record(_ url: URL) { hosts.append(url.host!) }
     }
 }

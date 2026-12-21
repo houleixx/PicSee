@@ -64,7 +64,11 @@ final class WindowPinningController: ObservableObject {
                 .store(in: &observations)
         } else {
             NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: window)
-                .sink { [weak self] _ in self?.setLocalOverride(nil) }
+                .sink { [weak self] _ in
+                    self?.setLocalOverride(nil)
+                    // Window-scoped notification subscriptions retain their sender.
+                    self?.observations.removeAll()
+                }
                 .store(in: &observations)
         }
         for name in [NSWindow.willBeginSheetNotification, NSWindow.didEndSheetNotification] {

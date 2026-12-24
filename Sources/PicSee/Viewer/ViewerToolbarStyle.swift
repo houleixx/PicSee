@@ -7,12 +7,12 @@ enum ViewerToolbarMetrics {
     static let strokeWidth: CGFloat = 2
     static let slideshowButtonWidth: CGFloat = 34
     static let viewerButtonSize: CGFloat = 30
-    static let viewerVerticalPadding: CGFloat = 4
+    static let viewerVerticalPadding: CGFloat = 7
     static let viewerSpacing: CGFloat = 8
     static let editorSpacing: CGFloat = 4
     static let editorGroupSpacing: CGFloat = 6
     static let horizontalPadding: CGFloat = 8
-    static let viewerHorizontalPadding: CGFloat = 8
+    static let viewerHorizontalPadding: CGFloat = 12
     static let viewerDividerPadding: CGFloat = 2
     static let viewerWidth = viewerButtonSize * 11 + viewerSpacing * 11 + 1
         + viewerDividerPadding * 2 + viewerHorizontalPadding * 2
@@ -160,19 +160,27 @@ struct ViewerToolbarIcon: View {
     }
 }
 
-/// The browsing and slideshow bars use the same height, material and outline.
 struct ViewerToolbarSurface: ViewModifier {
-    var maxWidth: CGFloat? = nil
-    var horizontalPadding = ViewerToolbarMetrics.viewerHorizontalPadding
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
+        let dark = colorScheme == .dark
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let base = dark ? Color(red: 40 / 255, green: 42 / 255, blue: 47 / 255)
+                        : Color(red: 249 / 255, green: 250 / 255, blue: 252 / 255)
+        let edge = dark ? Color.white.opacity(0.25) : Color.black.opacity(0.20)
+
         content
-            .padding(.horizontal, horizontalPadding)
+            .padding(.horizontal, ViewerToolbarMetrics.viewerHorizontalPadding)
             .padding(.vertical, ViewerToolbarMetrics.viewerVerticalPadding)
-            .frame(maxWidth: maxWidth)
-            .background(.black.opacity(0.46), in: Capsule())
-            .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 0.5))
-            .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
+            .frame(maxWidth: ViewerToolbarMetrics.viewerWidth)
+            .background {
+                shape.fill(.regularMaterial)
+                    .shadow(color: .black.opacity(dark ? 0.20 : 0.13), radius: 7, y: 4)
+                    .overlay(shape.fill(base.opacity(reduceTransparency ? 1 : (dark ? 0.93 : 0.91))))
+                    .overlay(shape.strokeBorder(edge, lineWidth: 1))
+            }
             .padding(.horizontal, 12)
     }
 }
@@ -187,7 +195,7 @@ struct ViewerToolbarDivider: View {
 }
 
 struct ViewerToolbarButtonStyle: ButtonStyle {
-    enum SelectionStyle { case system, mistBlue }
+    enum SelectionStyle { case system, mistBlue, viewer }
 
     var selected = false
     var tint: Color?
@@ -195,12 +203,12 @@ struct ViewerToolbarButtonStyle: ButtonStyle {
     var selectionStyle: SelectionStyle = .system
     var cornerRadius: CGFloat = 7
     var hoverOpacity: Double = 0.07
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.isEnabled) private var isEnabled
     @State private var hovered = false
 
     static func viewer(selected: Bool = false) -> Self {
-        Self(selected: selected, foreground: .white.opacity(0.95), selectionStyle: .mistBlue,
-             hoverOpacity: 0.10)
+        Self(selected: selected, selectionStyle: .viewer, cornerRadius: 8, hoverOpacity: 0.10)
     }
 
     static func slideshow(selected: Bool = false) -> Self {
@@ -208,10 +216,18 @@ struct ViewerToolbarButtonStyle: ButtonStyle {
     }
 
     private var selectedTint: Color {
-        selectionStyle == .mistBlue ? Color(red: 0, green: 122 / 255, blue: 1) : .accentColor
+        if selectionStyle == .viewer {
+            return colorScheme == .dark ? Color(red: 156 / 255, green: 211 / 255, blue: 1)
+                                        : Color(red: 0, green: 95 / 255, blue: 198 / 255)
+        }
+        return selectionStyle == .mistBlue ? Color(red: 0, green: 122 / 255, blue: 1) : .accentColor
     }
 
     private var selectedBackground: Color {
+        if selectionStyle == .viewer {
+            return colorScheme == .dark ? Color(red: 18 / 255, green: 70 / 255, blue: 116 / 255)
+                                        : Color(red: 214 / 255, green: 233 / 255, blue: 1)
+        }
         guard selectionStyle == .mistBlue else { return .accentColor }
         return Color(red: 168 / 255, green: 211 / 255, blue: 1)
     }
@@ -241,6 +257,9 @@ struct ViewerToolbarButtonStyle: ButtonStyle {
         let pressed = isEnabled && isPressed
         let hovering = isEnabled && hovered
         if selected {
+            if selectionStyle == .viewer {
+                return selectedBackground.opacity(pressed ? 0.72 : (hovering ? 0.86 : 1))
+            }
             if selectionStyle == .mistBlue {
                 return selectedBackground.opacity(pressed ? 0.25 : (hovering ? 0.20 : 0.15))
             }

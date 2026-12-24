@@ -686,12 +686,12 @@ struct ImageToolBar: View {
             .accessibilityLabel(L10n.text("图片信息"))
             .accessibilityValue(imageParametersVisible ? L10n.text("已开启") : L10n.text("已关闭"))
             .help(imageParametersVisible ? L10n.text("关闭图片参数") : L10n.text("显示图片参数"))
-            ViewerToolbarDivider(color: .white)
+            ViewerToolbarDivider()
                 .padding(.horizontal, ViewerToolbarMetrics.viewerDividerPadding)
             toolbarButton(.crop, label: L10n.text("截图与标注"), action: onScreenshot)
                 .help(L10n.text("截取图片区域并标注（⌘⇧A）"))
         }
-        .modifier(ViewerToolbarSurface(maxWidth: ViewerToolbarMetrics.viewerWidth))
+        .modifier(ViewerToolbarSurface())
     }
 
     private func toolbarButton(_ symbol: ViewerToolbarIcon.Symbol, label: String, action: @escaping () -> Void) -> some View {

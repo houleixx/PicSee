@@ -39,7 +39,12 @@ struct SlideshowControls: View {
                     .help(L10n.text("退出幻灯片，返回看图（Esc）"))
             }
         }
-        .modifier(ViewerToolbarSurface(horizontalPadding: 7))
+        .padding(.horizontal, 7)
+        .padding(.vertical, 4)
+        .background(.black.opacity(0.46), in: Capsule())
+        .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
+        .padding(.horizontal, 12)
     }
 
     private var intervalMenu: some View {

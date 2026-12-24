@@ -1,6 +1,8 @@
 # PicSee
 
-**为 macOS 打造的轻量看图工具。** 在 Finder 里打开一张图，就能用方向键翻完整个文件夹。遇到想分享的内容，直接选字、裁剪、标注，复制到聊天窗口。
+PicSee 是一个面向 macOS 的轻量级图片查看器，主打“Finder 双击即开、看完即退”。
+
+用方向键翻看整个文件夹，遇到想分享的内容，可以直接选字、裁剪、标注，再复制到聊天窗口。
 
 **[下载 PicSee（DMG）](https://picsee.pages.dev/download/PicSee.dmg)** · [官网](https://picsee.pages.dev/) · [GitHub Releases](https://github.com/houleixx/PicSee/releases/latest) · [更新日志](CHANGELOG.md)
 

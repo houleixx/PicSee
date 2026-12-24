@@ -147,20 +147,20 @@ struct ImageViewerView: View {
                             Text(viewModel.zoomPercentageText)
                                 .font(.system(size: 13, weight: .semibold))
                                 .fixedSize()
-                                .foregroundStyle(.white)
+                                .foregroundStyle(.primary)
                                 .padding(.horizontal, 11)
                                 .padding(.vertical, 7)
-                                .background(.black.opacity(0.42), in: Capsule())
+                                .background(ViewerSurface(.badge))
 
                             if fileInfoVisible, let imageMetadataText = viewModel.imageMetadataText {
                                 Text(imageMetadataText)
                                     .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(.white.opacity(0.88))
+                                    .foregroundStyle(.primary.opacity(0.88))
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                                     .padding(.horizontal, 11)
                                     .padding(.vertical, 7)
-                                    .background(.black.opacity(0.42), in: Capsule())
+                                    .background(ViewerSurface(.badge))
                             }
                         }
                         .padding(.top, hudPadding)
@@ -665,7 +665,7 @@ struct ImageToolBar: View {
                     .frame(width: ViewerToolbarMetrics.viewerButtonSize, height: ViewerToolbarMetrics.viewerButtonSize)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(ViewerToolbarButtonStyle.viewer(selected: pinning.isPinned))
+            .buttonStyle(ViewerToolbarButtonStyle(selected: pinning.isPinned))
             .accessibilityLabel(L10n.text("当前窗口置顶"))
             .accessibilityValue(pinning.isPinned ? L10n.text("已开启") : L10n.text("已关闭"))
             .help(pinning.isPinned ? L10n.text("取消当前窗口置顶（⌃⌘T）") : L10n.text("当前窗口置顶（⌃⌘T）"))
@@ -682,7 +682,7 @@ struct ImageToolBar: View {
                     .frame(width: ViewerToolbarMetrics.viewerButtonSize, height: ViewerToolbarMetrics.viewerButtonSize)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(ViewerToolbarButtonStyle.viewer(selected: imageParametersVisible))
+            .buttonStyle(ViewerToolbarButtonStyle(selected: imageParametersVisible))
             .accessibilityLabel(L10n.text("图片信息"))
             .accessibilityValue(imageParametersVisible ? L10n.text("已开启") : L10n.text("已关闭"))
             .help(imageParametersVisible ? L10n.text("关闭图片参数") : L10n.text("显示图片参数"))
@@ -691,7 +691,11 @@ struct ImageToolBar: View {
             toolbarButton(.crop, label: L10n.text("截图与标注"), action: onScreenshot)
                 .help(L10n.text("截取图片区域并标注（⌘⇧A）"))
         }
-        .modifier(ViewerToolbarSurface())
+        .padding(.horizontal, ViewerToolbarMetrics.viewerHorizontalPadding)
+        .padding(.vertical, ViewerToolbarMetrics.viewerVerticalPadding)
+        .frame(maxWidth: ViewerToolbarMetrics.viewerWidth)
+        .background(ViewerSurface(.toolbar))
+        .padding(.horizontal, 12)
     }
 
     private func toolbarButton(_ symbol: ViewerToolbarIcon.Symbol, label: String, action: @escaping () -> Void) -> some View {
@@ -700,7 +704,7 @@ struct ImageToolBar: View {
                 .frame(width: ViewerToolbarMetrics.viewerButtonSize, height: ViewerToolbarMetrics.viewerButtonSize)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(ViewerToolbarButtonStyle.viewer())
+        .buttonStyle(ViewerToolbarButtonStyle())
         .accessibilityLabel(label)
     }
 }
@@ -842,10 +846,12 @@ struct UpdatePromptView: View {
             HStack(spacing: 8) {
                 ProgressView()
                     .controlSize(.small)
-                    .colorScheme(.dark)
                 Text(L10n.text("正在检查更新…"))
             }
-            .modifier(UpdateCapsuleStyle())
+            .font(.system(size: 12, weight: .medium))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(ViewerSurface(.notice))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(L10n.text("正在检查更新…"))
         } else if let update = updateChecker.availableUpdate {
@@ -904,29 +910,13 @@ struct UpdatePromptView: View {
         .padding(.vertical, updateChecker.status == .failed ? 10 : 12)
         .padding(.horizontal, updateChecker.status == .failed ? 12 : 10)
         .frame(width: detailWidth)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
-        .overlay {
-            RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(.primary.opacity(0.14))
-                .allowsHitTesting(false)
-        }
+        .background(ViewerSurface(.notice))
     }
 
     private var downloadPercentage: String {
         (updateChecker.downloadProgress ?? 0).formatted(
             .percent.precision(.fractionLength(0)).rounded(rule: .down).locale(L10n.locale)
         )
-    }
-}
-
-private struct UpdateCapsuleStyle: ViewModifier {
-    func body(content: Content) -> some View {
-        content
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(.black.opacity(0.6), in: Capsule())
     }
 }
 

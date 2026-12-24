@@ -160,111 +160,79 @@ struct ViewerToolbarIcon: View {
     }
 }
 
-struct ViewerToolbarSurface: ViewModifier {
+struct ViewerSurface: View {
+    enum Kind { case toolbar, notice, badge }
+
+    let kind: Kind
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
-    func body(content: Content) -> some View {
+    init(_ kind: Kind) {
+        self.kind = kind
+    }
+
+    var body: some View {
+        switch kind {
+        case .toolbar: surface(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        case .notice: surface(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        case .badge: surface(Capsule())
+        }
+    }
+
+    private func surface(_ shape: some InsettableShape) -> some View {
         let dark = colorScheme == .dark
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         let base = dark ? Color(red: 40 / 255, green: 42 / 255, blue: 47 / 255)
                         : Color(red: 249 / 255, green: 250 / 255, blue: 252 / 255)
         let edge = dark ? Color.white.opacity(0.25) : Color.black.opacity(0.20)
 
-        content
-            .padding(.horizontal, ViewerToolbarMetrics.viewerHorizontalPadding)
-            .padding(.vertical, ViewerToolbarMetrics.viewerVerticalPadding)
-            .frame(maxWidth: ViewerToolbarMetrics.viewerWidth)
-            .background {
-                shape.fill(.regularMaterial)
-                    .shadow(color: .black.opacity(dark ? 0.20 : 0.13), radius: 7, y: 4)
-                    .overlay(shape.fill(base.opacity(reduceTransparency ? 1 : (dark ? 0.93 : 0.91))))
-                    .overlay(shape.strokeBorder(edge, lineWidth: 1))
-            }
-            .padding(.horizontal, 12)
+        return shape.fill(.regularMaterial)
+            .shadow(color: .black.opacity(dark ? 0.20 : 0.13), radius: 7, y: 4)
+            .overlay(shape.fill(base.opacity(reduceTransparency ? 1 : (dark ? 0.93 : 0.91))))
+            .overlay(shape.strokeBorder(edge, lineWidth: 1))
+            .allowsHitTesting(false)
     }
 }
 
 struct ViewerToolbarDivider: View {
-    var color: Color = .primary
-
     var body: some View {
-        Rectangle().fill(color.opacity(0.22)).frame(width: 1, height: 18)
+        Rectangle().fill(Color.primary.opacity(0.22)).frame(width: 1, height: 18)
             .accessibilityHidden(true)
     }
 }
 
 struct ViewerToolbarButtonStyle: ButtonStyle {
-    enum SelectionStyle { case system, mistBlue, viewer }
-
     var selected = false
     var tint: Color?
-    var foreground: Color = .primary
-    var selectionStyle: SelectionStyle = .system
-    var cornerRadius: CGFloat = 7
-    var hoverOpacity: Double = 0.07
+    var cornerRadius: CGFloat = 8
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.isEnabled) private var isEnabled
     @State private var hovered = false
 
-    static func viewer(selected: Bool = false) -> Self {
-        Self(selected: selected, selectionStyle: .viewer, cornerRadius: 8, hoverOpacity: 0.10)
-    }
-
-    static func slideshow(selected: Bool = false) -> Self {
-        Self(selected: selected, foreground: .white.opacity(0.95), selectionStyle: .mistBlue, cornerRadius: 8)
-    }
-
     private var selectedTint: Color {
-        if selectionStyle == .viewer {
-            return colorScheme == .dark ? Color(red: 156 / 255, green: 211 / 255, blue: 1)
-                                        : Color(red: 0, green: 95 / 255, blue: 198 / 255)
-        }
-        return selectionStyle == .mistBlue ? Color(red: 0, green: 122 / 255, blue: 1) : .accentColor
+        colorScheme == .dark ? Color(red: 156 / 255, green: 211 / 255, blue: 1)
+                             : Color(red: 0, green: 95 / 255, blue: 198 / 255)
     }
 
     private var selectedBackground: Color {
-        if selectionStyle == .viewer {
-            return colorScheme == .dark ? Color(red: 18 / 255, green: 70 / 255, blue: 116 / 255)
-                                        : Color(red: 214 / 255, green: 233 / 255, blue: 1)
-        }
-        guard selectionStyle == .mistBlue else { return .accentColor }
-        return Color(red: 168 / 255, green: 211 / 255, blue: 1)
+        colorScheme == .dark ? Color(red: 18 / 255, green: 70 / 255, blue: 116 / 255)
+                             : Color(red: 214 / 255, green: 233 / 255, blue: 1)
     }
 
     func makeBody(configuration: Configuration) -> some View {
+        let pressed = isEnabled && configuration.isPressed
+        let hovering = isEnabled && hovered
+        let fill = selected
+            ? selectedBackground.opacity(pressed ? 0.72 : (hovering ? 0.86 : 1))
+            : Color.primary.opacity(pressed ? 0.14 : (hovering ? 0.10 : 0))
+
         configuration.label
-            .foregroundStyle(selected ? selectedTint : (tint ?? foreground))
-            .background {
-                let shape = RoundedRectangle(cornerRadius: cornerRadius)
-                let fill = backgroundColor(isPressed: configuration.isPressed)
-                if selected && selectionStyle == .mistBlue {
-                    let glow = Color(red: 206 / 255, green: 232 / 255, blue: 1).opacity(0.08)
-                    shape.fill(fill.shadow(.inner(color: glow, radius: 1, y: 0.5)))
-                } else {
-                    shape.fill(fill)
-                }
-            }
+            .foregroundStyle(selected ? selectedTint : (tint ?? .primary))
+            .background(fill, in: RoundedRectangle(cornerRadius: cornerRadius))
             .contentShape(Rectangle())
-            .opacity(isEnabled || (selected && selectionStyle == .mistBlue) ? 1 : 0.3)
+            .opacity(isEnabled ? 1 : 0.3)
             .onHover { hovered = $0 }
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
             .animation(.easeOut(duration: 0.12), value: hovered)
             .animation(.easeOut(duration: 0.12), value: selected)
-    }
-
-    private func backgroundColor(isPressed: Bool) -> Color {
-        let pressed = isEnabled && isPressed
-        let hovering = isEnabled && hovered
-        if selected {
-            if selectionStyle == .viewer {
-                return selectedBackground.opacity(pressed ? 0.72 : (hovering ? 0.86 : 1))
-            }
-            if selectionStyle == .mistBlue {
-                return selectedBackground.opacity(pressed ? 0.25 : (hovering ? 0.20 : 0.15))
-            }
-            return selectedBackground.opacity(pressed ? 0.28 : (hovering ? 0.23 : 0.18))
-        }
-        return foreground.opacity(pressed ? 0.14 : (hovering ? hoverOpacity : 0))
     }
 }

@@ -26,7 +26,7 @@ struct ScreenshotEditorView: View {
                 Text(hint)
                     .font(.caption)
                     .padding(.horizontal, 12).padding(.vertical, 7)
-                    .background(.regularMaterial, in: Capsule())
+                    .background(ViewerSurface(.notice))
                     .allowsHitTesting(false)
                 Spacer(minLength: 0)
                 if document.canExport {
@@ -109,9 +109,7 @@ struct ScreenshotEditorView: View {
         .padding(.horizontal, ViewerToolbarMetrics.horizontalPadding)
         .padding(.vertical, 10)
         .frame(maxWidth: ViewerToolbarMetrics.editorWidth)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
-        .shadow(color: .black.opacity(colorScheme == .dark ? 0.22 : 0.12), radius: 14, y: 5)
+        .background(ViewerSurface(.toolbar))
         .contentShape(Rectangle())
         .onHover { hovering in
             isPointerOverControls = hovering

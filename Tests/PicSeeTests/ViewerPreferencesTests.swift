@@ -35,6 +35,90 @@ final class ViewerPreferencesTests: XCTestCase {
         defaults = nil
     }
 
+    func testSavePreferencesAreIndependentAndOnlyRememberSelectableFormats() throws {
+        let preferences = ViewerPreferences(defaults: defaults)
+        XCTAssertTrue(preferences.snapshot.remembersSaveFormat)
+        XCTAssertTrue(preferences.snapshot.remembersSaveLocation)
+        let source = URL(fileURLWithPath: #filePath)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let image = folder.appendingPathComponent("test.png")
+        SavePreferences.recordSave(to: image, format: .png, in: defaults)
+        let reopened = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let view = ImageExportAccessoryView(defaultPixelSize: nil, initialFormat: SavePreferences.initialFormat(in: reopened))
+        XCTAssertEqual(view.selectedFormat, .png)
+        XCTAssertFalse(view.debugQualityControlsVisible)
+        XCTAssertEqual(SavePreferences.initialDirectory(sourceURL: source, in: reopened)?.path, folder.path)
+        SavePreferences.recordSave(to: image, format: .jpeg(quality: 0.6), in: defaults)
+        SavePreferences.recordSave(to: source, in: defaults)
+        XCTAssertEqual(SavePreferences.initialFormat(in: defaults), .jpeg(quality: 0.9))
+        XCTAssertEqual(SavePreferences.initialDirectory(sourceURL: nil, in: defaults)?.path, source.deletingLastPathComponent().path)
+
+        preferences.set(\.remembersSaveLocation, to: false)
+        SavePreferences.recordSave(to: image, format: .png, in: defaults)
+        XCTAssertEqual(SavePreferences.initialFormat(in: defaults), .png)
+        XCTAssertNil(defaults.object(forKey: SavePreferences.directoryKey))
+        XCTAssertEqual(SavePreferences.initialDirectory(sourceURL: source, in: defaults), source.deletingLastPathComponent())
+        preferences.set(\.remembersSaveLocation, to: true)
+        preferences.set(\.remembersSaveFormat, to: false)
+        SavePreferences.recordSave(to: image, format: .png, in: defaults)
+        XCTAssertEqual(SavePreferences.initialFormat(in: defaults), .jpeg(quality: 0.9))
+        XCTAssertNil(defaults.object(forKey: SavePreferences.formatKey))
+        XCTAssertEqual(SavePreferences.initialDirectory(sourceURL: nil, in: defaults)?.path, folder.path)
+        try FileManager.default.removeItem(at: folder)
+        XCTAssertEqual(SavePreferences.initialDirectory(sourceURL: source, in: defaults), source.deletingLastPathComponent())
+        preferences.restoreDefaults()
+        XCTAssertNil(defaults.object(forKey: SavePreferences.directoryKey))
+        XCTAssertTrue(preferences.snapshot.remembersSaveFormat)
+    }
+
+    func testRestoreDefaultsResetsSettingsWithoutTouchingAssociationsOrUpdateHistory() async throws {
+        let preferences = ViewerPreferences(defaults: defaults)
+        let initial = preferences.snapshot
+        let language = LanguageSettings(defaults: defaults)
+        let checker = UpdateChecker(currentVersion: try XCTUnwrap(AppVersion("1.0.0")), defaults: defaults,
+                                    fetchLatestRelease: { throw URLError(.notConnectedToInternet) },
+                                    downloadAndOpen: { _, _ in })
+        let selectionKey = "PicSee.DefaultImageAppSelectedFormats"
+        defaults.set(["public.png"], forKey: selectionKey)
+        let date = Date(timeIntervalSince1970: 12345)
+        defaults.set(date, forKey: UpdateChecker.lastCheckDateDefaultsKey)
+        defaults.set("test-owner", forKey: SingleWindowPreference.ownerKey)
+        language.set(.english)
+        checker.setFrequency(.never)
+        preferences.setTheme(.dark)
+        preferences.setToolbarMode(.hidden)
+        preferences.setMouseWheelBehavior(.scroll)
+        preferences.setImageDisplayMode(.fitWidth)
+        preferences.setFullScreenSmallImageMode(.smart)
+        preferences.setMaximumSmallImageScale(4)
+        let flags: [WritableKeyPath<ViewerPreferencesSnapshot, Bool>] = [
+            \.remembersSaveFormat, \.remembersSaveLocation,
+            \.asksBeforeDeleting, \.dockIconVisible, \.titleBarVisible, \.closeButtonOnLeft, \.minimapEnabled,
+            \.fileInfoVisible, \.imageParametersVisible, \.alwaysOnTopEnabled, \.singleWindowEnabled,
+            \.fixedWindowEnabled, \.automaticWindowSizeEnabled, \.windowFollowsZoomEnabled,
+            \.automaticWindowResizeAnimationEnabled, \.rightMouseCloseGestureEnabled,
+            \.imageNavigationAnimationEnabled
+        ]
+        for flag in flags { preferences.set(flag, to: !initial[keyPath: flag]) }
+        let mirror = ViewerPreferences(defaults: defaults)
+        let received = expectation(description: "Existing viewers reload the original defaults")
+        let observation = mirror.$snapshot.dropFirst().first { $0 == initial }.sink { _ in received.fulfill() }
+        defer { observation.cancel() }
+
+        preferences.restoreDefaults()
+        checker.reloadFrequency()
+        await fulfillment(of: [received], timeout: 2)
+        XCTAssertEqual(preferences.snapshot, initial)
+        XCTAssertEqual(ViewerPreferences(defaults: defaults).snapshot, initial)
+        XCTAssertEqual(language.selection, .system)
+        XCTAssertEqual(checker.frequency, .daily)
+        XCTAssertNil(defaults.object(forKey: SingleWindowPreference.ownerKey))
+        XCTAssertEqual(defaults.stringArray(forKey: selectionKey), ["public.png"])
+        XCTAssertEqual(defaults.object(forKey: UpdateChecker.lastCheckDateDefaultsKey) as? Date, date)
+    }
+
     func testFullScreenSmallImageDefaultsAndInvalidValues() {
         XCTAssertEqual(FullScreenSmallImagePreference.mode(in: defaults), .original)
         XCTAssertEqual(FullScreenSmallImagePreference.maximumScale(in: defaults), 2)
@@ -163,6 +247,36 @@ final class ViewerPreferencesTests: XCTestCase {
                     XCTAssertEqual(mode.isVisible(isFullScreen: fullScreen, pointerY: height, viewerHeight: height), mode != .hidden)
                 }
             }
+        }
+    }
+
+    func testLegacySettingsSurviveNewGeneralOptionsAndRelaunch() throws {
+        // Use the actual pre-redesign keys so a rename cannot silently break upgrades.
+        let legacy: [String: Any] = [
+            "PicSee.DockIconVisible": true, "PicSee.CloseButtonOnLeft": true,
+            "PicSee.WindowAlwaysOnTop": true, "PicSee.SingleWindowEnabled": true,
+            "PicSee.WindowFollowsZoomEnabled": true, "PicSee.AutomaticWindowSizeEnabled": true,
+            "PicSee.AutomaticWindowResizeAnimationEnabled": false,
+            "PicSee.ImageNavigationAnimationEnabled": false, "PicSee.RightMouseCloseGesture": true,
+            "PicSee.AskBeforeDeletingImage": true, "PicSee.DefaultImageAppSelectedFormats": ["public.png"],
+            "PicSee.UpdateCheckFrequency": "weekly", "PicSee.Language": "en"
+        ]
+        for (key, value) in legacy { defaults.set(value, forKey: key) }
+        let preferences = ViewerPreferences(defaults: defaults)
+        preferences.set(\.remembersSaveFormat, to: false)
+        preferences.set(\.remembersSaveLocation, to: false)
+        let reopened = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let snapshot = ViewerPreferences(defaults: reopened).snapshot
+        XCTAssertTrue(snapshot.dockIconVisible && snapshot.closeButtonOnLeft)
+        XCTAssertTrue(snapshot.alwaysOnTopEnabled && snapshot.singleWindowEnabled)
+        XCTAssertTrue(snapshot.windowFollowsZoomEnabled && snapshot.automaticWindowSizeEnabled)
+        XCTAssertFalse(snapshot.automaticWindowResizeAnimationEnabled)
+        XCTAssertFalse(snapshot.imageNavigationAnimationEnabled)
+        XCTAssertTrue(snapshot.rightMouseCloseGestureEnabled && snapshot.asksBeforeDeleting)
+        XCTAssertFalse(snapshot.remembersSaveFormat)
+        XCTAssertFalse(snapshot.remembersSaveLocation)
+        for (key, value) in legacy {
+            XCTAssertEqual(reopened.object(forKey: key) as? NSObject, value as? NSObject, key)
         }
     }
 

@@ -7,6 +7,7 @@ struct DefaultImageFormat: Equatable, Identifiable {
     let label: String
     let contentType: String
     let extensions: String
+    let commonExtensions: String
     let contentTypes: [String]
 
     init(_ format: ImageFormatCatalog) {
@@ -15,6 +16,13 @@ struct DefaultImageFormat: Equatable, Identifiable {
         contentType = format.contentType
         let suffixes = format.suffixes
         extensions = suffixes.joined(separator: ", ")
+        // Keep the three-column label short. The tooltip lists every supported suffix.
+        let visibleCount = switch format.contentType {
+        case "public.camera-raw-image": 3
+        case "public.jpeg", "public.tiff": 2
+        default: 1
+        }
+        commonExtensions = suffixes.prefix(visibleCount).map { ".\($0)" }.joined(separator: ", ")
 
         // Resolve one specific image type per extension. Avoid catch-all document handlers.
         var types = [contentType]

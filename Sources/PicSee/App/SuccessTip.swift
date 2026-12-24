@@ -1,18 +1,20 @@
 import AppKit
 import SwiftUI
 
-/// Shared with the viewer's clipboard and up-to-date tips.
-struct SuccessTip: View {
+/// Shared by settings, updates and the image viewer.
+struct ToastTip: View {
+    enum Icon { case success, emptyClipboard }
     let message: String
+    var icon: Icon = .success
 
     var body: some View {
         VStack(spacing: 16) {
-            Image(nsImage: PhosphorImages.check)
+            Image(nsImage: icon == .success ? PhosphorImages.check : PhosphorImages.image(named: "clipboard-image"))
                 .resizable()
                 .renderingMode(.template)
                 .scaledToFit()
                 .frame(width: 40, height: 40)
-                .foregroundStyle(Color.green)
+                .foregroundStyle(icon == .success ? Color.green : .white)
                 .accessibilityHidden(true)
             Text(message)
                 .font(.system(size: 14, weight: .medium))
@@ -37,7 +39,7 @@ final class SuccessTipPresenter {
 
     func show(message: String, in window: NSWindow?, completion: @escaping @MainActor () -> Void = {}) {
         dismiss()
-        let content = NSHostingView(rootView: SuccessTip(message: message))
+        let content = NSHostingView(rootView: ToastTip(message: message))
         let size = content.fittingSize
         let panel = NSPanel(contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)

@@ -116,9 +116,13 @@ final class UpdateChecker: ObservableObject {
         defaults.synchronize()
     }
 
-    func checkForUpdatesIfNeeded() async {
+    func reloadFrequency() {
         defaults.synchronize()
         frequency = UpdateCheckFrequency(rawValue: defaults.string(forKey: Self.frequencyDefaultsKey) ?? "") ?? .daily
+    }
+
+    func checkForUpdatesIfNeeded() async {
+        reloadFrequency()
         guard status != .checking, status != .downloading else { return }
         let currentDate = now()
         let lastCheck = defaults.object(forKey: Self.lastCheckDateDefaultsKey) as? Date

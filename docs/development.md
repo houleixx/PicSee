@@ -2,6 +2,12 @@
 
 [返回 PicSee 首页](../README.md)
 
+## 技术概览
+
+- **窗口与画布**　[WindowManager](../Sources/PicSee/App/WindowManager.swift) 决定新建或复用窗口。[ImageViewerViewModel](../Sources/PicSee/Viewer/ImageViewerViewModel.swift) 管理当前图片和浏览状态，[ImageCanvasView](../Sources/PicSee/Viewer/ImageCanvasView.swift) 处理缩放、平移与选字。超大静态图先显示预览，再按可见区域绘制细节，具体阈值见[性能与回归检查](#性能与回归检查)。
+- **剪贴板**　[ClipboardImage](../Sources/PicSee/Viewer/ClipboardImage.swift) 读取图片数据并通过 ImageIO 解码。每次粘贴都有独立的内存标识，不参与文件夹翻页或移到废纸篓。保存成功后，[SavePreferences](../Sources/PicSee/App/SavePreferences.swift) 按用户偏好记录目录和格式。
+- **设置同步**　[SettingsWindowController](../Sources/PicSee/App/SettingsWindowController.swift) 管理设置窗口和分页。[ViewerPreferences](../Sources/PicSee/App/ViewerPreferences.swift) 从 UserDefaults 读取偏好，收到本地或跨进程通知后刷新。移动设置项时沿用原有存储键。新增选项需同时检查默认值、写回和恢复默认设置，并在[偏好测试](../Tests/PicSeeTests/ViewerPreferencesTests.swift)中验证重启后的行为。
+
 ## 运行环境
 
 - macOS 14 及以上
@@ -28,7 +34,7 @@ PICSEE_SKIP_LOCAL_INSTALL=1 Scripts/build-app.sh
 默认使用临时签名，产物位于 `build/PicSee.app`。省略 `PICSEE_SKIP_LOCAL_INSTALL=1` 会同时安装至 `/Applications/PicSee.app`，需要目标目录写入权限。指定版本号和构建号的示例如下。
 
 ```bash
-PICSEE_SKIP_LOCAL_INSTALL=1 PICSEE_VERSION=0.2.119 PICSEE_BUILD_NUMBER=119 Scripts/build-app.sh
+PICSEE_SKIP_LOCAL_INSTALL=1 PICSEE_VERSION=0.2.120 PICSEE_BUILD_NUMBER=120 Scripts/build-app.sh
 ```
 
 分组运行 Swift 测试：

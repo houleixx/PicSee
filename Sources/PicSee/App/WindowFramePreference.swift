@@ -28,6 +28,11 @@ enum WindowFramePreference {
         return WindowResizeGeometry.clamped(frame, to: screenFrame, minimumSize: minimumSize)
     }
 
+    static func resetFixedFrame(in defaults: UserDefaults) {
+        defaults.removeObject(forKey: fixedEnabledDefaultsKey)
+        defaults.removeObject(forKey: fixedDefaultsKey)
+    }
+
     static func setFixedEnabled(_ enabled: Bool, in defaults: UserDefaults = .standard) {
         guard enabled != isFixedEnabled(in: defaults) else { return }
         defaults.set(enabled, forKey: fixedEnabledDefaultsKey)

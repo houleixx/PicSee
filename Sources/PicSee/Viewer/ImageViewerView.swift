@@ -31,8 +31,6 @@ struct ImageViewerView: View {
         get { screenshotFailure?() }
         nonmutating set { screenshotFailure = newValue.map { value in { value } } }
     }
-    @State private var clipboardNoticeID: UUID?
-    @State private var latestVersionNoticeID: UUID?
     @State private var isCheckingForUpdatesFromMenu = false
     @State private var clipboardFailure: (() -> String)?
     private var clipboardError: String? {
@@ -55,6 +53,15 @@ struct ImageViewerView: View {
         toolbarMode.isVisible(isFullScreen: isFullScreen, pointerY: toolbarPointerY, viewerHeight: viewerHeight)
     }
 
+    private var sourceFileURL: URL? {
+        viewModel.currentURL.isFileURL ? viewModel.currentURL : nil
+    }
+
+    private var startSlideshowAction: (() -> Void)? {
+        guard sourceFileURL != nil else { return nil }
+        return { viewModel.startSlideshow() }
+    }
+
     var body: some View {
         // NSHostingView propagates its minimum content size to the window during layout.
         let minimum = NSWindow.contentRect(
@@ -67,7 +74,7 @@ struct ImageViewerView: View {
             if let image = viewModel.image {
                 ImageCanvasView(
                     image: image,
-                    imageURL: viewModel.currentURL,
+                    imageURL: sourceFileURL,
                     displayMode: viewModel.displayMode,
                     defaultDisplayRequestID: viewModel.defaultDisplayRequestID,
                     zoomScale: $viewModel.zoomScale,
@@ -120,10 +127,8 @@ struct ImageViewerView: View {
                         isCheckingForUpdatesFromMenu = true
                         Task {
                             defer { isCheckingForUpdatesFromMenu = false }
-                            latestVersionNoticeID = nil
                             if await updateChecker.checkForUpdatesManually() {
-                                clipboardNoticeID = nil
-                                latestVersionNoticeID = UUID()
+                                viewModel.toast = .init(kind: .upToDate)
                             }
                         }
                     },
@@ -133,7 +138,7 @@ struct ImageViewerView: View {
                     onTrashImage: onRequestDeletion,
                     onUndoDeletion: viewModel.undoDeletion,
                     slideshow: viewModel.slideshow,
-                    onStartSlideshow: viewModel.startSlideshow
+                    onStartSlideshow: startSlideshowAction
                 )
                 .id(viewModel.sessionID)
                 .overlay(alignment: closeButtonOnLeft ? .topTrailing : .topLeading) {
@@ -301,10 +306,7 @@ struct ImageViewerView: View {
                             displayMode: viewModel.displayMode
                         ).imageRect,
                         onClose: closeScreenshot,
-                        onCopy: {
-                            latestVersionNoticeID = nil
-                            clipboardNoticeID = UUID()
-                        }
+                        onCopy: { viewModel.toast = .init(kind: .copied) }
                     )
                 }
                 .transition(.opacity)
@@ -312,16 +314,20 @@ struct ImageViewerView: View {
         }
         .animation(.easeOut(duration: 0.15), value: screenshotDocument != nil)
         .overlay(alignment: .center) {
-            if clipboardNoticeID != nil || latestVersionNoticeID != nil {
-                SuccessTip(message: latestVersionNoticeID != nil ? L10n.text("已经是最新版本了") : L10n.text("已复制到剪贴板"))
-                .shadow(color: .black.opacity(titleBarVisible ? 0.12 : 0), radius: 12, y: 4)
-                .allowsHitTesting(false)
-                .transition(.opacity)
+            if let toast = viewModel.toast {
+                viewerToast(toast.kind)
+                    .shadow(color: .black.opacity(titleBarVisible ? 0.12 : 0), radius: 12, y: 4)
+                    .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.18), value: clipboardNoticeID != nil || latestVersionNoticeID != nil)
         .overlay(alignment: .top) {
-            if deletionNoticeVisible && !viewModel.isFolderEmpty && screenshotDocument == nil {
+            // Leave room for the centered toast without dismissing the save notice.
+            if viewModel.showsClipboardSaveNotice && screenshotDocument == nil,
+               viewModel.toast == nil || viewerHeight >= (titleBarVisible ? 250 : 340) {
+                ClipboardSaveNotice(onSave: viewModel.saveClipboardImage, onClose: viewModel.dismissClipboardSaveNotice)
+                    .padding(.horizontal, hudPadding)
+                    .padding(.top, titleBarVisible ? hudPadding : 56)
+            } else if deletionNoticeVisible && !viewModel.isFolderEmpty && screenshotDocument == nil {
                 DeletionNoticeView(
                     canUndo: viewModel.canUndoDeletion,
                     onUndo: viewModel.undoDeletion,
@@ -330,6 +336,7 @@ struct ImageViewerView: View {
                 .padding(.top, 56)
             }
         }
+        .animation(.easeInOut(duration: 0.18), value: viewModel.toast != nil)
         .frame(minWidth: minimum.width, minHeight: minimum.height)
         .task(id: viewModel.deletionNoticeID) {
             deletionNoticeVisible = viewModel.deletionNoticeID != nil
@@ -343,15 +350,10 @@ struct ImageViewerView: View {
         )) {
             Button(L10n.text("好")) { viewModel.fileOperationError = nil }
         } message: { Text(viewModel.fileOperationError ?? "") }
-        .task(id: clipboardNoticeID) {
-            guard clipboardNoticeID != nil else { return }
+        .task(id: viewModel.toast?.id) {
+            guard let id = viewModel.toast?.id else { return }
             do { try await Task.sleep(for: .seconds(2)) } catch { return }
-            clipboardNoticeID = nil
-        }
-        .task(id: latestVersionNoticeID) {
-            guard latestVersionNoticeID != nil else { return }
-            do { try await Task.sleep(for: .seconds(2)) } catch { return }
-            latestVersionNoticeID = nil
+            if viewModel.toast?.id == id { viewModel.toast = nil }
         }
         .alert(L10n.text("无法复制图片"), isPresented: Binding(
             get: { clipboardError != nil }, set: { if !$0 { clipboardError = nil } }
@@ -363,8 +365,6 @@ struct ImageViewerView: View {
             closeScreenshot()
             screenshotError = nil
             clipboardError = nil
-            clipboardNoticeID = nil
-            latestVersionNoticeID = nil
             deletionNoticeVisible = false
             navigationPointerX = nil
             toolbarPointerY = nil
@@ -476,7 +476,7 @@ struct ImageViewerView: View {
                 onRotateRight: viewModel.rotateRight,
                 onCopy: copyCurrentImage,
                 onScreenshot: beginScreenshot,
-                onSlideshow: viewModel.startSlideshow,
+                onSlideshow: startSlideshowAction,
                 imageParametersVisible: imageParametersVisible,
                 onToggleImageParameters: { setImageParametersVisible(!imageParametersVisible) },
                 pinning: pinningController
@@ -485,11 +485,21 @@ struct ImageViewerView: View {
         }
     }
 
+    private func viewerToast(_ kind: ImageViewerViewModel.Toast.Kind) -> ToastTip {
+        switch kind {
+        case .emptyClipboard:
+            ToastTip(message: L10n.text("剪贴板中没有图片。"), icon: .emptyClipboard)
+        case .copied:
+            ToastTip(message: L10n.text("已复制到剪贴板"))
+        case .upToDate:
+            ToastTip(message: L10n.text("已经是最新版本了"))
+        }
+    }
+
     private func copyCurrentImage() {
         viewModel.slideshow.pause()
         guard let image = viewModel.image else { return }
-        latestVersionNoticeID = nil
-        clipboardNoticeID = nil
+        viewModel.toast = nil
         do {
             let copiedImage: NSImage
             if viewModel.rotationDegrees != 0 {
@@ -506,7 +516,7 @@ struct ImageViewerView: View {
                 clipboardFailure = { L10n.text("无法写入剪贴板，请重试。") }
                 return
             }
-            clipboardNoticeID = UUID()
+            viewModel.toast = .init(kind: .copied)
         } catch {
             clipboardFailure = { L10n.text("无法准备要复制的图片。\n%1$@", String(describing: L10n.errorDescription(error))) }
         }
@@ -622,7 +632,7 @@ struct ImageToolBar: View {
     let onRotateRight: () -> Void
     let onCopy: () -> Void
     let onScreenshot: () -> Void
-    let onSlideshow: () -> Void
+    let onSlideshow: (() -> Void)?
     let imageParametersVisible: Bool
     let onToggleImageParameters: () -> Void
     @ObservedObject var pinning: WindowPinningController
@@ -658,8 +668,10 @@ struct ImageToolBar: View {
             .accessibilityLabel(L10n.text("当前窗口置顶"))
             .accessibilityValue(pinning.isPinned ? L10n.text("已开启") : L10n.text("已关闭"))
             .help(pinning.isPinned ? L10n.text("取消当前窗口置顶（⌃⌘T）") : L10n.text("当前窗口置顶（⌃⌘T）"))
-            toolbarButton(.play, label: L10n.text("播放幻灯片"), action: onSlideshow)
-                .help(L10n.text("播放当前文件夹中的图片"))
+            if let onSlideshow {
+                toolbarButton(.play, label: L10n.text("播放幻灯片"), action: onSlideshow)
+                    .help(L10n.text("播放当前文件夹中的图片"))
+            }
             Button(action: onToggleImageParameters) {
                 Image(nsImage: PhosphorImages.image(named: "info"))
                     .resizable()
@@ -914,5 +926,45 @@ private struct UpdateCapsuleStyle: ViewModifier {
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
             .background(.black.opacity(0.6), in: Capsule())
+    }
+}
+
+struct ClipboardSaveNotice: View {
+    @Environment(\.colorScheme) private var colorScheme
+    private var isDark: Bool { colorScheme == .dark }
+
+    let onSave: () -> Void
+    let onClose: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(L10n.text("临时图片，关闭后将丢失"))
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(isDark ? Color.white : Color(white: 0.1))
+                .fixedSize(horizontal: false, vertical: true)
+            Button(L10n.text("另存为"), action: onSave)
+                .buttonStyle(.borderedProminent)
+                .fixedSize()
+                .help(L10n.text("另存为（⌘S）"))
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(isDark ? Color.white.opacity(0.92) : Color.black.opacity(0.72))
+                    .frame(width: 26, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(L10n.text("关闭提示"))
+            .accessibilityLabel(L10n.text("关闭提示"))
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 4)
+        .padding(.vertical, 6)
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+            shape.fill(isDark ? Color(white: 0.09) : .white)
+                .overlay(shape.strokeBorder(isDark ? Color.white.opacity(0.45) : .black.opacity(0.18)))
+                .shadow(color: .black.opacity(isDark ? 0.5 : 0.16), radius: 8, y: 3)
+        }
     }
 }

@@ -124,6 +124,7 @@ struct SlideshowTests {
         let fixture = try Fixture()
         defer { fixture.cleanUp() }
         try await fixture.start()
+        fixture.defaults.set(true, forKey: ImageDeletionConfirmation.asksBeforeDeletingKey)
         let confirmation = ImageDeletionConfirmation(defaults: fixture.defaults) { _, _, completion in
             #expect(fixture.controller.state == .paused)
             #expect(fixture.model.currentURL == fixture.urls[0])

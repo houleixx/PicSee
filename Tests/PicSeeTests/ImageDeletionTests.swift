@@ -40,10 +40,32 @@ final class ImageDeletionTests: XCTestCase {
         model.closeViewer()
     }
 
+    func testConfirmationOffByDefaultAndCanBeReenabledFromSettings() throws {
+        let preferences = ViewerPreferences(defaults: defaults)
+        XCTAssertFalse(preferences.snapshot.asksBeforeDeleting)
+        let url = try writePNG("1.png")
+        _ = try writePNG("2.png")
+        let model = ImageViewerViewModel(loadingMode: .immediate, imageURL: url, imageTrash: trash)
+        var prompts = 0
+        let confirmation = ImageDeletionConfirmation(defaults: defaults) { _, _, reply in
+            prompts += 1
+            reply(.alertFirstButtonReturn)
+        }
+        confirmation.requestDeletion(for: model, in: NSWindow())
+        XCTAssertEqual(prompts, 0)
+        XCTAssertEqual(trash.trashCalls, 1)
+        preferences.set(\.asksBeforeDeleting, to: true)
+        XCTAssertTrue(ViewerPreferences(defaults: defaults).snapshot.asksBeforeDeleting)
+        confirmation.requestDeletion(for: model, in: NSWindow())
+        XCTAssertEqual(prompts, 1)
+        XCTAssertEqual(trash.trashCalls, 1)
+    }
+
     func testConfirmationDefaultsToCancelAndDoesNotDeleteUntilConfirmed() throws {
         let url = try writePNG("确认测试.png")
         let model = ImageViewerViewModel(loadingMode: .immediate, imageURL: url, imageTrash: trash)
         var completion: ((NSApplication.ModalResponse) -> Void)?
+        defaults.set(true, forKey: ImageDeletionConfirmation.asksBeforeDeletingKey)
         let confirmation = ImageDeletionConfirmation(defaults: defaults) { alert, _, reply in
             XCTAssertEqual(alert.messageText, L10n.text("将图片移到废纸篓？"))
             XCTAssertEqual(alert.filename, "确认测试.png")
@@ -62,13 +84,14 @@ final class ImageDeletionTests: XCTestCase {
         try XCTUnwrap(completion)(.alertSecondButtonReturn)
         XCTAssertEqual(trash.trashCalls, 1)
         XCTAssertTrue(model.isFolderEmpty)
-        XCTAssertNil(defaults.object(forKey: ImageDeletionConfirmation.asksBeforeDeletingKey))
+        XCTAssertTrue(defaults.bool(forKey: ImageDeletionConfirmation.asksBeforeDeletingKey))
     }
 
     func testCancelDoesNotDeleteOrRememberSuppression() throws {
         let url = try writePNG("only.png")
         let model = ImageViewerViewModel(loadingMode: .immediate, imageURL: url, imageTrash: trash)
         var presentations = 0
+        defaults.set(true, forKey: ImageDeletionConfirmation.asksBeforeDeletingKey)
         let confirmation = ImageDeletionConfirmation(defaults: defaults) { alert, _, reply in
             presentations += 1
             alert.suppressionButton.state = .on
@@ -79,13 +102,14 @@ final class ImageDeletionTests: XCTestCase {
         XCTAssertEqual(presentations, 2)
         XCTAssertEqual(trash.trashCalls, 0)
         XCTAssertEqual(model.currentURL, url)
-        XCTAssertNil(defaults.object(forKey: ImageDeletionConfirmation.asksBeforeDeletingKey))
+        XCTAssertTrue(defaults.bool(forKey: ImageDeletionConfirmation.asksBeforeDeletingKey))
     }
 
     func testSuppressionPersistsForNextConfirmationController() throws {
         let first = try writePNG("1.png")
         _ = try writePNG("2.png")
         let model = ImageViewerViewModel(loadingMode: .immediate, imageURL: first, imageTrash: trash)
+        defaults.set(true, forKey: ImageDeletionConfirmation.asksBeforeDeletingKey)
         let confirmation = ImageDeletionConfirmation(defaults: defaults) { alert, _, reply in
             alert.suppressionButton.state = .on
             reply(.alertSecondButtonReturn)
@@ -106,6 +130,7 @@ final class ImageDeletionTests: XCTestCase {
         let model = ImageViewerViewModel(loadingMode: .immediate, imageURL: url, imageTrash: trash)
         var presentations = 0
         var completion: ((NSApplication.ModalResponse) -> Void)?
+        defaults.set(true, forKey: ImageDeletionConfirmation.asksBeforeDeletingKey)
         let confirmation = ImageDeletionConfirmation(defaults: defaults) { _, _, reply in
             presentations += 1
             completion = reply
@@ -125,6 +150,7 @@ final class ImageDeletionTests: XCTestCase {
         let second = try writePNG("2.png")
         let model = ImageViewerViewModel(loadingMode: .immediate, imageURL: first, imageTrash: trash)
         var completion: ((NSApplication.ModalResponse) -> Void)?
+        defaults.set(true, forKey: ImageDeletionConfirmation.asksBeforeDeletingKey)
         let confirmation = ImageDeletionConfirmation(defaults: defaults) { alert, _, reply in
             alert.suppressionButton.state = .on
             completion = reply
@@ -133,13 +159,14 @@ final class ImageDeletionTests: XCTestCase {
         model.navigate(to: second)
         try XCTUnwrap(completion)(.alertSecondButtonReturn)
         XCTAssertEqual(trash.trashCalls, 0)
-        XCTAssertNil(defaults.object(forKey: ImageDeletionConfirmation.asksBeforeDeletingKey))
+        XCTAssertTrue(defaults.bool(forKey: ImageDeletionConfirmation.asksBeforeDeletingKey))
     }
 
     func testConfirmationDoesNotOpenWhileEditing() throws {
         let url = try writePNG("only.png")
         let model = ImageViewerViewModel(loadingMode: .immediate, imageURL: url, imageTrash: trash)
         model.isScreenshotEditing = true
+        defaults.set(true, forKey: ImageDeletionConfirmation.asksBeforeDeletingKey)
         let confirmation = ImageDeletionConfirmation(defaults: defaults) { _, _, _ in
             XCTFail("Editing must not open deletion confirmation")
         }

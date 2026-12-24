@@ -185,7 +185,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if let rawPage = session.settingsPage, let page = SettingsPage(rawValue: rawPage) {
             showSettings(page: page)
-            if let frame = session.settingsFrame { settingsWindowController?.window?.setFrame(frame, display: true) }
+            if let frame = session.settingsFrame, let window = settingsWindowController?.window {
+                // Older versions saved a smaller settings window.
+                window.setFrameTopLeftPoint(NSPoint(x: frame.minX, y: frame.maxY))
+            }
             if session.settingsMinimized { settingsWindowController?.window?.miniaturize(nil) }
         }
         // A removed image falls back to settings; an intentionally empty session stays empty.
@@ -202,6 +205,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             completion()
         }
+    }
+
+    @discardableResult
+    func pasteImage(in window: NSWindow, from pasteboard: NSPasteboard = .general,
+                    singleWindow: Bool = SingleWindowPreference.isEnabled()) -> Task<Void, Never>? {
+        guard let source = viewerManagers.first(where: { $0.currentWindow === window }),
+              let model = source.currentViewModel, !model.isScreenshotEditing,
+              window.attachedSheet == nil, !(window.firstResponder is NSTextView) else { return nil }
+        source.pasteTask?.cancel()
+        model.slideshow.pause()
+        guard let type = ClipboardImage.imageType(in: pasteboard) else {
+            model.toast = .init(kind: .emptyClipboard)
+            return nil
+        }
+        guard let data = pasteboard.data(forType: type) else {
+            model.fileOperationError = L10n.text("无法读取剪贴板中的图片。")
+            return nil
+        }
+        let session = model.sessionID
+        let task = Task { [weak self, weak source, weak window, weak model] in
+            let image = await ClipboardImage.decode(data)
+            guard !Task.isCancelled, let self, let window, let model,
+                  source?.currentWindow === window, model.sessionID == session,
+                  !model.isScreenshotEditing, window.attachedSheet == nil,
+                  !(window.firstResponder is NSTextView) else { return }
+            guard let image else {
+                model.fileOperationError = L10n.text("无法读取剪贴板中的图片。")
+                return
+            }
+            if singleWindow {
+                model.openClipboardImage(image)
+            } else {
+                self.managerForNewViewer().openViewer(from: image)
+            }
+        }
+        source.pasteTask = task
+        return task
     }
 
     private func open(urls: [URL]) {
@@ -248,10 +288,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func showSettings(_ sender: Any?) {
-        showSettings(page: .browsing)
+        showSettings(page: .general)
     }
 
-    private func showSettings(page: SettingsPage) {
+    @discardableResult
+    private func showSettings(page: SettingsPage) -> Bool {
         do {
             let controller = try settingsWindowController ?? SettingsWindowController(
                 updateChecker: windowManager.updateChecker,
@@ -260,6 +301,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             )
             settingsWindowController = controller
             controller.show(page: page)
+            return controller.window?.isVisible == true
         } catch {
             let alert = NSAlert()
             alert.addButton(withTitle: L10n.text("好"))
@@ -269,10 +311,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 $0.buttons.first?.title = L10n.text("好")
             }
             alert.runPicSeeModal()
+            return false
         }
     }
 
-    private func showSettingsWindowAfterDirectLaunchIfNeeded() {
+    func showSettingsWindowAfterDirectLaunchIfNeeded(defaults: UserDefaults = .standard) {
         guard DefaultImageAppSettings.shouldShowSettingsWindowAfterLaunch(
             didReceiveOpenRequest: didReceiveOpenRequest,
             hasOpenViewer: activeViewer != nil
@@ -280,6 +323,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
-        showSettings(page: .defaultApps)
+        // Keep launch history independent of the app version and preference resets.
+        let key = "PicSee.HasShownDirectLaunchSettings"
+        let hasLaunched = defaults.bool(forKey: key)
+        let page: SettingsPage = hasLaunched ? .general : .defaultApps
+        if showSettings(page: page), !hasLaunched {
+            defaults.set(true, forKey: key)
+        }
     }
 }

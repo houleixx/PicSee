@@ -23,7 +23,7 @@ PicSee 是一个面向 macOS 的轻量级图片查看器，主打“Finder 双�
 按 `⌘⇧A` 框选区域，或输入精确的像素宽高。添加箭头、文字或马赛克后，直接复制或另存为 PNG，原图保持不变。
 
 <p align="left">
-  <img src="Images/preview-edit.svg" alt="PicSee 裁剪选区和标注工具栏" width="800">
+  <img src="Images/preview-edit.png" alt="PicSee 裁剪选区和标注工具栏" width="800">
 </p>
 
 ### 快速上手

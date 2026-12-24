@@ -516,6 +516,67 @@ final class ImageDefaultDisplayInteractionTests: XCTestCase {
         XCTAssertEqual(window.frame, frame)
     }
 
+    func testNextArrowStaysAnchoredDuringWheelZoomAndDiscoveryFade() async throws {
+        let defaults = UserDefaults.standard
+        let settings: [String: Any] = [
+            ViewerTitleBarPreference.defaultsKey: false,
+            AutomaticWindowSizePreference.defaultsKey: false,
+            WindowFollowsZoomPreference.defaultsKey: true,
+            ViewerOverlayPreference.imageParametersVisibleDefaultsKey: false,
+            "PicSee.FixedWindowFrameEnabled": false,
+            ImageDisplayPreference.defaultsKey: ImageDisplayMode.fitWidth.rawValue
+        ]
+        let originals = (Array(settings.keys) + [WindowFramePreference.defaultsKey]).map { ($0, defaults.object(forKey: $0)) }
+        defer {
+            for (key, value) in originals { defaults.set(value, forKey: key) }
+            ViewerPreferences.shared.reload()
+        }
+        for (key, value) in settings { defaults.set(value, forKey: key) }
+        ViewerPreferences.shared.reload()
+
+        // Two white images make the navigation button the only contrast at the right edge.
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let image = try bitmapImage(width: 1600, height: 1200)
+        let bitmap = try XCTUnwrap(image.representations.first as? NSBitmapImageRep)
+        memset(try XCTUnwrap(bitmap.bitmapData), 255, bitmap.bytesPerRow * bitmap.pixelsHigh)
+        let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        for name in ["1.png", "2.png"] { try data.write(to: folder.appendingPathComponent(name)) }
+        let manager = WindowManager(updateChecker: nil, finderOrderProvider: FilenameFolderOrderProvider(),
+                                    loadingMode: .immediate)
+        manager.openViewer(for: folder.appendingPathComponent("1.png"))
+        let window = try XCTUnwrap(manager.currentWindow)
+        defer { window.close() }
+        window.setContentSize(NSSize(width: 600, height: 450))
+        window.setFrameOrigin(NSPoint(x: 70, y: 100))
+        let view = try XCTUnwrap(window.contentView)
+        try await settle()
+        let canvas = try XCTUnwrap(findCanvas(view))
+        canvas.debugCancelTextRecognition()
+
+        // Keep resizing through the initial 1.2 s reveal and 0.18 s fade.
+        var sawButton = false
+        let start = ContinuousClock.now
+        var step = 0
+        while start.duration(to: .now) < .milliseconds(1300) {
+            let delta: CGFloat = (step / 5).isMultiple(of: 2) ? 2 : -2
+            canvas.scrollWheel(with: DefaultDisplayScrollEvent(delta: delta))
+            step += 1
+            try await Task.sleep(for: .milliseconds(23))
+            let rect = NSRect(x: view.bounds.maxX - 120, y: floor(view.bounds.midY), width: 120, height: 1)
+            let row = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: rect))
+            view.cacheDisplay(in: rect, to: row)
+            let dark = (0..<row.pixelsWide).filter { (row.colorAt(x: $0, y: 0)?.brightnessComponent ?? 1) < 0.95 }
+            guard let left = dark.first, let right = dark.last else { continue }
+            sawButton = true
+            let center = CGFloat(left + right + 1) / 2
+            let inset = rect.width * (1 - center / CGFloat(row.pixelsWide))
+            XCTAssertEqual(inset, 36, accuracy: 1, "The fading button must follow the window edge")
+        }
+        XCTAssertTrue(sawButton)
+    }
+
     func testWindowFollowsZoomInHostedViewerWithTitleBar() async throws {
         let defaults = UserDefaults.standard
         let settings: [String: Any] = [

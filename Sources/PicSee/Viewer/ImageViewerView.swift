@@ -546,35 +546,33 @@ struct ImageViewerView: View {
             revealsAvailableDirections: revealsAvailableNavigationDirections
         )
 
+        // A removed button fades at its old coordinates while wheel zoom resizes the window.
+        // Keep both edge anchors in layout and animate only their opacity.
         HStack(spacing: 0) {
-            if visibility.previous {
-                imageNavigationButton(
-                    systemName: "chevron.left",
-                    accessibilityLabel: L10n.text("上一张图片"),
-                    help: L10n.text("上一张图片（← / ↑）"),
-                    action: viewModel.navigateToPrevious
-                )
-                .transition(.opacity)
-            }
+            imageNavigationButton(
+                visible: visibility.previous,
+                systemName: "chevron.left",
+                accessibilityLabel: L10n.text("上一张图片"),
+                help: L10n.text("上一张图片（← / ↑）"),
+                action: viewModel.navigateToPrevious
+            )
 
             Spacer(minLength: 0)
 
-            if visibility.next {
-                imageNavigationButton(
-                    systemName: "chevron.right",
-                    accessibilityLabel: L10n.text("下一张图片"),
-                    help: L10n.text("下一张图片（→ / ↓）"),
-                    action: viewModel.navigateToNext
-                )
-                .transition(.opacity)
-            }
+            imageNavigationButton(
+                visible: visibility.next,
+                systemName: "chevron.right",
+                accessibilityLabel: L10n.text("下一张图片"),
+                help: L10n.text("下一张图片（→ / ↓）"),
+                action: viewModel.navigateToNext
+            )
         }
         .padding(.horizontal, 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .animation(.easeInOut(duration: navigationFadeDuration), value: visibility)
     }
 
     private func imageNavigationButton(
+        visible: Bool,
         systemName: String,
         accessibilityLabel: String,
         help: String,
@@ -594,6 +592,11 @@ struct ImageViewerView: View {
         .buttonStyle(.plain)
         .accessibilityLabel(accessibilityLabel)
         .help(help)
+        .allowsHitTesting(visible)
+        .accessibilityHidden(!visible)
+        .animation(.easeInOut(duration: navigationFadeDuration)) { button in
+            button.opacity(visible ? 1 : 0)
+        }
     }
 
     @MainActor
@@ -605,9 +608,7 @@ struct ImageViewerView: View {
         try? await Task.sleep(for: .seconds(navigationDiscoveryDuration))
         guard !Task.isCancelled else { return }
 
-        withAnimation(.easeInOut(duration: navigationFadeDuration)) {
-            revealsAvailableNavigationDirections = false
-        }
+        revealsAvailableNavigationDirections = false
     }
 
 }

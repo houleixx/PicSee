@@ -34,7 +34,7 @@ PICSEE_SKIP_LOCAL_INSTALL=1 Scripts/build-app.sh
 默认使用临时签名，产物位于 `build/PicSee.app`。省略 `PICSEE_SKIP_LOCAL_INSTALL=1` 会同时安装至 `/Applications/PicSee.app`，需要目标目录写入权限。指定版本号和构建号的示例如下。
 
 ```bash
-PICSEE_SKIP_LOCAL_INSTALL=1 PICSEE_VERSION=0.2.120 PICSEE_BUILD_NUMBER=120 Scripts/build-app.sh
+PICSEE_SKIP_LOCAL_INSTALL=1 PICSEE_VERSION=0.2.121 PICSEE_BUILD_NUMBER=121 Scripts/build-app.sh
 ```
 
 分组运行 Swift 测试：

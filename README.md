@@ -8,7 +8,7 @@ PicSee 是一个面向 macOS 的轻量级图片查看器，主打“Finder 双�
   <img src="Images/preview.png" alt="PicSee 看图窗口和底部工具栏" width="800">
 </p>
 
-## 核心功能
+### 核心功能
 
 - **按 Finder 顺序翻图**　用方向键浏览同一文件夹的照片和视频，也可以用幻灯片自动播放照片。
 - **查看大图和长截图**　超大图片先显示预览，放大后按需加载细节。阅读长截图时，可选「适合宽度」，再将滚轮设为「上下滚动」。
@@ -26,7 +26,7 @@ PicSee 是一个面向 macOS 的轻量级图片查看器，主打“Finder 双�
   <img src="Images/preview-edit.png" alt="PicSee 裁剪选区和标注工具栏" width="800">
 </p>
 
-## 快速上手
+### 快速上手
 
 1. 打开 DMG，将 PicSee 拖到「应用程序」。
 2. 在 Finder 中右键点击图片，选择「打开方式 → PicSee」。
@@ -72,7 +72,7 @@ PicSee 是一个面向 macOS 的轻量级图片查看器，主打“Finder 双�
 
 </details>
 
-## 文档与反馈
+### 文档与反馈
 
 PicSee 使用 Swift 6、AppKit 和 SwiftUI 开发，通过 ImageIO 解码图片。Apple Silicon 和 Intel Mac 共用一个安装包。
 

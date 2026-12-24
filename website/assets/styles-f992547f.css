@@ -30,6 +30,11 @@ a {
   text-decoration: none;
 }
 
+main:focus-visible {
+  outline: none;
+}
+
+:where(html:not(.hide-focus)) main:focus-visible h1,
 :focus-visible {
   outline: 3px solid var(--primary);
   outline-offset: 4px;
@@ -37,21 +42,6 @@ a {
 
 [id] {
   scroll-margin-top: 80px;
-}
-
-.skip-link {
-  position: fixed;
-  top: 8px;
-  left: 16px;
-  z-index: 200;
-  padding: 10px 16px;
-  background: var(--surface);
-  border-radius: var(--radius-sm);
-  transform: translateY(-150%);
-}
-
-.skip-link:focus {
-  transform: translateY(0);
 }
 
 /* ========== Design Tokens ========== */
@@ -143,6 +133,11 @@ html[lang="zh-CN"] .hero-badge {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+html.hide-focus :focus-visible,
+.nav-brand:focus-visible {
+  outline: none;
 }
 
 .nav-brand img {
@@ -492,7 +487,7 @@ html[lang="zh-CN"] .hero-badge {
   color: var(--muted);
 }
 
-.related-link:focus-visible svg {
+:where(html:not(.hide-focus)) .related-link:focus-visible svg {
   color: var(--primary);
 }
 

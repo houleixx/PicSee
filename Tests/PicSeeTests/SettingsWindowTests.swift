@@ -96,7 +96,7 @@ final class SettingsWindowTests: XCTestCase {
             (view as? NSButton).map { [$0] } ?? view.subviews.flatMap(allButtons)
         }
         let buttons = allButtons(associationController.view)
-        let png = try XCTUnwrap(buttons.first { $0.title.hasPrefix("PNG") })
+        let png = try XCTUnwrap(buttons.first { $0.title.hasPrefix("PNG  .") })
         png.state = .off
         let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 40, pixelsHigh: 40,
             bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
@@ -169,12 +169,12 @@ final class SettingsWindowTests: XCTestCase {
         let controls = buttons(in: try XCTUnwrap(window.contentView))
         window.contentView?.layoutSubtreeIfNeeded()
         for (label, hiddenSuffix) in [("JPEG 2000", ".j2c"), ("Netpbm", ".pfm")] {
-            let option = try XCTUnwrap(controls.first { $0.title.hasPrefix(label + " ") })
+            let option = try XCTUnwrap(controls.first { $0.title.hasPrefix(label + "  .") })
             XCTAssertTrue(option.toolTip?.contains(hiddenSuffix) == true)
             XCTAssertFalse(option.title.contains(hiddenSuffix))
             XCTAssertLessThanOrEqual(option.intrinsicContentSize.width, option.bounds.width + 1, label)
         }
-        let png = try XCTUnwrap(controls.first { $0.title.hasPrefix("PNG ") })
+        let png = try XCTUnwrap(controls.first { $0.title.hasPrefix("PNG  .") })
         XCTAssertEqual(png.state, .on)
         png.performClick(nil)
         let button = try XCTUnwrap(controls.first { $0.accessibilityIdentifier() == "set-default-image-formats" })
@@ -209,11 +209,11 @@ final class SettingsWindowTests: XCTestCase {
         window.makeKeyAndOrderFront(nil)
 
         let reopenedControls = buttons(in: reopened.view)
-        XCTAssertEqual(try XCTUnwrap(reopenedControls.first { $0.title.hasPrefix("PNG ") }).state, .off)
-        XCTAssertEqual(try XCTUnwrap(reopenedControls.first { $0.title.hasPrefix("JPEG ") }).state, .on)
+        XCTAssertEqual(try XCTUnwrap(reopenedControls.first { $0.title.hasPrefix("PNG  .") }).state, .off)
+        XCTAssertEqual(try XCTUnwrap(reopenedControls.first { $0.title.hasPrefix("JPEG  .") }).state, .on)
         XCTAssertEqual(handler.previewAttempts, Array(pngFormat.contentTypes.reversed()))
 
-        let jpeg = try XCTUnwrap(reopenedControls.first { $0.title.hasPrefix("JPEG ") })
+        let jpeg = try XCTUnwrap(reopenedControls.first { $0.title.hasPrefix("JPEG  .") })
         jpeg.performClick(nil)
         let reopenedApply = try XCTUnwrap(reopenedControls.first {
             $0.accessibilityIdentifier() == "set-default-image-formats"
@@ -224,7 +224,7 @@ final class SettingsWindowTests: XCTestCase {
         reopened.setPageActive(false)
         reopened.setPageActive(true)
         XCTAssertEqual(jpeg.state, .off)
-        XCTAssertEqual(try XCTUnwrap(reopenedControls.first { $0.title.hasPrefix("PNG ") }).state, .off)
+        XCTAssertEqual(try XCTUnwrap(reopenedControls.first { $0.title.hasPrefix("PNG  .") }).state, .off)
     }
 
     func testPartialAssociationIsUntouchedUntilExplicitlyCleared() async throws {
@@ -243,7 +243,7 @@ final class SettingsWindowTests: XCTestCase {
             (view as? NSButton).map { [$0] } ?? view.subviews.flatMap(buttons)
         }
         let controls = buttons(controller.view)
-        let group = try XCTUnwrap(controls.first { $0.title.hasPrefix("Photoshop ") })
+        let group = try XCTUnwrap(controls.first { $0.title.hasPrefix("Photoshop  .") })
         let apply = try XCTUnwrap(controls.first { $0.accessibilityIdentifier() == "set-default-image-formats" })
         XCTAssertEqual(group.state, .mixed)
         apply.performClick(nil)
@@ -279,7 +279,13 @@ final class SettingsWindowTests: XCTestCase {
             XCTAssertEqual(rgb.redComponent, expected, accuracy: 0.01)
             XCTAssertEqual(rgb.greenComponent, expected, accuracy: 0.01)
             XCTAssertEqual(rgb.blueComponent, expected, accuracy: 0.01)
-            XCTAssertEqual(rgb.alphaComponent, 0.10, accuracy: 0.001)
+            XCTAssertEqual(rgb.alphaComponent, theme == .light ? 0.14 : 0.12, accuracy: 0.001)
+            let card = try XCTUnwrap(layers.first)
+            XCTAssertEqual(card.cornerRadius, 12)
+            let fill = try XCTUnwrap(card.backgroundColor)
+            let fillRGB = try XCTUnwrap(NSColor(cgColor: fill)?.usingColorSpace(.sRGB))
+            XCTAssertEqual(fillRGB.redComponent, theme == .light ? 1 : 50 / 255, accuracy: 0.01)
+            XCTAssertEqual(fillRGB.blueComponent, theme == .light ? 1 : 56 / 255, accuracy: 0.01)
         }
     }
 
@@ -310,19 +316,117 @@ final class SettingsWindowTests: XCTestCase {
         }
     }
 
+    func testAssociationControlsFitDetailPaneAndKeepEditsAcrossPages() async throws {
+        _ = NSApplication.shared
+        let controller = SettingsWindowController(updateChecker: nil,
+            defaultAppHandler: ReadOnlyDefaultAppHandler(), captureFixedWindowFrame: {})
+        let window = try XCTUnwrap(controller.window)
+        defer { window.orderOut(nil) }
+        let root = try XCTUnwrap(window.contentView)
+        func buttons(_ view: NSView) -> [NSButton] {
+            (view as? NSButton).map { [$0] } ?? view.subviews.flatMap(buttons)
+        }
+        controller.show(page: .defaultApps)
+        try await Task.sleep(for: .milliseconds(150))
+        root.layoutSubtreeIfNeeded()
+        let controls = buttons(root)
+        let apply = try XCTUnwrap(controls.first { $0.accessibilityIdentifier() == "set-default-image-formats" })
+        let formats = try DefaultImageAppSettings.formats.map { format in
+            try XCTUnwrap(controls.first { $0.toolTip?.hasPrefix(format.label + ":") == true })
+        }
+        for (button, format) in zip(formats, DefaultImageAppSettings.formats) {
+            XCTAssertEqual(button.title, format.label + "  " + format.commonExtensions)
+        }
+        XCTAssertTrue(formats.contains { $0.title == "JPEG  .jpg, .jpeg" })
+        XCTAssertTrue(formats.contains { $0.title == "Photoshop  .psd" })
+        XCTAssertTrue(formats.contains { $0.title == "RAW  .dng, .cr2, .cr3" })
+        let columns = Set(formats.map { $0.convert($0.bounds, to: root).minX.rounded() })
+        XCTAssertEqual(columns.count, 3)
+        let frames = (formats + [apply]).map { $0.convert($0.bounds, to: root) }
+        XCTAssertEqual(root.bounds.height, 532, accuracy: 1)
+        let rows = Set(frames.dropLast().map { $0.midY.rounded() }).sorted()
+        XCTAssertEqual(rows.count, 7)
+        for (first, next) in zip(rows, rows.dropFirst()) {
+            XCTAssertEqual(next - first, 36, accuracy: 1)
+        }
+        let selectAll = try XCTUnwrap(controls.first { $0.title == L10n.text("全选") })
+        let clear = try XCTUnwrap(controls.first { $0.title == L10n.text("清除") })
+        func labels(_ view: NSView) -> [NSTextField] {
+            (view as? NSTextField).map { [$0] } ?? view.subviews.flatMap(labels)
+        }
+        let tip = try XCTUnwrap(labels(root).first { $0.stringValue == DefaultImageAppSettings.fallbackInstructions })
+        let title = try XCTUnwrap(labels(root).first { $0.stringValue == L10n.text("支持的图片格式") })
+        XCTAssertEqual(title.alignment, .left)
+        func alignmentFrame(_ view: NSView) -> NSRect {
+            root.convert(view.alignmentRect(forFrame: view.frame), from: view.superview)
+        }
+        let footer = try XCTUnwrap(apply.superview)
+        func assertBottomControls() {
+            root.layoutSubtreeIfNeeded()
+            let button = alignmentFrame(apply)
+            let selectFrame = alignmentFrame(selectAll)
+            let clearFrame = alignmentFrame(clear)
+            let tipFrame = alignmentFrame(tip)
+            XCTAssertEqual(alignmentFrame(title).minX, selectFrame.minX, accuracy: 3)
+            XCTAssertEqual(selectFrame.minX - button.minX, SettingsLayout.cardHorizontalInset, accuracy: 3)
+            XCTAssertTrue(root.bounds.contains(tipFrame))
+            XCTAssertLessThan(button.maxX, tipFrame.minX)
+            XCTAssertEqual(tipFrame.midY, button.midY, accuracy: 14)
+            let lastRow = frames[formats.count - 1]
+            XCTAssertEqual(selectFrame.midY, clearFrame.midY, accuracy: 1)
+            XCTAssertLessThan(selectFrame.maxX, clearFrame.minX)
+            XCTAssertEqual(selectFrame.minX, frames[0].minX, accuracy: 10)
+            XCTAssertTrue(root.isFlipped ? selectFrame.minY > lastRow.maxY : selectFrame.maxY < lastRow.minY)
+            XCTAssertTrue(root.isFlipped ? button.minY > selectFrame.maxY : button.maxY < selectFrame.minY)
+            let footerFrame = alignmentFrame(footer)
+            // The selection buttons have 16 pt of card padding, then 16 pt to the footer.
+            let gap = root.isFlipped ? footerFrame.minY - selectFrame.maxY : selectFrame.minY - footerFrame.maxY
+            XCTAssertEqual(gap, 32, accuracy: 1)
+            XCTAssertTrue(root.bounds.contains(footerFrame))
+            XCTAssertEqual(button.minX, alignmentFrame(title).minX - SettingsLayout.cardHorizontalInset, accuracy: 2)
+            XCTAssertEqual(root.bounds.maxX - footerFrame.maxX, SettingsLayout.pageInset, accuracy: 2)
+        }
+        assertBottomControls()
+        for (index, button) in (formats + [apply]).enumerated() {
+            XCTAssertFalse(button.isHiddenOrHasHiddenAncestor, button.title)
+            XCTAssertTrue(root.bounds.contains(frames[index]), button.title)
+            XCTAssertLessThanOrEqual(button.intrinsicContentSize.width, button.bounds.width + 1, button.title)
+            XCTAssertFalse(frames.prefix(index).contains { $0.intersects(frames[index]) }, button.title)
+        }
+        let gif = try XCTUnwrap(formats.first { $0.title.hasPrefix("GIF  .") })
+        // Only a mixed PNG association is present. Applying with no changes shows the hint.
+        apply.performClick(nil)
+        assertBottomControls()
+        gif.performClick(nil)
+        XCTAssertEqual(gif.state, .on)
+        controller.navigation.page = .about
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertTrue(apply.isHiddenOrHasHiddenAncestor)
+        controller.navigation.page = .defaultApps
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertFalse(apply.isHiddenOrHasHiddenAncestor)
+        XCTAssertEqual(gif.state, .on)
+    }
+
     func testSettingsWindowReusesNavigationAndFollowsTheme() async throws {
         _ = NSApplication.shared
         let suite = "PicSee.SettingsWindowTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let preferences = ViewerPreferences(defaults: defaults)
+        var latest: GitHubRelease?
         let checker = UpdateChecker(
             currentVersion: AppVersion("0.2.58")!, defaults: defaults,
             fetchLatestRelease: {
+                if let latest { return latest }
                 try await Task.sleep(for: .milliseconds(500))
                 throw URLError(.notConnectedToInternet)
             },
-            downloadAndOpen: { _, _ in }
+            downloadAndOpen: { _, progress in
+                progress(0.45)
+                try await Task.sleep(for: .milliseconds(500))
+                throw URLError(.networkConnectionLost)
+            }
         )
         let controller = SettingsWindowController(
             preferences: preferences, updateChecker: checker,
@@ -358,6 +462,10 @@ final class SettingsWindowTests: XCTestCase {
                 let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
                 try data.write(to: URL(fileURLWithPath: output).appendingPathComponent("\(name).png"))
             }
+            preferences.setTheme(.system)
+            controller.show(page: .appearance)
+            try await Task.sleep(for: .milliseconds(150))
+            try snapshot("0-appearance")
             for theme in [ViewerTheme.light, .dark] {
                 preferences.setTheme(theme)
                 for page in SettingsPage.allCases {
@@ -375,6 +483,32 @@ final class SettingsWindowTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(150))
             XCTAssertNotNil(checker.checkError)
             try snapshot("2-about-error")
+
+            let version = try XCTUnwrap(AppVersion("0.2.59"))
+            latest = GitHubRelease(tagName: "v0.2.59", version: version,
+                                   dmgURL: GitHubReleaseClient.dmgDownloadURL(for: version))
+            await checker.checkForUpdatesManually()
+            try await Task.sleep(for: .milliseconds(150))
+            XCTAssertEqual(checker.status, .available)
+            try snapshot("2-about-available")
+            let download = Task { await checker.downloadAvailableUpdate() }
+            try await Task.sleep(for: .milliseconds(150))
+            XCTAssertEqual(checker.status, .downloading)
+            try snapshot("2-about-downloading")
+            await download.value
+            try await Task.sleep(for: .milliseconds(150))
+            XCTAssertEqual(checker.status, .failed)
+            try snapshot("2-about-retry")
+
+            let original = LanguageSettings.shared.selection
+            defer { LanguageSettings.shared.set(original) }
+            LanguageSettings.shared.set(.english)
+            preferences.setTheme(.light)
+            for page in SettingsPage.allCases {
+                controller.show(page: page)
+                try await Task.sleep(for: .milliseconds(150))
+                try snapshot("en-\(page)")
+            }
         }
     }
 }

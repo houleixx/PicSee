@@ -2,7 +2,7 @@ import AppKit
 
 @MainActor
 final class ImageDeletionConfirmation {
-    static let asksBeforeDeletingKey = "PicSee.AskBeforeDeletingImage"
+    nonisolated static let asksBeforeDeletingKey = "PicSee.AskBeforeDeletingImage"
     typealias Presenter = (ImageDeletionDialog, NSWindow, @escaping (NSApplication.ModalResponse) -> Void) -> Void
 
     private let defaults: UserDefaults
@@ -31,7 +31,7 @@ final class ImageDeletionConfirmation {
     func requestDeletion(for viewModel: ImageViewerViewModel, in window: NSWindow) {
         guard viewModel.canTrashCurrentImage, !isPresenting, window.attachedSheet == nil else { return }
         viewModel.slideshow.pause()
-        guard defaults.object(forKey: Self.asksBeforeDeletingKey) as? Bool ?? true else {
+        guard defaults.bool(forKey: Self.asksBeforeDeletingKey) else {
             viewModel.trashCurrentImage()
             return
         }
@@ -48,6 +48,7 @@ final class ImageDeletionConfirmation {
             // Cancelling never changes the preference, even if the box was checked.
             if dialog.suppressionButton.state == .on {
                 self.defaults.set(false, forKey: Self.asksBeforeDeletingKey)
+                ViewerPreferenceChange.post(in: self.defaults)
             }
             viewModel.trashCurrentImage()
         }

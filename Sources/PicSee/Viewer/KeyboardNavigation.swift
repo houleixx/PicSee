@@ -16,6 +16,8 @@ enum KeyboardNavigation {
         case toggleImageParameters
         case toggleFullScreen
         case toggleAlwaysOnTop
+        case openClipboard
+        case saveClipboard
         case printImage
         case screenshot
         case trash
@@ -55,6 +57,12 @@ enum KeyboardNavigation {
             return isRepeat ? .none : .screenshot
         }
         if commandModifiers == .command {
+            if (charactersIgnoringModifiers?.lowercased() ?? (keyCode == 9 ? "v" : "")) == "v" {
+                return isRepeat ? .none : .openClipboard
+            }
+            if (charactersIgnoringModifiers?.lowercased() ?? (keyCode == 1 ? "s" : "")) == "s" {
+                return isRepeat ? .none : .saveClipboard
+            }
             if keyCode == 35 { return isRepeat ? .none : .printImage }
             if keyCode == 123 { return isRepeat ? .none : .rotateLeft }
             if keyCode == 124 { return isRepeat ? .none : .rotateRight }

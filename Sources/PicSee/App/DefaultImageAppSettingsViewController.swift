@@ -3,12 +3,10 @@ import AppKit
 /// Native file-association form embedded in the unified settings window.
 @MainActor
 final class DefaultImageAppSettingsViewController: NSViewController {
-    private static let formatRowHeight: CGFloat = 33
+    private static let formatRowHeight: CGFloat = 34
     private static let formatColumnCount = 3
-    private static let formatColumnWidth: CGFloat = 203
-    private static let extensionSpacing: CGFloat = 6
+    private static let formatColumnWidth: CGFloat = 154
     private static let optionLeadingInset: CGFloat = 15
-    private static let contentInset: CGFloat = 24
     private static let selectionDefaultsKey = "PicSee.DefaultImageAppSelectedFormats"
 
     private let handler: DefaultImageAppHandling
@@ -49,7 +47,8 @@ final class DefaultImageAppSettingsViewController: NSViewController {
 
     override func viewWillAppear() {
         super.viewWillAppear()
-        refreshAssociations()
+        // AppKit also calls this when switching back from another sidebar page.
+        if !hasEdits { refreshAssociations() }
     }
 
     private func refreshAssociations() {
@@ -88,42 +87,25 @@ final class DefaultImageAppSettingsViewController: NSViewController {
         let header = buildHeaderView()
         let settingsCard = buildSettingsCard()
         let footer = buildFooterView()
-        footer.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(footer)
 
         stack.addArrangedSubview(header)
-        stack.setCustomSpacing(20, after: header)
         stack.addArrangedSubview(settingsCard)
+        stack.addArrangedSubview(footer)
 
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: Self.contentInset),
-            stack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -Self.contentInset),
-            stack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 16),
+            stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: SettingsLayout.pageInset),
+            stack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -SettingsLayout.pageInset),
+            stack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: SettingsLayout.pageInset),
             header.widthAnchor.constraint(equalTo: stack.widthAnchor),
             settingsCard.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            footer.leadingAnchor.constraint(equalTo: stack.leadingAnchor),
-            footer.trailingAnchor.constraint(equalTo: stack.trailingAnchor),
-            footer.topAnchor.constraint(greaterThanOrEqualTo: stack.bottomAnchor, constant: 12),
-            footer.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -Self.contentInset)
+            footer.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -SettingsLayout.pageInset)
         ])
 
         return contentView
     }
 
     private func buildHeaderView() -> NSView {
-        let header = NSStackView()
-        header.orientation = .horizontal
-        header.alignment = .centerY
-        header.spacing = 16
-
-        let icon = NSImageView()
-        icon.image = Bundle.main.url(forResource: "AppIcon", withExtension: "icns")
-            .flatMap { NSImage(contentsOf: $0) } ?? NSApp.applicationIconImage
-        icon.imageScaling = .scaleProportionallyUpOrDown
-        icon.translatesAutoresizingMaskIntoConstraints = false
-        icon.setContentHuggingPriority(.required, for: .horizontal)
-        icon.setContentCompressionResistancePriority(.required, for: .horizontal)
-
         let textStack = NSStackView()
         textStack.orientation = .vertical
         textStack.alignment = .leading
@@ -140,52 +122,46 @@ final class DefaultImageAppSettingsViewController: NSViewController {
 
         textStack.addArrangedSubview(title)
         textStack.addArrangedSubview(subtitle)
-        header.addArrangedSubview(icon)
-        header.addArrangedSubview(textStack)
-
-        NSLayoutConstraint.activate([
-            icon.widthAnchor.constraint(equalToConstant: 48),
-            icon.heightAnchor.constraint(equalToConstant: 48),
-            subtitle.widthAnchor.constraint(equalTo: textStack.widthAnchor)
-        ])
-
-        return header
+        subtitle.widthAnchor.constraint(equalTo: textStack.widthAnchor).isActive = true
+        return textStack
     }
 
     private func buildSettingsCard() -> NSView {
         let cardContent = NSStackView()
         cardContent.orientation = .vertical
         cardContent.alignment = .width
-        cardContent.spacing = 12
-
-        let header = buildCardHeaderView()
-        cardContent.addArrangedSubview(header)
-        let grid = buildFormatGridView()
-        cardContent.addArrangedSubview(grid)
-        cardContent.setCustomSpacing(8, after: grid)
-        cardContent.addArrangedSubview(buildSelectionActionsView())
-
-        return insetCard(cardContent, horizontal: 18, vertical: 18)
-    }
-
-    private func buildCardHeaderView() -> NSView {
-        let row = NSView()
+        cardContent.spacing = 10
 
         let sectionTitle = NSTextField(labelWithString: L10n.text("支持的图片格式"))
         LanguageSettings.bind(sectionTitle) { $0.stringValue = L10n.text("支持的图片格式") }
+        sectionTitle.alignment = .left
         sectionTitle.font = .systemFont(ofSize: 12, weight: .semibold)
         primaryLabels.append(sectionTitle)
-        sectionTitle.translatesAutoresizingMaskIntoConstraints = false
+        let heading = NSStackView(views: [sectionTitle, flexibleSpacer()])
+        heading.orientation = .horizontal
+        cardContent.addArrangedSubview(heading)
+        cardContent.addArrangedSubview(buildFormatGridView())
+        cardContent.addArrangedSubview(buildSelectionButtons())
+        return insetCard(cardContent, horizontal: SettingsLayout.cardHorizontalInset, vertical: 16)
+    }
 
-        row.addSubview(sectionTitle)
+    private func buildSelectionButtons() -> NSView {
+        let row = NSStackView()
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 10
 
-        NSLayoutConstraint.activate([
-            sectionTitle.leadingAnchor.constraint(equalTo: row.leadingAnchor),
-            sectionTitle.trailingAnchor.constraint(lessThanOrEqualTo: row.trailingAnchor),
-            sectionTitle.topAnchor.constraint(equalTo: row.topAnchor),
-            sectionTitle.bottomAnchor.constraint(equalTo: row.bottomAnchor)
-        ])
+        let selectAllButton = NSButton(title: L10n.text("全选"), target: self, action: #selector(selectAllFormats(_:)))
+        LanguageSettings.bind(selectAllButton) { $0.title = L10n.text("全选") }
+        selectAllButton.bezelStyle = .rounded
 
+        let clearButton = NSButton(title: L10n.text("清除"), target: self, action: #selector(clearSelectedFormats(_:)))
+        LanguageSettings.bind(clearButton) { $0.title = L10n.text("清除") }
+        clearButton.bezelStyle = .rounded
+
+        row.addArrangedSubview(selectAllButton)
+        row.addArrangedSubview(clearButton)
+        row.addArrangedSubview(flexibleSpacer())
         return row
     }
 
@@ -245,48 +221,24 @@ final class DefaultImageAppSettingsViewController: NSViewController {
 
         let format = DefaultImageAppSettings.formats[index]
         let button = NSButton(
-            checkboxWithTitle: "\(format.label)  \(dottedExtensions(displayExtensions(for: format)))",
+            checkboxWithTitle: format.label,
             target: self,
             action: #selector(formatSelectionChanged(_:))
         )
         button.controlSize = .small
-        button.font = .systemFont(ofSize: 13, weight: .medium)
+        let title = NSMutableAttributedString(string: format.label, attributes: [
+            .font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.labelColor
+        ])
+        title.append(NSAttributedString(string: "  " + format.commonExtensions, attributes: [
+            .font: NSFont.systemFont(ofSize: 11), .foregroundColor: SettingsWindowSurface.detail
+        ]))
+        button.attributedTitle = title
         button.lineBreakMode = .byTruncatingTail
         button.toolTip = "\(format.label): \(dottedExtensions(format.extensions))"
+        button.setAccessibilityHelp(button.toolTip)
         checkboxes.append((format, button))
 
         return button
-    }
-
-    private func displayExtensions(for format: DefaultImageFormat) -> String {
-        let limit: Int
-        switch format.contentType {
-        case "public.camera-raw-image", "public.pbm": limit = 3
-        case "public.jpeg-2000": limit = 2
-        default: return format.extensions
-        }
-        let summary = format.extensions.components(separatedBy: ", ").prefix(limit).joined(separator: ", ")
-        return L10n.text("%1$@ 等", summary)
-    }
-
-    private func buildSelectionActionsView() -> NSView {
-        let row = NSStackView()
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 10
-
-        let selectAllButton = NSButton(title: L10n.text("全选"), target: self, action: #selector(selectAllFormats(_:)))
-        LanguageSettings.bind(selectAllButton) { $0.title = L10n.text("全选") }
-        selectAllButton.bezelStyle = .rounded
-
-        let clearButton = NSButton(title: L10n.text("清除"), target: self, action: #selector(clearSelectedFormats(_:)))
-        LanguageSettings.bind(clearButton) { $0.title = L10n.text("清除") }
-        clearButton.bezelStyle = .rounded
-
-        row.addArrangedSubview(selectAllButton)
-        row.addArrangedSubview(clearButton)
-        row.addArrangedSubview(flexibleSpacer())
-        return row
     }
 
     private func buildFooterView() -> NSView {
@@ -313,11 +265,13 @@ final class DefaultImageAppSettingsViewController: NSViewController {
         applyButton.setAccessibilityIdentifier("set-default-image-formats")
         applyButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
+        let notes = NSStackView(views: [buildTipView(), selectionHint])
+        notes.orientation = .vertical
+        notes.alignment = .width
+        notes.spacing = 4
         row.addArrangedSubview(applyButton)
-        row.setCustomSpacing(16, after: applyButton)
-        row.addArrangedSubview(buildTipView())
+        row.addArrangedSubview(notes)
         row.addArrangedSubview(flexibleSpacer())
-        row.addArrangedSubview(selectionHint)
         return row
     }
 
@@ -341,7 +295,10 @@ final class DefaultImageAppSettingsViewController: NSViewController {
     private func insetCard(_ content: NSView, horizontal: CGFloat, vertical: CGFloat) -> NSView {
         let card = NSView()
         card.wantsLayer = true
-        card.layer?.cornerRadius = 10
+        card.layer?.cornerRadius = SettingsWindowSurface.cardRadius
+        card.layer?.cornerCurve = .continuous
+        card.layer?.shadowRadius = 2
+        card.layer?.shadowOffset = CGSize(width: 0, height: -1)
         card.layer?.borderWidth = 0.5
         if let layer = card.layer {
             cardLayers.append(layer)
@@ -358,27 +315,6 @@ final class DefaultImageAppSettingsViewController: NSViewController {
         ])
 
         return card
-    }
-
-    private func cardBackgroundColor(for appearance: NSAppearance) -> NSColor {
-        var backgroundColor: NSColor?
-        appearance.performAsCurrentDrawingAppearance {
-            backgroundColor = NSColor.windowBackgroundColor.blended(
-                withFraction: 0.035,
-                of: .labelColor
-            ) ?? .windowBackgroundColor
-        }
-        return backgroundColor ?? .windowBackgroundColor
-    }
-
-    private func cgColor(for color: NSColor, appearance: NSAppearance, alpha: CGFloat? = nil) -> CGColor {
-        var resolvedColor: CGColor?
-        appearance.performAsCurrentDrawingAppearance {
-            // Adding alpha resolves semantic colors immediately, so do it
-            // inside the target appearance rather than the system appearance.
-            resolvedColor = (alpha.map { color.withAlphaComponent($0) } ?? color).cgColor
-        }
-        return resolvedColor ?? color.cgColor
     }
 
     private func indentedView(_ content: NSView) -> NSView {
@@ -414,46 +350,19 @@ final class DefaultImageAppSettingsViewController: NSViewController {
         view.appearance = theme.appearance
         let appearance = view.effectiveAppearance
 
-        contentBackgroundLayer?.backgroundColor = cgColor(for: SettingsWindowSurface.color(for: appearance), appearance: appearance)
-        let cardBackground = cgColor(for: cardBackgroundColor(for: appearance), appearance: appearance)
-        let cardBorder = cgColor(for: .labelColor, appearance: appearance, alpha: 0.10)
+        let surface = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? SettingsWindowSurface.dark : .light
+        contentBackgroundLayer?.backgroundColor = surface.page.cgColor
         for layer in cardLayers {
-            layer.backgroundColor = cardBackground
-            layer.borderColor = cardBorder
+            layer.backgroundColor = surface.card.cgColor
+            layer.borderColor = surface.border.cgColor
+            layer.shadowOpacity = Float(surface.shadowOpacity)
         }
 
         let primaryColor = NSColor.labelColor
-        let secondaryColor = NSColor.secondaryLabelColor
+        let secondaryColor = SettingsWindowSurface.detail
 
         primaryLabels.forEach { $0.textColor = primaryColor }
         secondaryLabels.forEach { $0.textColor = secondaryColor }
-        let extensionFont = NSFont.systemFont(ofSize: 12)
-        let spaceWidth = (" " as NSString).size(withAttributes: [.font: extensionFont]).width
-        for checkbox in checkboxes {
-            let title = NSMutableAttributedString(
-                string: checkbox.format.label,
-                attributes: [
-                    .font: NSFont.systemFont(ofSize: 13, weight: .medium),
-                    .foregroundColor: primaryColor
-                ]
-            )
-            // Use a measured six-point gap while keeping the whole label clickable.
-            title.append(NSAttributedString(
-                string: " ",
-                attributes: [
-                    .font: extensionFont,
-                    .kern: Self.extensionSpacing - spaceWidth
-                ]
-            ))
-            title.append(NSAttributedString(
-                string: dottedExtensions(displayExtensions(for: checkbox.format)),
-                attributes: [
-                    .font: extensionFont,
-                    .foregroundColor: secondaryColor
-                ]
-            ))
-            checkbox.button.attributedTitle = title
-        }
     }
 
     @objc private func formatSelectionChanged(_ sender: NSButton) {
@@ -464,6 +373,7 @@ final class DefaultImageAppSettingsViewController: NSViewController {
             return
         }
         hasEdits = true
+        selectionHint.isHidden = true
         sender.allowsMixedState = false
         if sender.state == .on {
             deselectedFormatIDs.remove(format.id)
@@ -475,6 +385,7 @@ final class DefaultImageAppSettingsViewController: NSViewController {
     @objc private func selectAllFormats(_ sender: Any?) {
         guard applyTask == nil else { return }
         hasEdits = true
+        selectionHint.isHidden = true
         for checkbox in checkboxes {
             update(checkbox.button, to: .all)
         }
@@ -484,6 +395,7 @@ final class DefaultImageAppSettingsViewController: NSViewController {
     @objc private func clearSelectedFormats(_ sender: Any?) {
         guard applyTask == nil else { return }
         hasEdits = true
+        selectionHint.isHidden = true
         for checkbox in checkboxes where checkbox.button.state != .off {
             update(checkbox.button, to: .none)
             deselectedFormatIDs.insert(checkbox.format.id)

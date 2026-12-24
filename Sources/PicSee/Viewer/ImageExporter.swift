@@ -52,6 +52,19 @@ struct ImageExportOptions: Equatable, Sendable {
     let pixelSize: CGSize?
 }
 
+/// Keeps the selected image and its success handler together while the save panel is open.
+@MainActor
+struct ImageSaveRequest {
+    let image: NSImage
+    var onSaved: () -> Void = {}
+
+    func save(to url: URL, options: ImageExportOptions, defaults: UserDefaults = .standard) throws {
+        try ImageExporter.export(image, to: url, options: options)
+        SavePreferences.recordSave(to: url, format: options.format, in: defaults)
+        onSaved()
+    }
+}
+
 enum ImageExporterError: LocalizedError {
     case missingCGImage
     case invalidDestination

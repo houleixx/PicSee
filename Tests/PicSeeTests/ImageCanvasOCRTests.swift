@@ -236,6 +236,7 @@ final class ImageCanvasOCRTests: XCTestCase {
             "arrow-u-up-left",
             "arrows-clockwise",
             "check-bold",
+            "clipboard-image",
             "circle-half",
             "copy",
             "desktop",

@@ -11,6 +11,13 @@ struct ImageZoomRequest: Equatable {
 
 @MainActor
 final class ImageViewerViewModel: ObservableObject {
+    struct Toast: Identifiable {
+        enum Kind { case copied, upToDate, emptyClipboard }
+        let id = UUID()
+        let kind: Kind
+    }
+
+    @Published var toast: Toast?
     @Published private(set) var sessionID = UUID()
     @Published private(set) var currentURL: URL
     @Published private(set) var isImageLoading = false
@@ -95,6 +102,7 @@ final class ImageViewerViewModel: ObservableObject {
     init(
         loadingMode: ImageLoadingMode = .background,
         imageURL: URL,
+        initialImage: LoadedImage? = nil,
         finderOrderProvider: any FinderFolderOrderProviding = FilenameFolderOrderProvider(),
         fileManager: FileManager = .default,
         imageTrash: any ImageTrashing = ImageTrash(),
@@ -113,7 +121,10 @@ final class ImageViewerViewModel: ObservableObject {
         self.fileManager = fileManager
         self.imageTrash = imageTrash
         self.isNavigationOrderReady = finderOrderProvider.isOrderingAvailableImmediately
-        if loadingMode == .immediate {
+        if let initialImage {
+            isNavigationOrderReady = true
+            _ = applyLoad(imageURL: imageURL, loaded: .image(initialImage))
+        } else if loadingMode == .immediate {
             establishNavigator(for: imageURL, preferredOrder: nil)
             _ = load(imageURL: imageURL)
         } else {
@@ -138,7 +149,7 @@ final class ImageViewerViewModel: ObservableObject {
                 self.applyDefaultDisplayMode(mode)
                 self.zoomRequest = nil
             }
-        startImageOrder(waitForResult: false)
+        if currentURL.isFileURL { startImageOrder(waitForResult: false) }
     }
 
     deinit {
@@ -183,6 +194,7 @@ final class ImageViewerViewModel: ObservableObject {
     }
 
     var currentFilename: String {
+        if !currentURL.isFileURL { return L10n.text("剪贴板图片") }
         if isFolderEmpty { return currentURL.deletingLastPathComponent().lastPathComponent }
         return currentURL.lastPathComponent
     }
@@ -242,7 +254,7 @@ final class ImageViewerViewModel: ObservableObject {
     }
 
     var canTrashCurrentImage: Bool {
-        (image != nil || video != nil) && isNavigationOrderReady && !isImageLoading && !isScreenshotEditing && !isFolderEmpty
+        currentURL.isFileURL && (image != nil || video != nil) && isNavigationOrderReady && !isImageLoading && !isScreenshotEditing && !isFolderEmpty
     }
 
     var canUndoDeletion: Bool { !deletions.isEmpty && !isScreenshotEditing && !isImageLoading }
@@ -426,6 +438,58 @@ final class ImageViewerViewModel: ObservableObject {
             return false
         }
         slideshow.stop()
+        beginNewSession()
+        establishNavigator(for: url, preferredOrder: nil)
+        startImageOrder(waitForResult: true)
+        return true
+    }
+
+    @Published private var dismissedClipboardSession: UUID?
+
+    var canSaveClipboardImage: Bool {
+        currentURL.scheme == "picsee-clipboard" && image != nil && !isScreenshotEditing
+    }
+
+    var showsClipboardSaveNotice: Bool {
+        canSaveClipboardImage && dismissedClipboardSession != sessionID
+    }
+
+    func dismissClipboardSaveNotice() {
+        dismissedClipboardSession = sessionID
+    }
+
+    func saveClipboardImage() {
+        guard let request = clipboardSaveRequest() else { return }
+        CanvasNSView.presentExport(request, sourceURL: nil)
+    }
+
+    func clipboardSaveRequest() -> ImageSaveRequest? {
+        guard canSaveClipboardImage, let image else { return nil }
+        return ImageSaveRequest(image: image) { [weak self, sessionID] in
+            guard let self, self.sessionID == sessionID else { return }
+            self.dismissClipboardSaveNotice()
+        }
+    }
+
+    func openClipboardImage(_ clipboard: ClipboardImage) {
+        guard !isScreenshotEditing else { return }
+        imageLoadRevision += 1
+        imageLoadTask?.cancel()
+        requested = nil
+        isImageLoading = false
+        finderOrderTask?.cancel()
+        navigationRevision += 1
+        pendingNavigationDirections.removeAll()
+        navigator = nil
+        prefetchCache.clear()
+        isNavigationOrderReady = true
+        slideshow.stop()
+        _ = applyLoad(imageURL: clipboard.url, loaded: .image(clipboard.photo))
+        beginNewSession()
+    }
+
+    private func beginNewSession() {
+        toast = nil
         isScreenshotEditing = false
         deletions.removeAll()
         deletionNoticeID = nil
@@ -433,9 +497,6 @@ final class ImageViewerViewModel: ObservableObject {
         displayScale = 1
         transformAnimationID = 0
         sessionID = UUID()
-        establishNavigator(for: url, preferredOrder: nil)
-        startImageOrder(waitForResult: true)
-        return true
     }
 
     func resetViewTransform() {
@@ -533,7 +594,7 @@ final class ImageViewerViewModel: ObservableObject {
     }
 
     func startSlideshow() {
-        guard image != nil, !isFolderEmpty, !isScreenshotEditing, !isImageLoading else { return }
+        guard currentURL.isFileURL, image != nil, !isFolderEmpty, !isScreenshotEditing, !isImageLoading else { return }
         applyDefaultDisplayMode(preferences.snapshot.imageDisplayMode)
         slideshow.start(ready: isNavigationOrderReady)
     }
@@ -598,7 +659,7 @@ final class ImageViewerViewModel: ObservableObject {
         case .image(let image): photo = image
         case .video, nil: photo = nil
         }
-        if loadingMode == .background {
+        if loadingMode == .background && standardizedURL.isFileURL {
             prefetchCache.didDisplay(standardizedURL, image: photo, retainingPrevious: direction != nil && !slideshow.isActive)
         }
         isFolderEmpty = false
@@ -685,14 +746,10 @@ final class ImageViewerViewModel: ObservableObject {
             }
             model.slideshow.stop()
             if startsNewSession && !reopening {
-                model.isScreenshotEditing = false
-                model.deletions.removeAll()
-                model.deletionNoticeID = nil
-                model.displayScale = 1
-                model.transformAnimationID = 0
-                model.sessionID = UUID()
+                model.beginNewSession()
+            } else {
+                model.fileOperationError = nil
             }
-            model.fileOperationError = nil
             model.startImageOrder(waitForResult: true)
         }
     }

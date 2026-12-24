@@ -30,7 +30,7 @@
 
 ## 问题反馈入口
 
-应用「设置 → 关于」页右下角的「问题反馈」链接打开固定地址 `https://picsee.pages.dev/feedback`。
+应用「设置 → 关于 → 相关链接」中的「问题反馈」链接打开固定地址 `https://picsee.pages.dev/feedback`。
 网站中英文首页底部也提供同一反馈入口，沿用页脚链接样式，并在新标签页打开。
 `_redirects` 将 `/feedback` 和 `/feedback/` 以 302 重定向到小红书反馈帖 `https://xhslink.cn/o/52f4yVk4Fku`，无需 JavaScript。
 更换帖子时修改 `_redirects` 中两条规则的目标地址并重新部署网站，应用无需升级。

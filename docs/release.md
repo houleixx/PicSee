@@ -2,7 +2,7 @@
 
 [返回 PicSee 首页](../README.md)
 
-构建环境见[开发指南](development.md)。下文以 0.2.119 为例，请使用实际构建版本。
+构建环境见[开发指南](development.md)。下文以 0.2.120 为例，请使用实际构建版本。
 
 ## 生成 DMG 安装包
 
@@ -18,15 +18,15 @@ PICSEE_SKIP_LOCAL_INSTALL=1 Scripts/build-dmg.sh
 
 构建完成后会得到：
 
-- DMG: `build/dmg/PicSee-0.2.119.dmg`
+- DMG: `build/dmg/PicSee-0.2.120.dmg`
 
 同样可以指定版本号：
 
 ```bash
-PICSEE_VERSION=0.2.119 PICSEE_SKIP_LOCAL_INSTALL=1 Scripts/build-dmg.sh
+PICSEE_VERSION=0.2.120 PICSEE_SKIP_LOCAL_INSTALL=1 Scripts/build-dmg.sh
 ```
 
-可运行 `bash Tests/build-dmg-tests.sh` 检查打包参数传递，运行 `bash Tests/verify-dmg.sh build/dmg/PicSee-0.2.119.dmg` 挂载并验证实际安装包的应用签名、应用内容与构建产物一致、Applications 链接、背景和图标布局。GitHub Actions 会在公证前执行安装包验证。
+可运行 `bash Tests/build-dmg-tests.sh` 检查打包参数传递，运行 `bash Tests/verify-dmg.sh build/dmg/PicSee-0.2.120.dmg` 挂载并验证实际安装包的应用签名、应用内容与构建产物一致、Applications 链接、背景和图标布局。GitHub Actions 会在公证前执行安装包验证。
 
 ## GitHub Actions 自动打包 DMG 并发布 Release
 

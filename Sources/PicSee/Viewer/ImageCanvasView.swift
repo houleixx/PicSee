@@ -8,7 +8,7 @@ import Vision
 
 struct ImageCanvasView: NSViewRepresentable {
     let image: NSImage
-    let imageURL: URL
+    let imageURL: URL?
     let displayMode: ImageDisplayMode
     let defaultDisplayRequestID: Int
     @Binding var zoomScale: CGFloat
@@ -339,7 +339,7 @@ final class ImageExportAccessoryView: NSView {
     private var pixelInputStacks: [NSStackView] = []
     var onFormatChanged: ((ImageExportFormat) -> Void)?
 
-    init(defaultPixelSize: CGSize?, image: NSImage? = nil) {
+    init(defaultPixelSize: CGSize?, image: NSImage? = nil, initialFormat: ImageExportFormat = .jpeg(quality: 0.9)) {
         self.exportSource = image.flatMap { try? ImageExportSource(image: $0) }
         self.defaultPixelSize = defaultPixelSize
         super.init(frame: NSRect(x: 0, y: 0, width: 460, height: 222))
@@ -348,6 +348,10 @@ final class ImageExportAccessoryView: NSView {
         qualitySlider.isContinuous = true
         fileSizeField.textColor = .secondaryLabelColor
         formatPopup.addItems(withTitles: ["JPEG", "PNG"])
+        switch initialFormat {
+        case .png: formatPopup.selectItem(at: 1)
+        case .jpeg(let quality): qualitySlider.doubleValue = Double(quality)
+        }
         formatPopup.target = self
         formatPopup.action = #selector(formatChanged(_:))
         resizeModePopup.addItems(withTitles: [L10n.text("固定尺寸"), L10n.text("按宽等比"), L10n.text("按高等比")])
@@ -835,7 +839,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         }
     }
 
-    func setImage(_ newImage: NSImage, url: URL) {
+    func setImage(_ newImage: NSImage, url: URL?) {
         let changed = image !== newImage || imageURL != url
         isUpdatingImage = true
         imageURL = url
@@ -2004,11 +2008,13 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
             window.toggleFullScreen(nil)
         case .toggleImageParameters:
             toggleImageParametersVisibility()
+        case .openClipboard:
+            openClipboardForMenu(nil)
         case .printImage:
             printImageForMenu(nil)
         case .screenshot:
             NotificationCenter.default.post(name: ViewerOverlayPreference.beginScreenshotNotification, object: window)
-        case .none:
+        case .saveClipboard, .none:
             super.keyDown(with: event)
         }
     }
@@ -2039,6 +2045,11 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
 
         appendPicSeeContextMenuItems(to: menu)
         return menu
+    }
+
+    @objc func openClipboardForMenu(_ sender: Any?) {
+        guard let window else { return }
+        (NSApp.delegate as? AppDelegate)?.pasteImage(in: window)
     }
 
     @objc func copyImagePathForMenu(_ sender: Any?) {
@@ -2091,6 +2102,10 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         if menuItem.action == #selector(selectImageDisplayModeForMenu(_:)) {
             menuItem.state = menuItem.representedObject as? String == snapshot.imageDisplayMode.rawValue ? .on : .off
         }
+        if menuItem.action == #selector(openClipboardForMenu(_:)) {
+            return windowLongPressEnabled && ClipboardImage.imageType(in: .general) != nil
+        }
+        if menuItem.action == #selector(copyImagePathForMenu(_:)) { return imageURL?.isFileURL == true }
         if menuItem.action == #selector(trashImageForMenu(_:)) { return canTrashImage }
         if menuItem.action == #selector(showImageInFinderForMenu(_:)) { return imageURL?.isFileURL == true }
         if menuItem.action == #selector(undoDeletionForMenu(_:)) { return canUndoDeletion }
@@ -2150,15 +2165,28 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         slideshow?.pause()
         guard let image else { return }
 
+        if imageURL == nil, let model = (window as? ViewerWindow)?.viewerModel, model.canSaveClipboardImage {
+            model.saveClipboardImage()
+        } else {
+            Self.presentExport(ImageSaveRequest(image: image), sourceURL: imageURL)
+        }
+    }
+
+    static func presentExport(_ request: ImageSaveRequest, sourceURL: URL?) {
+        let image = request.image
         let panel = NSSavePanel()
-        let accessoryView = ImageExportAccessoryView(defaultPixelSize: ImageExporter.pixelSize(of: image), image: image)
+        panel.directoryURL = SavePreferences.initialDirectory(sourceURL: sourceURL)
+        let format = SavePreferences.initialFormat()
+        let accessoryView = ImageExportAccessoryView(
+            defaultPixelSize: ImageExporter.pixelSize(of: image), image: image, initialFormat: format
+        )
         LanguageSettings.bind(panel) {
             $0.title = L10n.text("图片另存为")
             $0.prompt = L10n.text("保存")
             $0.nameFieldLabel = L10n.text("文件名：")
         }
-        panel.nameFieldStringValue = defaultExportFilename()
-        panel.allowedContentTypes = [.jpeg, .png]
+        panel.allowedContentTypes = [format.contentType]
+        panel.nameFieldStringValue = Self.filename(defaultExportFilename(for: sourceURL), withExtension: format.pathExtension)
         panel.canCreateDirectories = true
         panel.accessoryView = accessoryView
         accessoryView.onFormatChanged = { [weak panel] format in
@@ -2167,15 +2195,15 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
             panel.nameFieldStringValue = Self.filename(panel.nameFieldStringValue, withExtension: format.pathExtension)
         }
 
-        panel.begin { [weak self, weak accessoryView] response in
+        panel.begin { [weak accessoryView] response in
             accessoryView?.cancelSizeCalculation()
             guard response == .OK, let url = panel.url, let accessoryView else { return }
             let options = accessoryView.exportOptions
             let destinationURL = Self.destinationURL(url, for: options.format)
             do {
-                try ImageExporter.export(image, to: destinationURL, options: options)
+                try request.save(to: destinationURL, options: options)
             } catch {
-                self?.presentExportError(error)
+                Self.presentExportError(error)
             }
         }
     }
@@ -2306,7 +2334,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         menu.addItem(makeOpenWithMenuItem())
 
         if menu.items.first(where: { $0.action == #selector(exportImageForMenu(_:)) }) == nil {
-            let exportItem = NSMenuItem(title: L10n.text("图片另存为..."), action: #selector(exportImageForMenu(_:)), keyEquivalent: "")
+            let exportItem = NSMenuItem(title: L10n.text("图片另存为..."), action: #selector(exportImageForMenu(_:)), keyEquivalent: imageURL == nil ? "s" : "")
             exportItem.image = contextMenuImage("square.and.arrow.down")
             LanguageSettings.bind(exportItem) { $0.title = L10n.text("图片另存为...") }
             exportItem.target = self
@@ -2328,6 +2356,14 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         printItem.target = self
         printItem.isEnabled = image != nil
         menu.addItem(printItem)
+
+        let pasteItem = NSMenuItem(title: L10n.text("从剪贴板打开"), action: #selector(openClipboardForMenu(_:)), keyEquivalent: "v")
+        LanguageSettings.bind(pasteItem) { $0.title = L10n.text("从剪贴板打开") }
+        pasteItem.image = contextMenuImage("doc.on.clipboard")
+        pasteItem.keyEquivalentModifierMask = .command
+        pasteItem.target = self
+        pasteItem.isEnabled = validateMenuItem(pasteItem)
+        menu.addItem(pasteItem)
 
         if onStartSlideshow != nil,
            !menu.items.contains(where: { $0.action == #selector(toggleSlideshowForMenu(_:)) }) {
@@ -2557,10 +2593,6 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         }
     }
 
-    private func defaultExportFilename() -> String {
-        Self.defaultExportFilename(for: imageURL)
-    }
-
     private static func defaultExportFilename(for url: URL?) -> String {
         let baseName = url?.deletingPathExtension().lastPathComponent ?? L10n.text("导出图片")
         return L10n.text("%1$@_副本.jpg", String(describing: baseName))
@@ -2577,7 +2609,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         return url.deletingPathExtension().appendingPathExtension(pathExtension).lastPathComponent
     }
 
-    private func presentExportError(_ error: Error) {
+    private static func presentExportError(_ error: Error) {
         let alert = NSAlert()
         alert.addButton(withTitle: L10n.text("好"))
         LanguageSettings.bind(alert) {

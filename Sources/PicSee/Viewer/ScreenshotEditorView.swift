@@ -255,6 +255,7 @@ struct ScreenshotEditorView: View {
         )
         let exportScale = displayPixelScale
         let panel = NSSavePanel()
+        panel.directoryURL = SavePreferences.initialDirectory(sourceURL: nil)
         LanguageSettings.bind(panel) {
             $0.title = L10n.text("保存截图")
             $0.prompt = L10n.text("保存")
@@ -272,6 +273,7 @@ struct ScreenshotEditorView: View {
             do {
                 try ImageExporter.export(document.exportImage(mode: accessory.selectedMode, displayPixelScale: exportScale), to: url,
                                          options: accessory.exportOptions)
+                SavePreferences.recordSave(to: url)
                 onClose()
             } catch { operationError = error }
         }

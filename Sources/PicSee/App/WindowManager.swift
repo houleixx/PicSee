@@ -7,6 +7,7 @@ import SwiftUI
 final class ViewerWindow: NSWindow {
     static let didFailToExitFullScreenNotification = Notification.Name("PicSee.WindowDidFailToExitFullScreen")
     var pinningController: WindowPinningController?
+    weak var viewerModel: ImageViewerViewModel?
     weak var resizeCanvas: CanvasNSView?
     var automaticImageResizeTarget: NSRect?
     private struct NativeFullScreenSnapshot {
@@ -42,6 +43,18 @@ final class ViewerWindow: NSWindow {
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if attachedSheet == nil, !(firstResponder is NSTextView),
+           let viewerModel, viewerModel.canSaveClipboardImage,
+           KeyboardNavigation.action(for: event.keyCode, modifiers: event.modifierFlags,
+                                     charactersIgnoringModifiers: event.charactersIgnoringModifiers,
+                                     isRepeat: event.isARepeat) == .saveClipboard {
+            viewerModel.saveClipboardImage()
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
 
     func updateImageTitle(from viewModel: ImageViewerViewModel, titleBarVisible: Bool) {
         let newTitle = titleBarVisible
@@ -168,6 +181,7 @@ final class WindowManager {
 
     let updateChecker: UpdateChecker?
     var onViewerClosed: (() -> Void)?
+    var pasteTask: Task<Void, Never>?
     private var updateRestoreCompletion: (() -> Void)?
     private var updateRestoreObserver: AnyCancellable?
     private var updateViewerRestoreURL: URL?
@@ -244,7 +258,7 @@ final class WindowManager {
     }
 
     func captureUpdateViewer() -> UpdateSession.Viewer? {
-        guard let window = currentWindow, let model = currentViewModel else { return nil }
+        guard let window = currentWindow, let model = currentViewModel, model.currentURL.isFileURL else { return nil }
         return UpdateSession.Viewer(url: model.currentURL, frame: window.frame,
             zoom: model.zoomScale, pan: model.panOffset, rotation: model.rotationDegrees,
             fullScreen: window.styleMask.contains(.fullScreen),
@@ -297,6 +311,7 @@ final class WindowManager {
     }
 
     func openInExistingViewer(for url: URL) {
+        pasteTask?.cancel()
         guard let window = currentWindow, let viewModel = currentViewModel else {
             openViewer(for: url)
             return
@@ -345,11 +360,20 @@ final class WindowManager {
     }
 
     func openViewer(for url: URL, presentsWindow: Bool = true) {
+        openViewer(url: url, initialImage: nil, presentsWindow: presentsWindow)
+    }
+
+    func openViewer(from clipboard: ClipboardImage) {
+        openViewer(url: clipboard.url, initialImage: clipboard.photo, presentsWindow: true)
+    }
+
+    private func openViewer(url: URL, initialImage: LoadedImage?, presentsWindow: Bool) {
         guard currentWindow == nil else { return }
 
         let viewModel = ImageViewerViewModel(
             loadingMode: loadingMode,
             imageURL: url,
+            initialImage: initialImage,
             finderOrderProvider: finderOrderProvider ?? FinderFolderOrderProvider(
                 onAuthorizationPromptWillBegin: { [weak self] in
                     guard let self else { return }
@@ -380,6 +404,7 @@ final class WindowManager {
         )
         // The manager owns the viewer until windowWillClose. Leave teardown to ARC.
         window.isReleasedWhenClosed = false
+        window.viewerModel = viewModel
         let pinningController = WindowPinningController(window: window)
         window.pinningController = pinningController
         let rootView = ImageViewerView(
@@ -629,6 +654,8 @@ final class WindowManager {
                     self?.keyEventMonitor = nil
                 }
                 self?.currentWindow = nil
+                self?.pasteTask?.cancel()
+                self?.pasteTask = nil
                 self?.currentViewModel?.closeViewer()
                 self?.currentViewModel = nil
                 self?.sheetObserver = nil
@@ -990,11 +1017,16 @@ final class WindowManager {
                 guard viewModel?.image != nil else { return nil }
                 NotificationCenter.default.post(name: ViewerOverlayPreference.toggleImageParametersNotification, object: window)
                 return nil
+            case .saveClipboard:
+                return event // Handled by the receiving ViewerWindow's key equivalent.
+            case .openClipboard:
+                (NSApp.delegate as? AppDelegate)?.pasteImage(in: window)
+                return nil
             case .printImage:
                 guard let viewModel, let image = viewModel.image else { return event }
                 viewModel.slideshow.pause()
                 ImagePrinter.present(image: image, rotationDegrees: viewModel.rotationDegrees,
-                                     title: viewModel.currentURL.lastPathComponent, in: window)
+                                     title: viewModel.currentFilename, in: window)
                 return nil
             case .screenshot:
                 guard viewModel?.image != nil else { return nil }

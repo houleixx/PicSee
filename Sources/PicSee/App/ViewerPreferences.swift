@@ -34,6 +34,9 @@ enum DockIconPreference {
 
 struct ViewerPreferencesSnapshot: Equatable {
     var theme: ViewerTheme
+    var remembersSaveFormat: Bool
+    var remembersSaveLocation: Bool
+    var asksBeforeDeleting: Bool
     var dockIconVisible: Bool
     var titleBarVisible: Bool
     var closeButtonOnLeft: Bool
@@ -56,6 +59,9 @@ struct ViewerPreferencesSnapshot: Equatable {
 
     init(defaults: UserDefaults) {
         theme = ViewerTheme.current(in: defaults)
+        remembersSaveFormat = SavePreferences.remembersFormat(in: defaults)
+        remembersSaveLocation = SavePreferences.remembersLocation(in: defaults)
+        asksBeforeDeleting = defaults.bool(forKey: ImageDeletionConfirmation.asksBeforeDeletingKey)
         dockIconVisible = DockIconPreference.isVisible(in: defaults)
         titleBarVisible = ViewerTitleBarPreference.isVisible(in: defaults)
         closeButtonOnLeft = ViewerCloseButtonPreference.isOnLeft(in: defaults)
@@ -114,6 +120,30 @@ final class ViewerPreferences: ObservableObject {
         if latest != snapshot { snapshot = latest }
     }
 
+    /// Clear only preferences exposed in Settings. Leave file associations, session
+    /// state and update history alone. Publish once after all keys have been removed.
+    func restoreDefaults() {
+        let keys = [
+            SavePreferences.rememberFormatKey, SavePreferences.rememberLocationKey,
+            SavePreferences.formatKey, SavePreferences.directoryKey,
+            ImageDeletionConfirmation.asksBeforeDeletingKey,
+            AppLanguage.defaultsKey, DockIconPreference.defaultsKey, ViewerTheme.defaultsKey,
+            ViewerTitleBarPreference.defaultsKey, ViewerCloseButtonPreference.defaultsKey,
+            ViewerOverlayPreference.minimapEnabledDefaultsKey, ViewerOverlayPreference.fileInfoVisibleDefaultsKey,
+            ViewerOverlayPreference.toolbarVisibleDefaultsKey, ViewerOverlayPreference.imageParametersVisibleDefaultsKey,
+            WindowPinningPreference.defaultsKey, SingleWindowPreference.enabledKey, SingleWindowPreference.ownerKey,
+            AutomaticWindowSizePreference.defaultsKey, WindowFollowsZoomPreference.defaultsKey,
+            AutomaticWindowResizeAnimationPreference.defaultsKey, ImageCloseGesturePreference.defaultsKey,
+            ImageNavigationAnimationPreference.defaultsKey, MouseWheelPreference.defaultsKey,
+            ImageDisplayPreference.defaultsKey, FullScreenSmallImagePreference.modeKey,
+            FullScreenSmallImagePreference.maximumScaleKey, UpdateChecker.frequencyDefaultsKey
+        ]
+        for key in keys { defaults.removeObject(forKey: key) }
+        WindowFramePreference.resetFixedFrame(in: defaults)
+        reload()
+        ViewerPreferenceChange.post(in: defaults)
+    }
+
     func setToolbarMode(_ mode: ToolbarMode) {
         ViewerOverlayPreference.setToolbarMode(mode, in: defaults)
         reload()
@@ -146,6 +176,17 @@ final class ViewerPreferences: ObservableObject {
 
     func set(_ keyPath: WritableKeyPath<ViewerPreferencesSnapshot, Bool>, to value: Bool) {
         switch keyPath {
+        case \.remembersSaveFormat:
+            defaults.set(value, forKey: SavePreferences.rememberFormatKey)
+            if !value { defaults.removeObject(forKey: SavePreferences.formatKey) }
+            ViewerPreferenceChange.post(in: defaults)
+        case \.remembersSaveLocation:
+            defaults.set(value, forKey: SavePreferences.rememberLocationKey)
+            if !value { defaults.removeObject(forKey: SavePreferences.directoryKey) }
+            ViewerPreferenceChange.post(in: defaults)
+        case \.asksBeforeDeleting:
+            defaults.set(value, forKey: ImageDeletionConfirmation.asksBeforeDeletingKey)
+            ViewerPreferenceChange.post(in: defaults)
         case \.dockIconVisible: DockIconPreference.setVisible(value, in: defaults)
         case \.titleBarVisible: ViewerTitleBarPreference.setVisible(value, in: defaults)
         case \.closeButtonOnLeft: ViewerCloseButtonPreference.setOnLeft(value, in: defaults)

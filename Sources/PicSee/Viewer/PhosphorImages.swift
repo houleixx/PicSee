@@ -4,6 +4,7 @@ import AppKit
 enum PhosphorImages {
     private static let contextMenuNames = [
         "link": "link",
+        "doc.on.clipboard": "clipboard-image",
         "square.and.arrow.down": "download-simple",
         "desktopcomputer": "desktop",
         "printer": "printer",

@@ -1,8 +1,6 @@
 # PicSee
 
-PicSee 是一个面向 macOS 的轻量级图片查看器，主打“Finder 双击即开、看完即退”。
-
-用方向键翻看整个文件夹，遇到想分享的内容，可以直接选字、裁剪、标注，再复制到聊天窗口。
+PicSee 是一个面向 macOS 的轻量级图片查看器，主打“Finder 双击即开、看完即退”。它支持滚轮缩放、键盘切图、OCR 选字复制、图片裁剪与标注，并同时兼容 Apple Silicon 与 Intel 芯片。
 
 **[下载 PicSee（DMG）](https://picsee.pages.dev/download/PicSee.dmg)** · [官网](https://picsee.pages.dev/) · [GitHub Releases](https://github.com/houleixx/PicSee/releases/latest) · [更新日志](CHANGELOG.md)
 

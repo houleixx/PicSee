@@ -221,6 +221,64 @@ final class ImageCanvasAnimationTests: XCTestCase {
         XCTAssertNil(view.debugMotionLayer?.animationKeys())
     }
 
+    func testZoomedImageUsesArrowOnlyOverVisibleToolbar() throws {
+        _ = NSApplication.shared
+        let preferences = ViewerPreferences.shared
+        let original = ViewerOverlayPreference.toolbarMode()
+        preferences.setToolbarMode(.always)
+        defer {
+            preferences.setToolbarMode(original)
+            NSCursor.arrow.set()
+        }
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Images/picsee_icon.png")
+        let model = ImageViewerViewModel(loadingMode: .immediate, imageURL: url)
+        let host = NSHostingView(rootView: ImageViewerView(viewModel: model, updateChecker: nil,
+            onTitleBarVisibilityChanged: { _ in }, onFixedWindowChanged: { _ in }, onRequestDeletion: {}))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 800, height: 600),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        func findCanvas(_ view: NSView) -> CanvasNSView? {
+            if let canvas = view as? CanvasNSView { return canvas }
+            return view.subviews.lazy.compactMap { findCanvas($0) }.first
+        }
+        let canvas = try XCTUnwrap(findCanvas(host))
+        canvas.motionPreference = { false }
+
+        func cursor(_ point: CGPoint, update: Bool = false) throws -> NSCursor {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 0, pressure: 0))
+            if update { canvas.cursorUpdate(with: event) } else { canvas.mouseMoved(with: event) }
+            return NSCursor.current
+        }
+
+        let button = CGPoint(x: host.bounds.midX - ViewerToolbarMetrics.viewerWidth / 2
+            + ViewerToolbarMetrics.viewerHorizontalPadding + ViewerToolbarMetrics.viewerButtonSize / 2
+            + 3 * (ViewerToolbarMetrics.viewerButtonSize + ViewerToolbarMetrics.viewerSpacing), y: 34)
+        for scale in [1.0, 1.25, 1.0, 1.25] {
+            model.zoomScale = scale
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            XCTAssertEqual(try cursor(button), .arrow)
+        }
+        XCTAssertEqual(try cursor(button, update: true), .arrow)
+        XCTAssertEqual(try cursor(CGPoint(x: button.x + 19, y: button.y)), .arrow)
+        XCTAssertEqual(try cursor(CGPoint(x: button.x, y: 72)), .openHand)
+        XCTAssertEqual(try cursor(CGPoint(x: button.x, y: 5)), .openHand)
+        let margin = host.bounds.midX - ViewerToolbarMetrics.viewerWidth / 2 - 6
+        XCTAssertEqual(try cursor(CGPoint(x: margin, y: button.y)), .openHand)
+        window.setContentSize(CGSize(width: 360, height: 400))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        let narrowButton = CGPoint(x: 320, y: 34)
+        XCTAssertEqual(try cursor(narrowButton), .arrow)
+        preferences.setToolbarMode(.hidden)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertEqual(try cursor(narrowButton), .openHand)
+    }
+
     func testToolbarZoomRemainsVisibleThroughSwiftUIUpdates() throws {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Tests/Fixtures/ocr-test.png")

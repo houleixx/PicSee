@@ -21,6 +21,7 @@ struct ImageViewerView: View {
     @State private var fixedWindowEnabled = WindowFramePreference.isFixedEnabled()
     @State private var navigationPointerX: CGFloat?
     @State private var toolbarPointerY: CGFloat?
+    @State private var toolbarFrame: CGRect = .zero
     @State private var viewerHeight: CGFloat = 1
     @State private var revealsAvailableNavigationDirections = true
     @State private var hasPresentedNavigationDiscovery = false
@@ -51,6 +52,11 @@ struct ImageViewerView: View {
 
     private var toolbarEffectivelyVisible: Bool {
         toolbarMode.isVisible(isFullScreen: isFullScreen, pointerY: toolbarPointerY, viewerHeight: viewerHeight)
+    }
+
+    private var visibleToolbarFrame: CGRect {
+        let visible = viewModel.slideshow.isActive ? slideshowChromeVisible : toolbarEffectivelyVisible
+        return visible && screenshotDocument == nil ? toolbarFrame : .zero
     }
 
     private var sourceFileURL: URL? {
@@ -101,6 +107,7 @@ struct ImageViewerView: View {
                     titleBarVisible: titleBarVisible,
                     fileInfoVisible: fileInfoVisible,
                     toolbarMode: toolbarMode,
+                    visibleToolbarFrame: visibleToolbarFrame,
                     imageParametersVisible: imageParametersVisible,
                     onTitleBarVisibilityChanged: { visible in
                         titleBarVisible = visible
@@ -183,6 +190,12 @@ struct ImageViewerView: View {
                         ZStack {
                             if screenshotDocument == nil {
                                 viewerControls
+                                    .onGeometryChange(for: CGRect.self) { proxy in
+                                        proxy.frame(in: .named("viewerCanvas"))
+                                    } action: { frame in
+                                        toolbarFrame = frame
+                                    }
+                                    .padding(.horizontal, 12)
                                     .transition(.opacity)
                             }
                         }
@@ -196,6 +209,7 @@ struct ImageViewerView: View {
                             .offset(y: ImageParametersPanelLayout.verticalOffset(viewerHeight: viewerHeight))
                     }
                 }
+                .coordinateSpace(name: "viewerCanvas")
                 .onContinuousHover(coordinateSpace: .local) { phase in
                     switch phase {
                     case .active(let location):
@@ -695,7 +709,6 @@ struct ImageToolBar: View {
         .padding(.vertical, ViewerToolbarMetrics.viewerVerticalPadding)
         .frame(maxWidth: ViewerToolbarMetrics.viewerWidth)
         .background(ViewerSurface(.toolbar))
-        .padding(.horizontal, 12)
     }
 
     private func toolbarButton(_ symbol: ViewerToolbarIcon.Symbol, label: String, action: @escaping () -> Void) -> some View {
@@ -951,11 +964,6 @@ struct ClipboardSaveNotice: View {
         .padding(.leading, 12)
         .padding(.trailing, 4)
         .padding(.vertical, 6)
-        .background {
-            let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-            shape.fill(isDark ? Color(white: 0.09) : .white)
-                .overlay(shape.strokeBorder(isDark ? Color.white.opacity(0.45) : .black.opacity(0.18)))
-                .shadow(color: .black.opacity(isDark ? 0.5 : 0.16), radius: 8, y: 3)
-        }
+        .background(ViewerSurface(.notice))
     }
 }

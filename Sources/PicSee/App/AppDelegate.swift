@@ -116,6 +116,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        let pid = event?.attributeDescriptor(forKeyword: AEKeyword(keySenderPIDAttr))?.int32Value
+        let source = pid.flatMap { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }
+        // Command-line launchers may have a sender PID but no bundle identifier.
+        let fromDock = source == "com.apple.dock" || (pid == nil && sender.activationPolicy() == .regular)
+        return handleReopen(sender, fromDock: fromDock)
+    }
+
+    func handleReopen(_ sender: NSApplication, fromDock: Bool) -> Bool {
+        if !fromDock {
+            if sender.isHidden { sender.unhide(nil) }
+            if let window = settingsWindowController?.window, window.isMiniaturized || window.isVisible {
+                if window.isMiniaturized { window.deminiaturize(nil) }
+                window.makeKeyAndOrderFront(nil)
+                sender.activate(ignoringOtherApps: true)
+            } else {
+                showSettings(page: .general)
+            }
+            return false
+        }
         guard sender.activationPolicy() == .regular else { return true }
         if sender.isHidden { sender.unhide(nil) }
         // AppKit counts minimized windows as visible in the delegate argument.

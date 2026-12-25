@@ -42,7 +42,6 @@ struct SlideshowControls: View {
         .padding(.horizontal, 7)
         .padding(.vertical, ViewerToolbarMetrics.viewerVerticalPadding)
         .background(ViewerSurface(.toolbar))
-        .padding(.horizontal, 12)
     }
 
     private var intervalMenu: some View {

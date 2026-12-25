@@ -5,7 +5,7 @@ import AppKit
 final class DefaultImageAppSettingsViewController: NSViewController {
     private static let formatRowHeight: CGFloat = 34
     private static let formatColumnCount = 3
-    private static let formatColumnWidth: CGFloat = 154
+    private static let formatColumnWidth: CGFloat = 147
     private static let optionLeadingInset: CGFloat = 15
     private static let selectionDefaultsKey = "PicSee.DefaultImageAppSelectedFormats"
 
@@ -271,6 +271,7 @@ final class DefaultImageAppSettingsViewController: NSViewController {
         notes.spacing = 4
         row.addArrangedSubview(applyButton)
         row.addArrangedSubview(notes)
+        row.setCustomSpacing(0, after: notes)
         row.addArrangedSubview(flexibleSpacer())
         return row
     }

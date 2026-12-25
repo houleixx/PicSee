@@ -2,12 +2,9 @@ import SwiftUI
 
 struct DeletionNoticeView: View {
     @ObservedObject private var language = LanguageSettings.shared
-    @Environment(\.colorScheme) private var colorScheme
     let canUndo: Bool
     let onUndo: () -> Void
     let onClose: () -> Void
-
-    private var isDark: Bool { colorScheme == .dark }
 
     var body: some View {
         HStack(spacing: 9) {
@@ -32,14 +29,7 @@ struct DeletionNoticeView: View {
         .padding(.leading, 12)
         .padding(.trailing, 36)
         .padding(.vertical, 8)
-        .background {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(isDark ? Color(white: 0.16) : .white)
-                .overlay {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(isDark ? Color.white.opacity(0.20) : Color.black.opacity(0.12), lineWidth: 1)
-                }
-        }
+        .background(ViewerSurface(.notice))
         .overlay(alignment: .trailing) {
             Button(action: onClose) {
                 Image(systemName: "xmark")
@@ -53,7 +43,6 @@ struct DeletionNoticeView: View {
             .accessibilityLabel(L10n.text("关闭提示"))
             .padding(2)
         }
-        .shadow(color: .black.opacity(isDark ? 0.30 : 0.16), radius: 8, y: 3)
     }
 }
 

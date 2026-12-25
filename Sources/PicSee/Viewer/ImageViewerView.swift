@@ -863,7 +863,7 @@ struct UpdatePromptView: View {
             }
             .font(.system(size: 12, weight: .medium))
             .padding(.horizontal, 10)
-            .padding(.vertical, 7)
+            .padding(.vertical, ViewerToolbarMetrics.viewerVerticalPadding)
             .background(ViewerSurface(.notice))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(L10n.text("正在检查更新…"))
@@ -920,7 +920,7 @@ struct UpdatePromptView: View {
         }
         .font(.system(size: 12))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, updateChecker.status == .failed ? 10 : 12)
+        .padding(.vertical, 10)
         .padding(.horizontal, updateChecker.status == .failed ? 12 : 10)
         .frame(width: detailWidth)
         .background(ViewerSurface(.notice))

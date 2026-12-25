@@ -7,7 +7,7 @@ enum ViewerToolbarMetrics {
     static let strokeWidth: CGFloat = 2
     static let slideshowButtonWidth: CGFloat = 34
     static let viewerButtonSize: CGFloat = 30
-    static let viewerVerticalPadding: CGFloat = 7
+    static let viewerVerticalPadding: CGFloat = 5
     static let viewerSpacing: CGFloat = 8
     static let editorSpacing: CGFloat = 4
     static let editorGroupSpacing: CGFloat = 6

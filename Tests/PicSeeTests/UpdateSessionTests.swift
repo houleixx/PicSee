@@ -7,7 +7,7 @@ import XCTest
 final class UpdateSessionTests: XCTestCase {
     func testAutoHiddenToolbarReservesItsFullSizeForUpdateCard() {
         _ = NSApplication.shared
-        let size = CGSize(width: 320, height: 38)
+        let size = CGSize(width: 320, height: 40)
         func measuredSize(_ mode: ToolbarMode, pointerY: CGFloat) -> CGSize {
             let visible = mode.isVisible(isFullScreen: false, pointerY: pointerY, viewerHeight: 220)
             return NSHostingView(rootView: ZStack {
@@ -45,12 +45,12 @@ final class UpdateSessionTests: XCTestCase {
                     .onGeometryChange(for: CGRect.self) {
                         $0.frame(in: .named("viewer"))
                     } action: { frame in
-                        XCTAssertEqual(frame.maxY, height - 38 - 24, accuracy: 1)
+                        XCTAssertEqual(frame.maxY, height - 40 - 24, accuracy: 1)
                         XCTAssertGreaterThanOrEqual(frame.minY, 0)
                         measured.fulfill()
                     }
             }
-            Color.clear.frame(width: width, height: 38)
+            Color.clear.frame(width: width, height: 40)
         }
         .frame(width: width, height: height)
         .coordinateSpace(name: "viewer"))
@@ -167,7 +167,7 @@ final class UpdateSessionTests: XCTestCase {
         let aboveToolbar = expectation(description: "Card above toolbar")
         let height: CGFloat = 360
         let inset: CGFloat = 12
-        let toolbarHeight: CGFloat = 32
+        let toolbarHeight = ViewerToolbarMetrics.viewerButtonSize + 2 * ViewerToolbarMetrics.viewerVerticalPadding
         let wide = NSSize(width: 900, height: height)
         let narrow = NSSize(width: 650, height: height)
         let host = NSHostingView(rootView: ViewerBottomControlsLayout(inset: inset) {
@@ -182,7 +182,7 @@ final class UpdateSessionTests: XCTestCase {
                         aboveToolbar.fulfill()
                     }
                 }
-            Color.clear.frame(width: 250, height: toolbarHeight)
+            Color.clear.frame(width: ViewerToolbarMetrics.viewerWidth, height: toolbarHeight)
         }
         .coordinateSpace(name: "viewer"))
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: wide),

@@ -109,7 +109,8 @@ final class ScreenshotSizeFieldLayoutTests: XCTestCase {
     private func inkBounds(_ field: NSTextField, in host: NSView) throws -> CGRect {
         let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
         host.cacheDisplay(in: host.bounds, to: bitmap)
-        let rect = field.convert(field.bounds, to: host).insetBy(dx: 2, dy: 0)
+        // On a solid toolbar the well's rounded corners can cross the ink threshold.
+        let rect = field.convert(field.bounds, to: host).insetBy(dx: 4, dy: 0)
         let sx = CGFloat(bitmap.pixelsWide) / host.bounds.width
         let sy = CGFloat(bitmap.pixelsHigh) / host.bounds.height
         var points: [CGPoint] = []

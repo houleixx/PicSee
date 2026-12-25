@@ -72,7 +72,7 @@
 "部分格式设置失败" = "Some Formats Couldn’t Be Set";
 "\n\n可在 Finder 的“显示简介”→“打开方式”中选择所需应用，并点“全部更改…”。" = "\n\nIn Finder, choose the app in Get Info → Open with, then click Change All…";
 "好" = "OK";
-"其他格式可在 Finder 的“显示简介”→“打开方式”中选择 PicSee，并点“全部更改…”。" = "For other formats, choose Get Info → Open with → PicSee in Finder, then click Change All…";
+"其他格式可在 Finder 的“显示简介”→“打开方式”中选择 PicSee，并点“全部更改…”。" = "For other formats, choose Get Info → Open with\n→ PicSee in Finder, then click Change All…";
 "默认打开方式设置完成" = "Default app settings applied";
 "已完成 %1$@ 种，%2$@ 种失败。" = "Formats completed: %1$@. Failed: %2$@.";
 "无法读取当前应用的 Bundle ID。" = "Couldn’t read this app’s bundle ID.";

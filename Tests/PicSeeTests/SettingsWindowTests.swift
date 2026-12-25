@@ -304,6 +304,7 @@ final class SettingsWindowTests: XCTestCase {
             let screen = try XCTUnwrap(window.screen)
             try await Task.sleep(for: .milliseconds(250))
             window.contentView?.layoutSubtreeIfNeeded()
+            XCTAssertEqual(window.contentView?.bounds.size, NSSize(width: 740, height: 532), page.rawValue)
             XCTAssertEqual(window.frame.midX, screen.visibleFrame.midX, accuracy: 1, "\(page) after layout")
             XCTAssertEqual(window.frame.midY, screen.visibleFrame.midY, accuracy: 1, "\(page) after layout")
             window.setFrameOrigin(NSPoint(x: screen.visibleFrame.minX + 12, y: screen.visibleFrame.minY + 12))

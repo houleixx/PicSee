@@ -70,7 +70,7 @@ final class SettingsNavigation: ObservableObject {
 
 @MainActor
 final class SettingsWindowController: NSWindowController {
-    static let contentSize = NSSize(width: 768, height: 532)
+    static let contentSize = NSSize(width: 740, height: 532)
     let navigation = SettingsNavigation()
     private let preferences: ViewerPreferences
     private var pinningController: WindowPinningController?
@@ -236,7 +236,7 @@ private struct SettingsSidebar: View {
         }
         .padding(.horizontal, 12)
         .padding(.top, 50)
-        .frame(width: 184)
+        .frame(width: 177)
     }
 }
 

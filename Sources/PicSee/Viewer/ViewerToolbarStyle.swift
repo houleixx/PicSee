@@ -165,7 +165,7 @@ struct ViewerSurface: View {
 
     let kind: Kind
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
 
     init(_ kind: Kind) {
         self.kind = kind
@@ -181,21 +181,23 @@ struct ViewerSurface: View {
 
     private func surface(_ shape: some InsettableShape) -> some View {
         let dark = colorScheme == .dark
-        let base = dark ? Color(red: 40 / 255, green: 42 / 255, blue: 47 / 255)
-                        : Color(red: 249 / 255, green: 250 / 255, blue: 252 / 255)
-        let edge = dark ? Color.white.opacity(0.25) : Color.black.opacity(0.20)
+        let base = dark ? Color(red: 0.27, green: 0.275, blue: 0.29)
+                        : Color(red: 0.93, green: 0.935, blue: 0.945)
 
-        return shape.fill(.regularMaterial)
-            .shadow(color: .black.opacity(dark ? 0.20 : 0.13), radius: 7, y: 4)
-            .overlay(shape.fill(base.opacity(reduceTransparency ? 1 : (dark ? 0.93 : 0.91))))
-            .overlay(shape.strokeBorder(edge, lineWidth: 1))
+        return shape.fill(base)
+            .overlay {
+                if contrast == .increased {
+                    shape.strokeBorder(.primary.opacity(0.4), lineWidth: 1)
+                }
+            }
+            .shadow(color: .black.opacity(0.12), radius: 5, y: 1)
             .allowsHitTesting(false)
     }
 }
 
 struct ViewerToolbarDivider: View {
     var body: some View {
-        Rectangle().fill(Color.primary.opacity(0.22)).frame(width: 1, height: 18)
+        Rectangle().fill(Color.primary.opacity(0.15)).frame(width: 1, height: 18)
             .accessibilityHidden(true)
     }
 }
@@ -204,29 +206,18 @@ struct ViewerToolbarButtonStyle: ButtonStyle {
     var selected = false
     var tint: Color?
     var cornerRadius: CGFloat = 8
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.isEnabled) private var isEnabled
     @State private var hovered = false
-
-    private var selectedTint: Color {
-        colorScheme == .dark ? Color(red: 156 / 255, green: 211 / 255, blue: 1)
-                             : Color(red: 0, green: 95 / 255, blue: 198 / 255)
-    }
-
-    private var selectedBackground: Color {
-        colorScheme == .dark ? Color(red: 18 / 255, green: 70 / 255, blue: 116 / 255)
-                             : Color(red: 214 / 255, green: 233 / 255, blue: 1)
-    }
 
     func makeBody(configuration: Configuration) -> some View {
         let pressed = isEnabled && configuration.isPressed
         let hovering = isEnabled && hovered
         let fill = selected
-            ? selectedBackground.opacity(pressed ? 0.72 : (hovering ? 0.86 : 1))
+            ? Color.accentColor.opacity(pressed ? 0.28 : (hovering ? 0.23 : 0.18))
             : Color.primary.opacity(pressed ? 0.14 : (hovering ? 0.10 : 0))
 
         configuration.label
-            .foregroundStyle(selected ? selectedTint : (tint ?? .primary))
+            .foregroundStyle(selected ? Color.accentColor : (tint ?? .primary))
             .background(fill, in: RoundedRectangle(cornerRadius: cornerRadius))
             .contentShape(Rectangle())
             .opacity(isEnabled ? 1 : 0.3)

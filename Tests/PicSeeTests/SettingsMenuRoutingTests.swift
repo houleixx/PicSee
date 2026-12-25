@@ -11,6 +11,26 @@ final class SettingsMenuRoutingTests: XCTestCase {
         }
     }
 
+    func testFinderReopenShowsSettingsAndPreservesOpenPageAndPosition() throws {
+        let app = NSApplication.shared
+        let controller = SettingsWindowController(
+            preferences: .shared, updateChecker: nil,
+            defaultAppHandler: ReadOnlyDefaultAppHandler(), captureFixedWindowFrame: {}
+        )
+        let delegate = AppDelegate(settingsWindowController: controller)
+        let window = try XCTUnwrap(controller.window)
+        defer { window.orderOut(nil) }
+        XCTAssertFalse(delegate.handleReopen(app, fromDock: false))
+        XCTAssertTrue(window.isVisible)
+        XCTAssertEqual(controller.navigation.page, .general)
+        controller.navigation.page = .browsing
+        window.setFrameOrigin(NSPoint(x: 50, y: 80))
+        let frame = window.frame
+        XCTAssertFalse(delegate.handleReopen(app, fromDock: false))
+        XCTAssertEqual(controller.navigation.page, .browsing)
+        XCTAssertEqual(window.frame, frame)
+    }
+
     func testFirstDirectLaunchIsIndependentOfFileOpensAndPreferenceResets() throws {
         _ = NSApplication.shared
         let suite = "PicSee.DirectLaunch.\(UUID().uuidString)"

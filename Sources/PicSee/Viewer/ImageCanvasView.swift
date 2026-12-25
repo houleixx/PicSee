@@ -31,6 +31,7 @@ struct ImageCanvasView: NSViewRepresentable {
     let titleBarVisible: Bool
     let fileInfoVisible: Bool
     let toolbarMode: ToolbarMode
+    let visibleToolbarFrame: CGRect
     let imageParametersVisible: Bool
     let onTitleBarVisibilityChanged: (Bool) -> Void
     let onFileInfoVisibilityChanged: (Bool) -> Void
@@ -56,6 +57,7 @@ struct ImageCanvasView: NSViewRepresentable {
         view.titleBarVisible = titleBarVisible
         view.fileInfoVisible = fileInfoVisible
         view.toolbarMode = toolbarMode
+        view.visibleToolbarFrame = visibleToolbarFrame
         view.imageParametersVisible = imageParametersVisible
         view.fixedWindowEnabled = fixedWindowEnabled
         view.rotationDegrees = rotationDegrees
@@ -109,6 +111,7 @@ struct ImageCanvasView: NSViewRepresentable {
         nsView.titleBarVisible = titleBarVisible
         nsView.fileInfoVisible = fileInfoVisible
         nsView.toolbarMode = toolbarMode
+        nsView.visibleToolbarFrame = visibleToolbarFrame
         nsView.imageParametersVisible = imageParametersVisible
         nsView.fixedWindowEnabled = fixedWindowEnabled
         nsView.onTitleBarVisibilityChanged = onTitleBarVisibilityChanged
@@ -996,6 +999,17 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
     }
     var fileInfoVisible: Bool
     var toolbarMode: ToolbarMode
+    // SwiftUI draws the floating controls above the canvas, outside its AppKit hit-test tree.
+    var visibleToolbarFrame: CGRect = .zero {
+        didSet {
+            // Auto-hide can reveal the toolbar after the last mouse-moved event.
+            guard oldValue != visibleToolbarFrame, !visibleToolbarFrame.isEmpty,
+                  let window, window.isKeyWindow, NSEvent.pressedMouseButtons == 0 else { return }
+            if isOverToolbar(convert(window.mouseLocationOutsideOfEventStream, from: nil)) {
+                NSCursor.arrow.set()
+            }
+        }
+    }
     var imageParametersVisible: Bool
     var fixedWindowEnabled: Bool {
         didSet {
@@ -3305,9 +3319,14 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         }
     }
 
+    private func isOverToolbar(_ point: CGPoint) -> Bool {
+        let y = isFlipped ? point.y - bounds.minY : bounds.maxY - point.y
+        return visibleToolbarFrame.contains(CGPoint(x: point.x - bounds.minX, y: y))
+    }
+
     private func cursorForPoint(_ point: CGPoint) -> NSCursor {
         if isLongPressMovingWindow { return Self.windowMoveCursor }
-        if interactiveControlHit(at: point) != nil { return .arrow }
+        if isOverToolbar(point) || interactiveControlHit(at: point) != nil { return .arrow }
         let geometry = currentGeometry()
         if resizeAnchor(at: point) != nil {
             return .resizeLeftRight

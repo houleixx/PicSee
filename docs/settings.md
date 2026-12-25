@@ -9,7 +9,7 @@
 ## 通用
 
 <p align="center">
-  <img src="../Images/preview-settings.png" alt="PicSee 通用设置，包含语言、Dock 图标、删除确认、文件保存和恢复默认设置" width="700">
+  <img src="https://picsee.pages.dev/github-images/preview-settings.png" alt="PicSee 通用设置，包含语言、Dock 图标、删除确认、文件保存和恢复默认设置" width="700">
 </p>
 
 “设置 → 通用 → 语言”可选择“跟随系统”“简体中文”或“English”，切换立即生效、无需重启，并同步到其他 PicSee 进程。切换保留当前图片、缩放、旋转和截图编辑状态。菜单、应用弹窗、导出选项和工具提示均支持中英文；macOS 自身管理的文件面板导航及权限提示遵循系统语言设置。
@@ -73,7 +73,7 @@
 “打开方式”页可选择图片格式后点击“设为默认”；应用时，勾选的格式改用 PicSee，本次取消勾选且默认用 PicSee 的格式改用“预览”。
 
 <p align="center">
-  <img src="../Images/preview-default.png" alt="PicSee 设置默认图片打开方式窗口" width="700">
+  <img src="https://picsee.pages.dev/github-images/preview-default.png" alt="PicSee 设置默认图片打开方式窗口" width="700">
 </p>
 
 ### 支持的图片格式

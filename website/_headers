@@ -30,5 +30,9 @@
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
+# README screenshots keep stable URLs and can be replaced without a long browser cache.
+/github-images/*
+  Cache-Control: public, max-age=0, must-revalidate
+
 /README.md
   X-Robots-Tag: noindex

@@ -5,7 +5,7 @@ PicSee 是一个面向 macOS 的轻量级图片查看器，主打“Finder 双�
 **[下载 PicSee（DMG）](https://picsee.pages.dev/download/PicSee.dmg)** · macOS 14 及以上 · [官网](https://picsee.pages.dev/) · [更新日志](CHANGELOG.md) · [历史版本](https://github.com/houleixx/PicSee/releases)
 
 <p align="left">
-  <img src="Images/preview.png" alt="PicSee 看图窗口和底部工具栏" width="800">
+  <img src="https://picsee.pages.dev/github-images/preview.png" alt="PicSee 看图窗口和底部工具栏" width="800">
 </p>
 
 ### 核心功能
@@ -23,7 +23,7 @@ PicSee 是一个面向 macOS 的轻量级图片查看器，主打“Finder 双�
 按 `⌘⇧A` 框选区域，或输入精确的像素宽高。添加箭头、文字或马赛克后，直接复制或另存为 PNG，原图保持不变。
 
 <p align="left">
-  <img src="Images/preview-edit.png" alt="PicSee 裁剪选区和标注工具栏" width="800">
+  <img src="https://picsee.pages.dev/github-images/preview-edit.png" alt="PicSee 裁剪选区和标注工具栏" width="800">
 </p>
 
 ### 快速上手
@@ -39,7 +39,7 @@ PicSee 是一个面向 macOS 的轻量级图片查看器，主打“Finder 双�
 看图时按 `⌘,` 打开「通用」，可以开启删除前确认，或选择是否记住上次保存的位置和格式。
 
 <p align="left">
-  <img src="Images/preview-settings.png" alt="PicSee 通用设置，包含语言、Dock 图标、删除确认和文件保存" width="800">
+  <img src="https://picsee.pages.dev/github-images/preview-settings.png" alt="PicSee 通用设置，包含语言、Dock 图标、删除确认和文件保存" width="800">
 </p>
 
 <details>
@@ -48,7 +48,7 @@ PicSee 是一个面向 macOS 的轻量级图片查看器，主打“Finder 双�
 首次直接启动 PicSee 会进入「打开方式」，之后可从设置侧栏进入。勾选图片格式后点击「设为默认」。本次取消勾选且原由 PicSee 打开的格式会改用「预览」。
 
 <p align="left">
-  <img src="Images/preview-default.png" alt="选择默认使用 PicSee 打开的图片格式" width="800">
+  <img src="https://picsee.pages.dev/github-images/preview-default.png" alt="选择默认使用 PicSee 打开的图片格式" width="800">
 </p>
 
 </details>

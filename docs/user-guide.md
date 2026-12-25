@@ -11,7 +11,7 @@
 PicSee 提供简洁的无边框看图界面，可直接查看图片信息，并通过底部工具栏完成适合窗口、原始尺寸、缩放、旋转、复制，以及图片裁剪与标注等操作。
 
 <p align="center">
-  <img src="../Images/preview.png" alt="PicSee 实际图片查看界面，底部工具栏包含旋转、复制、置顶图钉、播放幻灯片和截图按钮" width="800">
+  <img src="https://picsee.pages.dev/github-images/preview.png" alt="PicSee 实际图片查看界面，底部工具栏包含旋转、复制、置顶图钉、播放幻灯片和截图按钮" width="800">
 </p>
 
 - 拖动顶部标题区域：移动窗口
@@ -82,7 +82,7 @@ PicSee 提供简洁的无边框看图界面，可直接查看图片信息，并�
 ### 幻灯片播放
 
 <p align="left">
-  <img src="../Images/preview-slideshow.png" alt="幻灯片播放中的暂停、切图、播放间隔、循环、全屏与退出按钮" width="800">
+  <img src="https://picsee.pages.dev/github-images/preview-slideshow.png" alt="幻灯片播放中的暂停、切图、播放间隔、循环、全屏与退出按钮" width="800">
 </p>
 
 点击底部工具栏的播放按钮，或右键选择「播放幻灯片」，从当前图片开始自动播放当前文件夹。沿用当前 Finder 排序，不包含子文件夹，也不会强制进入全屏。排序尚未准备好时先等待，准备好后当前图片仍会展示一个完整间隔。
@@ -141,7 +141,7 @@ PicSee 提供简洁的无边框看图界面，可直接查看图片信息，并�
 点击底部工具栏右侧的截图按钮，或在看图窗口按 `⌘⇧A`，即可直接在当前图片窗口裁剪和标注。工具栏隐藏时快捷键仍有效；截图编辑过程中重复触发不会清空已有内容。
 
 <p align="center">
-  <img src="../Images/preview-edit.png" alt="PicSee 图片截图与标注界面，显示裁剪选区、标注工具栏和可编辑的宽高尺寸" width="700">
+  <img src="https://picsee.pages.dev/github-images/preview-edit.png" alt="PicSee 图片截图与标注界面，显示裁剪选区、标注工具栏和可编辑的宽高尺寸" width="700">
 </p>
 
 **裁剪选区**

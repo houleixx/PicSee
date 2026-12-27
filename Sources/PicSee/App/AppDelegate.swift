@@ -17,7 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var activeViewer: WindowManager? {
         let managers = viewerManagers
         for window in [NSApp.keyWindow, NSApp.mainWindow].compactMap({ $0 }) + NSApp.orderedWindows {
-            if let manager = managers.first(where: { $0.currentWindow === window }) {
+            if let manager = managers.first(where: { $0.ownsWindow(window) }) {
                 return manager
             }
         }

@@ -187,6 +187,7 @@ final class WindowManager {
     private var updateViewerRestoreURL: URL?
     private(set) var currentWindow: NSWindow?
     private(set) var currentViewModel: ImageViewerViewModel?
+    private(set) var folderOverview: FolderOverviewWindowController?
     private var pendingOpenURL: URL?
     private var isConfirmingReplacement = false
     private var sheetObserver: AnyCancellable?
@@ -251,6 +252,23 @@ final class WindowManager {
                 guard let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
                 self?.authorizationFocusRecovery.applicationActivated(bundleIdentifier: application.bundleIdentifier)
             }
+    }
+
+    func ownsWindow(_ window: NSWindow) -> Bool {
+        currentWindow === window || folderOverview?.window === window
+    }
+
+    func showFolderOverview() {
+        guard let model = currentViewModel, model.canShowFolderOverview,
+              let viewer = currentWindow, viewer.attachedSheet == nil else { return }
+        if let folderOverview {
+            folderOverview.show()
+            return
+        }
+        let overview = FolderOverviewWindowController(model: model, viewer: viewer)
+        overview.onClose = { [weak self] in self?.folderOverview = nil }
+        folderOverview = overview
+        overview.show()
     }
 
     var hasOpenViewer: Bool {
@@ -437,7 +455,8 @@ final class WindowManager {
                 viewModel.slideshow.beginFullScreenTransition()
                 window.toggleFullScreen(nil)
             },
-            onCloseViewer: { [weak window] in window?.close() }
+            onCloseViewer: { [weak window] in window?.close() },
+            onShowFolderOverview: { [weak self] in self?.showFolderOverview() }
         )
         let hostingController = NSHostingController(rootView: rootView)
 
@@ -631,6 +650,8 @@ final class WindowManager {
                 self.automaticSizingPausedByUser = true
             },
             onClose: { [weak self, weak window, weak viewModel] in
+                self?.folderOverview?.dismiss(restoreViewerFocus: false)
+                self?.folderOverview = nil
                 viewModel?.slideshow.stop()
                 if let self, let window {
                     self.saveWindowFrame(window)

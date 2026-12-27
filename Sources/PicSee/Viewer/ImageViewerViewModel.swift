@@ -385,17 +385,17 @@ final class ImageViewerViewModel: ObservableObject {
     }
 
     /// The overview shares the viewer's Finder-ordered snapshot, not a second directory scan.
-    var folderOverviewURLs: [URL] {
-        guard currentURL.isFileURL, !isFolderEmpty else { return [] }
-        let folder = currentURL.deletingLastPathComponent()
-        return (navigator?.images ?? []).filter {
-            $0.deletingLastPathComponent() == folder && FolderImageNavigator.isSupportedImage($0)
-        }
+    var folderOverview: FolderImageNavigator.Overview? {
+        guard currentURL.isFileURL, !isFolderEmpty else { return nil }
+        return navigator?.overview(in: currentURL.deletingLastPathComponent())
     }
+
+    var folderOverviewURLs: [URL] { folderOverview?.urls ?? [] }
 
     var canShowFolderOverview: Bool {
         currentURL.isFileURL && !isFolderEmpty && isNavigationOrderReady
-            && !isScreenshotEditing && !folderOverviewURLs.isEmpty
+            && !isScreenshotEditing && navigator != nil
+            && (FolderImageNavigator.isSupportedImage(currentURL) || !folderOverviewURLs.isEmpty)
     }
 
     /// Selecting an image in the overview retains the navigation snapshot and session.

@@ -3,7 +3,29 @@ import Foundation
 final class FolderImageNavigator {
     static let supportedExtensions = Set(ImageFormatCatalog.formats.flatMap(\.suffixes))
 
-    private(set) var images: [URL]
+    private(set) var images: [URL] {
+        didSet { cachedOverview = nil }
+    }
+
+    struct Overview {
+        let folder: URL
+        var urls: [URL] = []
+        var indices: [URL: Int] = [:]
+    }
+
+    private var cachedOverview: Overview?
+
+    func overview(in folder: URL) -> Overview {
+        if let cachedOverview, cachedOverview.folder == folder { return cachedOverview }
+        var result = Overview(folder: folder)
+        for url in images where Self.isSupportedImage(url) && url.deletingLastPathComponent() == folder {
+            result.indices[url] = result.urls.count
+            result.urls.append(url)
+        }
+        cachedOverview = result
+        return result
+    }
+
     private(set) var currentIndex: Int
     private let fileManager: FileManager
 

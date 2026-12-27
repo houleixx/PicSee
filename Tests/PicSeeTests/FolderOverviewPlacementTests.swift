@@ -76,6 +76,16 @@ final class FolderOverviewPlacementTests: XCTestCase {
         }
     }
 
+    func testSavedSizeTakesPriorityOverFittingBesideViewer() {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let viewer = CGRect(x: 0, y: 0, width: 950, height: 900)
+        let saved = CGRect(x: 600, y: 100, width: 750, height: 650)
+        let result = FolderOverviewPlacement.frame(viewer: viewer, visibleFrames: [screen], saved: saved)
+        XCTAssertEqual(result.size, saved.size)
+        XCTAssertTrue(screen.contains(result))
+        XCTAssertEqual(result.maxX, screen.maxX)
+    }
+
     func testUnavoidableOverlapChoosesLeastObstructingCornerWithoutResizingViewer() {
         let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
         let viewer = CGRect(x: 0, y: 0, width: 1300, height: 900)

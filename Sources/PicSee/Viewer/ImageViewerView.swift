@@ -13,6 +13,7 @@ struct ImageViewerView: View {
     let onRequestDeletion: () -> Void
     var onToggleFullScreen: () -> Void = {}
     var onCloseViewer: () -> Void = {}
+    var onShowFolderOverview: () -> Void = {}
     @State private var titleBarVisible = ViewerTitleBarPreference.isVisible()
     @State private var closeButtonOnLeft = ViewerCloseButtonPreference.isOnLeft()
     @State private var fileInfoVisible = ViewerOverlayPreference.isFileInfoVisible()
@@ -493,7 +494,9 @@ struct ImageViewerView: View {
                 onSlideshow: startSlideshowAction,
                 imageParametersVisible: imageParametersVisible,
                 onToggleImageParameters: { setImageParametersVisible(!imageParametersVisible) },
-                pinning: pinningController
+                pinning: pinningController,
+                canShowFolderOverview: viewModel.canShowFolderOverview,
+                onShowFolderOverview: onShowFolderOverview
             )
             .modifier(ViewerToolbarVisibility(mode: toolbarMode, isVisible: toolbarEffectivelyVisible))
         }
@@ -651,6 +654,8 @@ struct ImageToolBar: View {
     let imageParametersVisible: Bool
     let onToggleImageParameters: () -> Void
     @ObservedObject var pinning: WindowPinningController
+    var canShowFolderOverview = false
+    var onShowFolderOverview: () -> Void = {}
 
     var body: some View {
         HStack(spacing: ViewerToolbarMetrics.viewerSpacing) {
@@ -687,6 +692,9 @@ struct ImageToolBar: View {
                 toolbarButton(.play, label: L10n.text("播放幻灯片"), action: onSlideshow)
                     .help(L10n.text("播放当前文件夹中的图片"))
             }
+            toolbarButton(.overview, label: L10n.text("图片总览"), action: onShowFolderOverview)
+                .help(L10n.text("浏览当前文件夹中的图片"))
+                .disabled(!canShowFolderOverview)
             Button(action: onToggleImageParameters) {
                 Image(nsImage: PhosphorImages.image(named: "info"))
                     .resizable()

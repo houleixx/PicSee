@@ -14,7 +14,7 @@ enum ViewerToolbarMetrics {
     static let horizontalPadding: CGFloat = 8
     static let viewerHorizontalPadding: CGFloat = 12
     static let viewerDividerPadding: CGFloat = 2
-    static let viewerWidth = viewerButtonSize * 11 + viewerSpacing * 11 + 1
+    static let viewerWidth = viewerButtonSize * 12 + viewerSpacing * 12 + 1
         + viewerDividerPadding * 2 + viewerHorizontalPadding * 2
     static let editorWidth = viewerButtonSize * 15 + editorSpacing * 12
         + editorGroupSpacing * 4 + 2 + horizontalPadding * 2
@@ -27,7 +27,7 @@ struct ViewerToolbarIcon: View {
         case fit, actualSize, zoomOut, zoomIn, rotateLeft, rotateRight
         case copy, pin, crop, undo, redo, cancel, confirm
         case play, pause, previous, next, repeatImages, exitSlideshow
-        case enterFullScreen, exitFullScreen
+        case enterFullScreen, exitFullScreen, overview
     }
 
     let symbol: Symbol
@@ -88,6 +88,13 @@ struct ViewerToolbarIcon: View {
                 line([(15, 3), (21, 9), (16, 14), (16, 18), (14, 20),
                       (4, 10), (6, 8), (10, 8), (15, 3)])
                 line([(9, 15), (3, 21)])
+            case .overview:
+                for y in [3.5, 13.0] {
+                    for x in [3.5, 13.0] {
+                        path.addRoundedRect(in: CGRect(x: x, y: y, width: 7.5, height: 7.5),
+                                            cornerSize: CGSize(width: 1, height: 1))
+                    }
+                }
             case .crop:
                 line([(7.5, 3), (7.5, 16.5), (21, 16.5)])
                 line([(3, 7.5), (16.5, 7.5), (16.5, 21)])

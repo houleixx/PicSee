@@ -384,6 +384,56 @@ final class ImageViewerViewModel: ObservableObject {
         }
     }
 
+    /// The overview shares the viewer's Finder-ordered snapshot, not a second directory scan.
+    var folderOverviewURLs: [URL] {
+        guard currentURL.isFileURL, !isFolderEmpty else { return [] }
+        let folder = currentURL.deletingLastPathComponent()
+        return (navigator?.images ?? []).filter {
+            $0.deletingLastPathComponent() == folder && FolderImageNavigator.isSupportedImage($0)
+        }
+    }
+
+    var canShowFolderOverview: Bool {
+        currentURL.isFileURL && !isFolderEmpty && isNavigationOrderReady
+            && !isScreenshotEditing && !folderOverviewURLs.isEmpty
+    }
+
+    /// Selecting an image in the overview retains the navigation snapshot and session.
+    /// Repeated selections use the standard request revision to discard stale decodes.
+    func selectOverviewImage(_ url: URL) {
+        guard canShowFolderOverview, let navigator,
+              FolderImageNavigator.isSupportedImage(url),
+              url.deletingLastPathComponent() == currentURL.deletingLastPathComponent(),
+              let index = navigator.index(of: url) else { return }
+        slideshow.stop()
+        pendingNavigationDirections.removeAll()
+        navigationRevision += 1
+        if url == currentURL, image != nil {
+            imageLoadRevision += 1
+            imageLoadTask?.cancel()
+            imageLoadTask = nil
+            requested = nil
+            isImageLoading = false
+            slideshow.setReady(true)
+            return
+        }
+        if loadingMode == .background {
+            requestMedia(url, index: index) { model, loaded in
+                guard !model.isScreenshotEditing else { return }
+                if model.applyLoad(imageURL: url, loaded: loaded,
+                                   preservesCurrentImageOnFailure: true, navigationIndex: index) {
+                    model.fileOperationError = nil
+                } else {
+                    model.fileOperationMessage = { L10n.text("无法打开“%1$@”，当前图片已保留。", url.lastPathComponent) }
+                }
+            }
+        } else if load(imageURL: url, preservesCurrentImageOnFailure: true) {
+            fileOperationError = nil
+        } else {
+            fileOperationMessage = { L10n.text("无法打开“%1$@”，当前图片已保留。", url.lastPathComponent) }
+        }
+    }
+
     func navigateToPrevious() {
         guard isNavigationOrderReady else {
             pendingNavigationDirections.append(.previous)

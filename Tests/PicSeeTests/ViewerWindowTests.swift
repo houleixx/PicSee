@@ -4,6 +4,32 @@ import XCTest
 
 @MainActor
 final class ViewerWindowTests: XCTestCase {
+    func testFolderOverviewHasIndependentWindowAndClosesWithViewer() throws {
+        _ = NSApplication.shared
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Fixtures/ocr-test.png")
+        let manager = WindowManager(updateChecker: nil, finderOrderProvider: FilenameFolderOrderProvider(),
+                                    loadingMode: .immediate)
+        manager.openViewer(for: fixture, presentsWindow: false)
+        let viewer = try XCTUnwrap(manager.currentWindow)
+        defer { if manager.hasOpenViewer { viewer.close() } }
+        manager.showFolderOverview()
+        let overview = try XCTUnwrap(manager.folderOverview)
+        XCTAssertFalse(overview.window === viewer)
+        XCTAssertTrue(manager.ownsWindow(overview.window))
+        manager.showFolderOverview()
+        XCTAssertTrue(manager.folderOverview === overview)
+        overview.dismiss(restoreViewerFocus: false)
+        XCTAssertNil(manager.folderOverview)
+        XCTAssertTrue(manager.hasOpenViewer)
+        manager.showFolderOverview()
+        let reopened = try XCTUnwrap(manager.folderOverview)
+        viewer.close()
+        XCTAssertNil(manager.folderOverview)
+        XCTAssertFalse(reopened.window.isVisible)
+        XCTAssertFalse(manager.hasOpenViewer)
+    }
+
     func testClosedViewerReleasesWindowAndImageModel() async throws {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

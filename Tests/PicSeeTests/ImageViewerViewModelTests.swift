@@ -20,6 +20,63 @@ final class ImageViewerViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testOverviewUsesFinderOrderAndKeepsNavigationSession() async throws {
+        let first = try writePNG(named: "01.png", color: .red)
+        let second = try writePNG(named: "02.png", color: .blue)
+        let third = try writePNG(named: "03.png", color: .green)
+        let movie = temporaryDirectory.appendingPathComponent("04.mov").standardizedFileURL
+        try Data().write(to: movie)
+        let provider = StubFinderOrderProvider(orderedURLs: [third, movie, first, second])
+        let model = ImageViewerViewModel(imageURL: first, finderOrderProvider: provider)
+        try await waitUntil { model.canShowFolderOverview && model.image != nil }
+        XCTAssertEqual(model.folderOverviewURLs, [third, first, second])
+        let session = model.sessionID
+        model.selectOverviewImage(third)
+        try await waitUntil { model.currentURL == third && !model.isImageLoading }
+        XCTAssertEqual(model.sessionID, session)
+        XCTAssertEqual(model.nextURL, movie)
+        model.selectOverviewImage(first)
+        model.selectOverviewImage(second)
+        try await waitUntil { model.currentURL == second && !model.isImageLoading }
+        XCTAssertEqual(model.folderOverviewURLs, [third, first, second])
+        XCTAssertEqual(model.sessionID, session)
+        model.selectOverviewImage(movie)
+        model.selectOverviewImage(temporaryDirectory.appendingPathComponent("missing.png"))
+        XCTAssertEqual(model.currentURL, second)
+        model.isScreenshotEditing = true
+        XCTAssertFalse(model.canShowFolderOverview)
+        model.selectOverviewImage(first)
+        XCTAssertEqual(model.currentURL, second)
+    }
+
+    @MainActor
+    func testOverviewFailedImageDoesNotReplaceCurrentImage() async throws {
+        let first = try writePNG(named: "01.png", color: .red)
+        let bad = temporaryDirectory.appendingPathComponent("02.png").standardizedFileURL
+        try Data("not an image".utf8).write(to: bad)
+        let model = ImageViewerViewModel(imageURL: first)
+        try await waitUntil { model.canShowFolderOverview && model.image != nil }
+        XCTAssertTrue(model.folderOverviewURLs.contains(bad))
+        model.selectOverviewImage(bad)
+        try await waitUntil { !model.isImageLoading }
+        XCTAssertEqual(model.currentURL, first)
+        XCTAssertNotNil(model.image)
+        XCTAssertNotNil(model.fileOperationError)
+    }
+
+    @MainActor
+    func testOverviewThumbnailIsBoundedAndMaintainsAspectRatio() async throws {
+        let url = try writePNG(named: "wide.png", color: .green, size: NSSize(width: 1200, height: 300))
+        let worker = FolderThumbnailWorker()
+        let result = await worker.thumbnail(for: url)
+        let thumbnail = try XCTUnwrap(result)
+        XCTAssertLessThanOrEqual(thumbnail.image.width, FolderThumbnailWorker.maximumPixelSize)
+        XCTAssertEqual(Double(thumbnail.image.width) / Double(thumbnail.image.height), 4, accuracy: 0.1)
+        let invalid = await worker.thumbnail(for: temporaryDirectory.appendingPathComponent("missing.png"))
+        XCTAssertNil(invalid)
+    }
+
+    @MainActor
     func testMixedFolderSkipsVideoOnlyDuringSlideshow() async throws {
         let first = try writePNG(named: "01.png", color: .red)
         let last = try writePNG(named: "03.png", color: .blue)

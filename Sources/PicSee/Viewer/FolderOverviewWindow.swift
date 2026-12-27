@@ -57,7 +57,7 @@ final class FolderOverviewWindowController: NSObject, NSWindowDelegate {
                           backing: .buffered, defer: false)
         super.init()
         window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 360, height: 280)
+        window.minSize = FolderOverviewPlacement.minimumSize
         window.title = L10n.text("图片总览")
         window.delegate = self
         window.appearance = ViewerTheme.current().appearance
@@ -65,22 +65,36 @@ final class FolderOverviewWindowController: NSObject, NSWindowDelegate {
         window.contentViewController = NSHostingController(rootView: FolderOverviewView(
             model: model, onOpen: { [weak self] in self?.dismiss() }
         ))
-        if !window.setFrameUsingName(Self.frameName) {
-            let visible = viewer.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? viewer.frame
-            let size = NSSize(width: min(900, visible.width), height: min(650, visible.height))
-            let x = viewer.frame.maxX + size.width + 16 <= visible.maxX
-                ? viewer.frame.maxX + 16 : visible.midX - size.width / 2
-            window.setFrame(NSRect(x: x, y: visible.midY - size.height / 2,
-                                   width: size.width, height: size.height), display: false)
-        }
+        let saved = window.setFrameUsingName(Self.frameName) ? window.frame : nil
+        placeWindow(around: viewer, saved: saved, display: false)
         themeObserver = ViewerPreferences.shared.$snapshot.map(\.theme).removeDuplicates()
             .sink { [weak window = self.window] theme in window?.appearance = theme.appearance }
         languageObserver = LanguageSettings.shared.$revision
             .sink { [weak window = self.window] _ in window?.title = L10n.text("图片总览") }
     }
 
+    private func placeWindow(around viewer: NSWindow, saved: NSRect?, display: Bool) {
+        let preferred = viewer.screen ?? NSScreen.main
+        var screens = [NSRect]()
+        if let preferred { screens.append(preferred.visibleFrame) }
+        let remaining = NSScreen.screens.map(\.visibleFrame).filter { !screens.contains($0) }
+        screens.append(contentsOf: remaining)
+        guard !screens.isEmpty else { return }
+        let frame = FolderOverviewPlacement.frame(viewer: viewer.frame, visibleFrames: screens, saved: saved)
+        if window.frame != frame {
+            window.setFrame(frame, display: display)
+        }
+    }
+
     func show() {
-        if let viewer { window.level = viewer.level }
+        if let viewer {
+            window.level = viewer.level
+            // Explicitly reopening an existing overview is an opportunity to
+            // resolve overlap; don't move the grid under the cursor while browsing.
+            if window.isVisible || window.isMiniaturized {
+                placeWindow(around: viewer, saved: window.frame, display: true)
+            }
+        }
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
     }

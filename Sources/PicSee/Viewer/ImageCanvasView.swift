@@ -1660,6 +1660,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
 
     private var zoomResizeScreen: NSScreen? {
         guard preferences.snapshot.windowFollowsZoomEnabled, !fixedWindowEnabled,
+              (window as? ViewerWindow)?.viewerModel?.isOverviewSidebarVisible != true,
               image != nil, let window,
               !window.styleMask.contains(.fullScreen),
               slideshow?.isFullScreenTransitioning != true,
@@ -1940,7 +1941,9 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
             } else {
                 window.setFrame(nextFrame, display: true)
             }
-            WindowFramePreference.save(window.frame, in: defaults)
+            if (window as? ViewerWindow)?.viewerModel?.isOverviewSidebarVisible != true {
+                WindowFramePreference.save(window.frame, in: defaults)
+            }
         }
     }
 
@@ -2635,6 +2638,8 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
     }
 
     private func configureSubviews() {
+        // Keep the backing layer bounded when AppKit replaces the window frame view.
+        clipsToBounds = true
         transparencyBackground.isHidden = true
         outgoingTransparencyBackground.isHidden = true
         imageView.imageScaling = .scaleProportionallyUpOrDown

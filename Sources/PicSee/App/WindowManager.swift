@@ -195,6 +195,8 @@ final class WindowManager {
     private var initialImageFailureObserver: AnyCancellable?
     private var automaticImageObserver: AnyCancellable?
     private var automaticVideoObserver: AnyCancellable?
+    private let sidebarPreference: SidebarWindowPreference
+    private var frameBeforeSidebar: NSRect?
     private var frameBeforeVideo: NSRect?
     private var sizingNavigationObserver: AnyCancellable?
     private var automaticSizePreferenceObserver: AnyCancellable?
@@ -236,6 +238,7 @@ final class WindowManager {
         finderOrderProvider: (any FinderFolderOrderProviding)? = nil,
         loadingMode: ImageLoadingMode = .background,
         screenGeometryOverride: ScreenGeometry? = nil,
+        sidebarDefaults: UserDefaults = .standard,
         authorizationRestorationScheduler: @escaping AuthorizationRestorationScheduler = { restore in
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(250)) { restore() }
         }
@@ -243,6 +246,7 @@ final class WindowManager {
         self.updateChecker = updateChecker
         self.loadingMode = loadingMode
         self.screenGeometryOverride = screenGeometryOverride
+        self.sidebarPreference = SidebarWindowPreference(defaults: sidebarDefaults)
         self.finderOrderProvider = finderOrderProvider
         self.authorizationRestorationScheduler = authorizationRestorationScheduler
         applicationActivationObserver = NSWorkspace.shared.notificationCenter
@@ -258,14 +262,61 @@ final class WindowManager {
         currentWindow === window || folderOverview?.window === window
     }
 
-    func showFolderOverview() {
+    private func sidebarFrame(on screen: NSRect) -> NSRect {
+        sidebarPreference.frame(in: screen, otherScreens: screenGeometryOverride == nil ? NSScreen.screens.map(\.visibleFrame) : [])
+    }
+
+    private func setSidebarVisible(_ visible: Bool) {
+        guard let model = currentViewModel, model.isOverviewSidebarVisible != visible,
+              let window = currentWindow as? ViewerWindow else { return }
+        let normal = !window.isNativeFullScreenTransitionActive && !window.styleMask.contains(.fullScreen)
+            && !window.isTemporaryDesktopFullScreenActive
+        if visible {
+            frameBeforeSidebar = frameBeforeVideo ?? window.persistableFrame
+            frameBeforeVideo = nil
+        } else if normal {
+            sidebarPreference.save(window.frame)
+        }
+        model.isOverviewSidebarVisible = visible
+        defer { if !visible { frameBeforeSidebar = nil } }
+        guard normal, let screen = screenGeometry(for: window)?.visibleFrame else { return }
+        let target = visible ? sidebarFrame(on: screen) : WindowResizeGeometry.clamped(
+            frameBeforeSidebar ?? window.frame, to: screen, minimumSize: WindowPlacement.minimumWindowSize)
+        // Release the old layout's size constraints before restoring the other frame.
+        window.contentView?.layoutSubtreeIfNeeded()
+        applyFixedWindowState(false, to: window)
+        window.setFrame(target, display: true)
+        applyFixedWindowState(WindowFramePreference.isFixedEnabled(), to: window)
+    }
+
+    func toggleFolderOverview() {
+        guard let model = currentViewModel else { return }
+        if model.isOverviewSidebarVisible {
+            setSidebarVisible(false)
+        } else {
+            showFolderOverview(model.overviewMode)
+        }
+    }
+
+    func showFolderOverview(_ mode: ImageViewerViewModel.OverviewMode = .window) {
         guard let model = currentViewModel, model.canShowFolderOverview,
               let viewer = currentWindow, viewer.attachedSheet == nil else { return }
+        model.overviewMode = mode
+        sidebarPreference.prefersSidebar = mode == .sidebar
+        if mode == .sidebar {
+            folderOverview?.dismiss(restoreViewerFocus: false)
+            setSidebarVisible(true)
+            viewer.makeKeyAndOrderFront(nil)
+            return
+        }
+        setSidebarVisible(false)
         if let folderOverview {
             folderOverview.show()
             return
         }
-        let overview = FolderOverviewWindowController(model: model, viewer: viewer)
+        let overview = FolderOverviewWindowController(model: model, viewer: viewer) { [weak self] in
+            self?.showFolderOverview(.sidebar)
+        }
         overview.onClose = { [weak self] in self?.folderOverview = nil }
         folderOverview = overview
         overview.show()
@@ -408,10 +459,20 @@ final class WindowManager {
         let styleMask = ViewerTitleBarPreference.styleMask(titleBarVisible: titleBarVisible)
         let initialContentFrame = initialWindowContentFrame(for: viewModel.image, styleMask: styleMask)
         let suitableWindowFrame = NSWindow.frameRect(forContentRect: initialContentFrame, styleMask: styleMask)
-        let initialWindowFrame = self.initialWindowFrame(
+        let ordinaryFrame = self.initialWindowFrame(
             contentFrame: initialContentFrame,
             styleMask: styleMask
         )
+        let initialWindowFrame: NSRect
+        if sidebarPreference.prefersSidebar, url.isFileURL, FolderImageNavigator.isSupportedImage(url),
+           let screen = screenGeometry(for: nil)?.visibleFrame {
+            frameBeforeSidebar = ordinaryFrame
+            initialWindowFrame = sidebarFrame(on: screen)
+            viewModel.overviewMode = .sidebar
+            viewModel.isOverviewSidebarVisible = true
+        } else {
+            initialWindowFrame = ordinaryFrame
+        }
         let fixedRestoreFrame = temporaryDesktopFullScreenRestoreFrame(fitting: initialWindowFrame)
         let initialContentRect = NSWindow.contentRect(forFrameRect: initialWindowFrame, styleMask: styleMask)
         let window = ViewerWindow(
@@ -456,7 +517,8 @@ final class WindowManager {
                 window.toggleFullScreen(nil)
             },
             onCloseViewer: { [weak window] in window?.close() },
-            onShowFolderOverview: { [weak self] in self?.showFolderOverview() }
+            onShowFolderOverview: { [weak self] in self?.toggleFolderOverview() },
+            onChooseOverviewMode: { [weak self] in self?.showFolderOverview($0) }
         )
         let hostingController = NSHostingController(rootView: rootView)
 
@@ -586,6 +648,7 @@ final class WindowManager {
                     DispatchQueue.main.async { [weak self, weak window] in
                         guard let self, let window, self.currentWindow === window,
                               self.currentViewModel?.image === image,
+                              self.currentViewModel?.isOverviewSidebarVisible != true,
                               window.frame == initialWindowFrame,
                               !AutomaticWindowSizePreference.isEnabled(),
                               !WindowFramePreference.isFixedEnabled(),
@@ -601,7 +664,8 @@ final class WindowManager {
         let delegate = WindowDelegate(
             onFrameChanged: { [weak self, weak window] in
                 guard let self, let window else { return }
-                guard window.resizeCanvas?.isApplyingContinuousZoom == true, let frame = window.persistableFrame else {
+                guard window.viewerModel?.isOverviewSidebarVisible != true,
+                      window.resizeCanvas?.isApplyingContinuousZoom == true, let frame = window.persistableFrame else {
                     self.saveWindowFrame(window)
                     return
                 }
@@ -663,6 +727,7 @@ final class WindowManager {
                 self?.automaticImageObserver = nil
                 self?.automaticVideoObserver = nil
                 self?.frameBeforeVideo = nil
+                self?.frameBeforeSidebar = nil
                 self?.sizingNavigationObserver = nil
                 self?.automaticSizePreferenceObserver = nil
                 self?.automaticDisplayModeObserver = nil
@@ -731,7 +796,8 @@ final class WindowManager {
     }
 
     private func resizeWindowToCurrentMedia(_ window: NSWindow, animate: Bool = true) {
-        guard !WindowFramePreference.isFixedEnabled(), !automaticSizingPausedByUser,
+        guard currentViewModel?.isOverviewSidebarVisible != true,
+              !WindowFramePreference.isFixedEnabled(), !automaticSizingPausedByUser,
               updateViewerRestoreURL == nil,
               (window as? ViewerWindow)?.isNativeFullScreenTransitionActive != true,
               !window.styleMask.contains(.fullScreen), window.attachedSheet == nil,
@@ -834,6 +900,12 @@ final class WindowManager {
         pendingZoomSave?.cancel()
         pendingZoomSave = nil
         guard let frame = window.persistableFrame else { return }
+        if window.viewerModel?.isOverviewSidebarVisible == true {
+            if !window.isTemporaryDesktopFullScreenActive && !window.isNativeFullScreenTransitionActive {
+                sidebarPreference.save(frame)
+            }
+            return
+        }
         WindowFramePreference.save(frame)
         if WindowFramePreference.isFixedEnabled() {
             WindowFramePreference.saveFixedFrame(frame)

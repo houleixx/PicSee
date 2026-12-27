@@ -17,6 +17,9 @@ final class ImageViewerViewModel: ObservableObject {
         let kind: Kind
     }
 
+    enum OverviewMode { case window, sidebar }
+    var overviewMode: OverviewMode = .window
+    @Published var isOverviewSidebarVisible = false
     @Published var toast: Toast?
     @Published private(set) var sessionID = UUID()
     @Published private(set) var currentURL: URL
@@ -530,6 +533,7 @@ final class ImageViewerViewModel: ObservableObject {
         finderOrderTask?.cancel()
         navigationRevision += 1
         pendingNavigationDirections.removeAll()
+        isOverviewSidebarVisible = false
         navigator = nil
         prefetchCache.clear()
         isNavigationOrderReady = true

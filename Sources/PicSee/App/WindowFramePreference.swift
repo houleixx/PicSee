@@ -145,3 +145,42 @@ enum WindowResizeGeometry {
         return NSRect(x: x, y: y, width: width, height: height)
     }
 }
+
+/// The docked gallery owns a separate frame, independent of media dimensions.
+struct SidebarWindowPreference {
+    static let sidebarWidth: CGFloat = 214
+    let defaults: UserDefaults
+    private let modeKey = "PicSee.FolderOverview.UseSidebar"
+    private let frameKey = "PicSee.FolderOverview.SidebarFrame"
+
+    func registerDefaults() {
+        defaults.register(defaults: [modeKey: true])
+    }
+
+    var prefersSidebar: Bool {
+        get { defaults.bool(forKey: modeKey) }
+        nonmutating set { defaults.set(newValue, forKey: modeKey) }
+    }
+
+    func save(_ frame: NSRect) {
+        defaults.set(NSStringFromRect(frame), forKey: frameKey)
+    }
+
+    func frame(in screen: NSRect, otherScreens: [NSRect] = []) -> NSRect {
+        let minimum = NSSize(width: WindowPlacement.minimumWindowSize.width + Self.sidebarWidth + 1,
+                             height: WindowPlacement.minimumWindowSize.height)
+        if let string = defaults.string(forKey: frameKey) {
+            let saved = NSRectFromString(string)
+            if saved.width > 0, saved.height > 0, saved.origin.x.isFinite, saved.origin.y.isFinite {
+                let display = otherScreens.first { $0.contains(NSPoint(x: saved.midX, y: saved.midY)) } ?? screen
+                return WindowResizeGeometry.clamped(saved, to: display, minimumSize: minimum)
+            }
+        }
+        let size = NSSize(width: min(1440, (screen.width * 0.8).rounded()),
+                          height: min(960, (screen.height * 0.85).rounded()))
+        let centered = NSRect(x: (screen.midX - size.width / 2).rounded(),
+                              y: (screen.midY - size.height / 2).rounded(),
+                              width: size.width, height: size.height)
+        return WindowResizeGeometry.clamped(centered, to: screen, minimumSize: minimum)
+    }
+}

@@ -18,6 +18,20 @@ final class ViewerWindowTests: XCTestCase {
         XCTAssertFalse(overview.window === viewer)
         XCTAssertTrue(manager.ownsWindow(overview.window))
         overview.window.setFrame(NSRect(origin: viewer.frame.origin, size: NSSize(width: 580, height: 400)), display: true)
+        // The zoom controls float over the grid and must not shorten its viewport.
+        let host = try XCTUnwrap(overview.window.contentView)
+        host.layoutSubtreeIfNeeded()
+        func findScrollView(in view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView { return scroll }
+            for child in view.subviews {
+                if let scroll = findScrollView(in: child) { return scroll }
+            }
+            return nil
+        }
+        let scroll = try XCTUnwrap(findScrollView(in: host))
+        let viewport = scroll.convert(scroll.bounds, to: host)
+        XCTAssertEqual(host.isFlipped ? viewport.maxY : viewport.minY,
+                       host.isFlipped ? host.bounds.maxY : host.bounds.minY, accuracy: 1)
         let manualFrame = overview.window.frame
         manager.showFolderOverview()
         XCTAssertEqual(overview.window.frame, manualFrame)
@@ -32,6 +46,164 @@ final class ViewerWindowTests: XCTestCase {
         XCTAssertNil(manager.folderOverview)
         XCTAssertFalse(reopened.window.isVisible)
         XCTAssertFalse(manager.hasOpenViewer)
+    }
+
+    func testTitleBarTogglesKeepViewerOpenInBothOverviewModes() throws {
+        _ = NSApplication.shared
+        let preferences = ViewerPreferences.shared
+        let previousTitle = preferences.snapshot.titleBarVisible
+        defer { preferences.set(\.titleBarVisible, to: previousTitle) }
+        let suite = "PicSee.TitleBarOverview.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        SidebarWindowPreference(defaults: defaults).registerDefaults()
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Fixtures/ocr-test.png")
+        let manager = WindowManager(updateChecker: nil, finderOrderProvider: FilenameFolderOrderProvider(),
+                                    loadingMode: .immediate, sidebarDefaults: defaults)
+        manager.openViewer(for: fixture)
+        let window = try XCTUnwrap(manager.currentWindow as? ViewerWindow)
+        let model = try XCTUnwrap(manager.currentViewModel)
+        defer { window.close() }
+        func settle() { RunLoop.current.run(until: Date().addingTimeInterval(0.08)) }
+        settle()
+        XCTAssertTrue(model.isOverviewSidebarVisible)
+        for sidebar in [true, false] {
+            manager.showFolderOverview(sidebar ? .sidebar : .window)
+            settle()
+            if !sidebar { manager.folderOverview?.dismiss() }
+            for i in 0..<4 {
+                let visible = !window.styleMask.contains(.titled)
+                if i % 4 < 2 {
+                    let canvas = try XCTUnwrap(window.resizeCanvas)
+                    canvas.toggleTitleBarForMenu(nil)
+                } else {
+                    preferences.set(\.titleBarVisible, to: visible)
+                }
+                settle()
+                let canvas = try XCTUnwrap(window.resizeCanvas)
+                let layer = try XCTUnwrap(canvas.layer)
+                // AppKit must never allocate a backing surface with unbounded pixel dimensions.
+                for child in layer.sublayers ?? [] {
+                    XCTAssertTrue((child.bounds.width * window.backingScaleFactor).isFinite)
+                    XCTAssertTrue((child.bounds.height * window.backingScaleFactor).isFinite)
+                }
+                XCTAssertTrue(manager.currentWindow === window)
+                XCTAssertTrue(window.isVisible)
+                XCTAssertTrue(manager.currentViewModel === model)
+                XCTAssertTrue(model.isOverviewSidebarVisible == sidebar)
+                XCTAssertEqual(window.styleMask.contains(.titled), visible)
+                XCTAssertTrue(window.resizeCanvas?.window === window)
+                XCTAssertTrue(NSScreen.screens.contains { $0.visibleFrame.intersects(window.frame) })
+            }
+        }
+    }
+
+    func testOverviewSidebarKeepsOneWindowDuringNavigationRotationAndZoom() throws {
+        _ = NSApplication.shared
+        let preferences = ViewerPreferences.shared
+        let original = preferences.snapshot
+        defer {
+            preferences.set(\.windowFollowsZoomEnabled, to: original.windowFollowsZoomEnabled)
+            preferences.set(\.automaticWindowSizeEnabled, to: original.automaticWindowSizeEnabled)
+            preferences.set(\.automaticWindowResizeAnimationEnabled, to: original.automaticWindowResizeAnimationEnabled)
+            preferences.set(\.fixedWindowEnabled, to: original.fixedWindowEnabled)
+        }
+        preferences.set(\.fixedWindowEnabled, to: false)
+        preferences.set(\.automaticWindowResizeAnimationEnabled, to: false)
+        preferences.set(\.automaticWindowSizeEnabled, to: true)
+        preferences.set(\.windowFollowsZoomEnabled, to: true)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        func sample(_ name: String, _ width: Int, _ height: Int) throws -> URL {
+            let url = directory.appendingPathComponent(name)
+            let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
+                bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false,
+                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: url)
+            return url.standardizedFileURL
+        }
+        func settle() { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+        let landscape = try sample("01.png", 1200, 400)
+        let portrait = try sample("02.png", 400, 1600)
+        let suite = "PicSee.Sidebar.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        SidebarWindowPreference(defaults: defaults).prefersSidebar = false
+        let screen = NSRect(x: 0, y: 0, width: 1200, height: 800)
+        func makeManager(_ mode: ImageLoadingMode = .immediate) -> WindowManager {
+            WindowManager(updateChecker: nil, finderOrderProvider: FilenameFolderOrderProvider(),
+                          loadingMode: mode, screenGeometryOverride: (screen, 2), sidebarDefaults: defaults)
+        }
+        let manager = makeManager()
+        manager.openViewer(for: landscape)
+        let window = try XCTUnwrap(manager.currentWindow as? ViewerWindow)
+        let model = try XCTUnwrap(manager.currentViewModel)
+        defer { window.close() }
+        settle()
+        window.setFrame(NSRect(x: 250, y: 250, width: 480, height: 320), display: true)
+        let originalFrame = window.frame
+        manager.toggleFolderOverview()
+        let detached = try XCTUnwrap(manager.folderOverview)
+        manager.showFolderOverview(.sidebar)
+        settle()
+        XCTAssertFalse(detached.window.isVisible)
+        XCTAssertNil(manager.folderOverview)
+        XCTAssertTrue(model.isOverviewSidebarVisible)
+        let frame = window.frame
+        XCTAssertEqual(frame, NSRect(x: 120, y: 60, width: 960, height: 680))
+        let canvas = try XCTUnwrap(window.resizeCanvas)
+        XCTAssertLessThan(canvas.bounds.width, window.contentView!.bounds.width)
+        model.selectOverviewImage(portrait)
+        settle()
+        XCTAssertEqual(model.currentURL, portrait)
+        XCTAssertEqual(window.frame, frame)
+        model.rotateLeft()
+        settle()
+        XCTAssertEqual(window.frame, frame)
+        model.zoomIn()
+        settle()
+        XCTAssertEqual(window.frame, frame)
+        XCTAssertGreaterThan(model.zoomScale, 1)
+        window.setContentSize(NSSize(width: 790, height: 460))
+        let manualFrame = window.frame
+        XCTAssertNotEqual(manualFrame, frame)
+        model.navigateToPrevious()
+        settle()
+        XCTAssertEqual(model.currentURL, landscape)
+        XCTAssertEqual(window.frame, manualFrame)
+        manager.toggleFolderOverview()
+        XCTAssertFalse(model.isOverviewSidebarVisible)
+        settle()
+        XCTAssertEqual(window.frame, originalFrame)
+        manager.toggleFolderOverview()
+        settle()
+        XCTAssertEqual(window.frame, manualFrame)
+        let reopened = makeManager(.background)
+        reopened.openViewer(for: portrait)
+        let deadline = Date().addingTimeInterval(4)
+        while reopened.currentViewModel?.image == nil && Date() < deadline { settle() }
+        settle()
+        XCTAssertNotNil(reopened.currentViewModel?.image)
+        XCTAssertTrue(reopened.currentViewModel?.isOverviewSidebarVisible == true)
+        XCTAssertEqual(reopened.currentWindow?.frame, manualFrame)
+        reopened.currentWindow?.close()
+        XCTAssertTrue(model.isOverviewSidebarVisible)
+        manager.showFolderOverview(.window)
+        settle()
+        XCTAssertFalse(model.isOverviewSidebarVisible)
+        XCTAssertTrue(manager.folderOverview?.window.isVisible == true)
+        XCTAssertTrue(preferences.snapshot.windowFollowsZoomEnabled)
+        XCTAssertTrue(preferences.snapshot.automaticWindowSizeEnabled)
+        model.navigateToNext()
+        settle()
+        XCTAssertNotEqual(window.frame.size, manualFrame.size)
+        SidebarWindowPreference(defaults: defaults).registerDefaults()
+        let normal = makeManager()
+        normal.openViewer(for: landscape, presentsWindow: false)
+        XCTAssertFalse(try XCTUnwrap(normal.currentViewModel).isOverviewSidebarVisible)
+        normal.currentWindow?.close()
     }
 
     func testClosedViewerReleasesWindowAndImageModel() async throws {

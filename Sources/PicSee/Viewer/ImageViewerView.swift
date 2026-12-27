@@ -14,6 +14,7 @@ struct ImageViewerView: View {
     var onToggleFullScreen: () -> Void = {}
     var onCloseViewer: () -> Void = {}
     var onShowFolderOverview: () -> Void = {}
+    var onChooseOverviewMode: (ImageViewerViewModel.OverviewMode) -> Void = { _ in }
     @State private var titleBarVisible = ViewerTitleBarPreference.isVisible()
     @State private var closeButtonOnLeft = ViewerCloseButtonPreference.isOnLeft()
     @State private var fileInfoVisible = ViewerOverlayPreference.isFileInfoVisible()
@@ -70,6 +71,18 @@ struct ImageViewerView: View {
     }
 
     var body: some View {
+        HStack(spacing: 0) {
+            viewerPane
+            if viewModel.isOverviewSidebarVisible {
+                Divider()
+                FolderOverviewSidebar(model: viewModel, onDetach: { onChooseOverviewMode(.window) },
+                                      onClose: onShowFolderOverview)
+                    .disabled(viewModel.isScreenshotEditing)
+            }
+        }
+    }
+
+    @ViewBuilder private var viewerPane: some View {
         // NSHostingView propagates its minimum content size to the window during layout.
         let minimum = NSWindow.contentRect(
             forFrameRect: NSRect(origin: .zero, size: WindowPlacement.minimumWindowSize),
@@ -496,7 +509,9 @@ struct ImageViewerView: View {
                 onToggleImageParameters: { setImageParametersVisible(!imageParametersVisible) },
                 pinning: pinningController,
                 canShowFolderOverview: viewModel.canShowFolderOverview,
-                onShowFolderOverview: onShowFolderOverview
+                sidebarVisible: viewModel.isOverviewSidebarVisible,
+                onShowFolderOverview: onShowFolderOverview,
+                onChooseOverviewMode: onChooseOverviewMode
             )
             .modifier(ViewerToolbarVisibility(mode: toolbarMode, isVisible: toolbarEffectivelyVisible))
         }
@@ -655,7 +670,9 @@ struct ImageToolBar: View {
     let onToggleImageParameters: () -> Void
     @ObservedObject var pinning: WindowPinningController
     var canShowFolderOverview = false
+    var sidebarVisible = false
     var onShowFolderOverview: () -> Void = {}
+    var onChooseOverviewMode: (ImageViewerViewModel.OverviewMode) -> Void = { _ in }
 
     var body: some View {
         HStack(spacing: ViewerToolbarMetrics.viewerSpacing) {
@@ -692,9 +709,24 @@ struct ImageToolBar: View {
                 toolbarButton(.play, label: L10n.text("播放幻灯片"), action: onSlideshow)
                     .help(L10n.text("播放当前文件夹中的图片"))
             }
-            toolbarButton(.overview, label: L10n.text("图片总览"), action: onShowFolderOverview)
-                .help(L10n.text("浏览当前文件夹中的图片"))
-                .disabled(!canShowFolderOverview)
+            Button(action: onShowFolderOverview) {
+                ViewerToolbarIcon(symbol: .overview)
+                    .frame(width: ViewerToolbarMetrics.viewerButtonSize, height: ViewerToolbarMetrics.viewerButtonSize)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(ViewerToolbarButtonStyle(selected: sidebarVisible))
+            .accessibilityLabel(L10n.text("图片总览"))
+            .accessibilityAddTraits(sidebarVisible ? .isSelected : [])
+            .help(sidebarVisible ? L10n.text("收起右侧列表") : L10n.text("图片总览（右键切换显示方式）"))
+            .disabled(!canShowFolderOverview && !sidebarVisible)
+            .contextMenu {
+                Button { onChooseOverviewMode(.window) } label: {
+                    Label(L10n.text("独立窗口"), systemImage: "macwindow")
+                }
+                Button { onChooseOverviewMode(.sidebar) } label: {
+                    Label(L10n.text("右侧列表"), systemImage: "sidebar.right")
+                }
+            }
             Button(action: onToggleImageParameters) {
                 Image(nsImage: PhosphorImages.image(named: "info"))
                     .resizable()

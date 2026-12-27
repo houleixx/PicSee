@@ -3,6 +3,21 @@ import XCTest
 @testable import PicSee
 
 final class WindowPlacementTests: XCTestCase {
+    func testSidebarRestoresItsDisplayOrFitsTheRemainingScreen() throws {
+        let suite = "PicSee.SidebarFrame.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preference = SidebarWindowPreference(defaults: defaults)
+        let laptop = NSRect(x: 0, y: 24, width: 1000, height: 700)
+        let external = NSRect(x: -2560, y: 0, width: 2560, height: 1440)
+        let initial = preference.frame(in: external)
+        XCTAssertEqual(initial.size, NSSize(width: 1440, height: 960))
+        XCTAssertEqual(initial.midX, external.midX)
+        preference.save(initial)
+        XCTAssertEqual(preference.frame(in: laptop, otherScreens: [external]), initial)
+        XCTAssertEqual(preference.frame(in: laptop), laptop)
+    }
+
     func testVideoFitsScreenAndKeepsItsPresentationRatio() {
         let available = NSSize(width: 1440, height: 800)
         func fitted(_ width: CGFloat, _ height: CGFloat) -> NSSize? {

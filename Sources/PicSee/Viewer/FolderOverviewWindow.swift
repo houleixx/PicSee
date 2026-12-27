@@ -97,7 +97,7 @@ final class FolderOverviewWindowController: NSObject, NSWindowDelegate {
     var onClose: (() -> Void)?
     private static let frameName = "PicSee.FolderOverview"
 
-    init(model: ImageViewerViewModel, viewer: NSWindow) {
+    init(model: ImageViewerViewModel, viewer: NSWindow, onDock: @escaping () -> Void) {
         self.viewer = viewer
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 650),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -110,7 +110,7 @@ final class FolderOverviewWindowController: NSObject, NSWindowDelegate {
         window.appearance = ViewerTheme.current().appearance
         window.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
         window.contentViewController = NSHostingController(rootView: FolderOverviewView(
-            model: model, onOpen: { [weak self] in self?.dismiss() }
+            model: model, onDock: onDock, onOpen: { [weak self] in self?.dismiss() }
         ))
         let saved = window.setFrameUsingName(Self.frameName) ? window.frame : nil
         placeWindow(around: viewer, saved: saved)
@@ -153,6 +153,28 @@ final class FolderOverviewWindowController: NSObject, NSWindowDelegate {
     }
 }
 
+private func overviewImageCount(_ count: Int) -> String {
+    count == 1 ? L10n.text("1 张图片") : L10n.text("%1$@ 张图片", String(count))
+}
+
+private struct OverviewHeaderButton: View {
+    let symbol: String
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .regular))
+                .frame(width: ViewerToolbarMetrics.viewerButtonSize, height: ViewerToolbarMetrics.viewerButtonSize)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(ViewerToolbarButtonStyle())
+        .help(label)
+        .accessibilityLabel(label)
+    }
+}
+
 private struct FolderOverviewView: View {
     @ObservedObject var model: ImageViewerViewModel
     @ObservedObject private var language = LanguageSettings.shared
@@ -160,7 +182,13 @@ private struct FolderOverviewView: View {
     @Environment(\.displayScale) private var displayScale
     @State private var selection: URL?
     @FocusState private var gridFocused: Bool
+    let onDock: () -> Void
     let onOpen: () -> Void
+
+    private let toolbarInset: CGFloat = 12
+    private var toolbarHeight: CGFloat {
+        ViewerToolbarMetrics.viewerButtonSize + 2 * ViewerToolbarMetrics.viewerVerticalPadding
+    }
 
     private var size: CGFloat { CGFloat(min(220, max(80, thumbnailSize))) }
 
@@ -174,12 +202,17 @@ private struct FolderOverviewView: View {
                     .font(.headline)
                     .lineLimit(1)
                 Spacer()
-                Text(L10n.text("%1$@ 张图片", String(urls.count)))
-                    .foregroundStyle(.secondary)
+                Text(overviewImageCount(urls.count))
+                    .font(.system(size: 13, weight: .medium))
                     .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+                OverviewHeaderButton(symbol: "sidebar.right", label: L10n.text("切换到右侧列表"), action: onDock)
+                    .disabled(!model.canShowFolderOverview)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.leading, 16)
+            .padding(.trailing, 10)
+            .frame(height: 44)
             Divider()
             GeometryReader { geometry in
                 let columns = max(1, Int((geometry.size.width - 24) / (size + 12)))
@@ -190,7 +223,7 @@ private struct FolderOverviewView: View {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 12), count: columns), spacing: 14) {
                             ForEach(urls, id: \.self) { url in
                                 FolderThumbnailCell(url: url, size: size, pixelLimit: limit,
-                                                    compact: cellWidth < 128, selected: selection == url)
+                                                    layout: .details(compact: cellWidth < 128), selected: selection == url)
                                     .id(url)
                                     .contentShape(Rectangle())
                                     .onTapGesture(count: 2) {
@@ -207,6 +240,8 @@ private struct FolderOverviewView: View {
                         }
                         .padding(12)
                     }
+                    // Only inset the scrollable content so the final row clears the floating controls.
+                    .contentMargins(.bottom, toolbarHeight + toolbarInset, for: .scrollContent)
                     .overlay {
                         if urls.isEmpty {
                             Text(L10n.text("没有可预览的图片"))
@@ -261,30 +296,36 @@ private struct FolderOverviewView: View {
                 }
             }
             .disabled(model.isScreenshotEditing)
-            HStack(spacing: 8) {
-                Button { thumbnailSize = max(80, Double(size) - 20) } label: {
-                    ViewerToolbarIcon(symbol: .zoomOut).frame(width: 30, height: 30)
-                }
-                .buttonStyle(ViewerToolbarButtonStyle())
-                .accessibilityLabel(L10n.text("缩小缩略图"))
-                .disabled(size <= 80)
-                Slider(value: $thumbnailSize, in: 80...220)
-                    .frame(width: 130)
-                    .accessibilityLabel(L10n.text("缩略图大小"))
-                Button { thumbnailSize = min(220, Double(size) + 20) } label: {
-                    ViewerToolbarIcon(symbol: .zoomIn).frame(width: 30, height: 30)
-                }
-                .buttonStyle(ViewerToolbarButtonStyle())
-                .accessibilityLabel(L10n.text("放大缩略图"))
-                .disabled(size >= 220)
+            .overlay(alignment: .bottom) {
+                zoomControls.padding(.bottom, toolbarInset)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 5)
-            .background(ViewerSurface(.toolbar))
-            .padding(.bottom, 12)
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .onExitCommand(perform: onOpen)
+    }
+
+    private var zoomControls: some View {
+        HStack(spacing: 8) {
+            Button { thumbnailSize = max(80, Double(size) - 20) } label: {
+                ViewerToolbarIcon(symbol: .zoomOut).frame(width: ViewerToolbarMetrics.viewerButtonSize, height: ViewerToolbarMetrics.viewerButtonSize)
+            }
+            .buttonStyle(ViewerToolbarButtonStyle())
+            .accessibilityLabel(L10n.text("缩小缩略图"))
+            .disabled(size <= 80)
+            Slider(value: $thumbnailSize, in: 80...220)
+                .frame(width: 130)
+                .accessibilityLabel(L10n.text("缩略图大小"))
+            Button { thumbnailSize = min(220, Double(size) + 20) } label: {
+                ViewerToolbarIcon(symbol: .zoomIn).frame(width: ViewerToolbarMetrics.viewerButtonSize, height: ViewerToolbarMetrics.viewerButtonSize)
+            }
+            .buttonStyle(ViewerToolbarButtonStyle())
+            .accessibilityLabel(L10n.text("放大缩略图"))
+            .disabled(size >= 220)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, ViewerToolbarMetrics.viewerVerticalPadding)
+        .background(ViewerSurface(.toolbar))
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     private func select(_ url: URL) {
@@ -298,18 +339,137 @@ private struct FolderOverviewView: View {
     }
 }
 
+struct FolderOverviewSidebar: View {
+    @ObservedObject var model: ImageViewerViewModel
+    @Environment(\.displayScale) private var displayScale
+    private let tileSize: CGFloat = 54
+    private let gap: CGFloat = 8
+    private let columnCount = 3
+    let onDetach: () -> Void
+    let onClose: () -> Void
+
+    var body: some View {
+        let overview = model.folderOverview
+        let urls = overview?.urls ?? []
+        let limit = FolderThumbnailWorker.pixelLimit(points: tileSize, scale: displayScale)
+        let columns = Array(repeating: GridItem(.fixed(tileSize), spacing: gap), count: columnCount)
+        VStack(spacing: 0) {
+            HStack(spacing: 4) {
+                Text(overviewImageCount(urls.count))
+                    .font(.system(size: 13, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                Spacer(minLength: 0)
+                OverviewHeaderButton(symbol: "rectangle.on.rectangle", label: L10n.text("在独立窗口中打开"), action: onDetach)
+                    .disabled(!model.canShowFolderOverview)
+                OverviewHeaderButton(symbol: "sidebar.right", label: L10n.text("收起右侧列表"), action: onClose)
+            }
+            .padding(.leading, 18)
+            .padding(.trailing, 10)
+            .frame(height: 44)
+            Divider()
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVGrid(columns: columns, spacing: gap) {
+                        ForEach(urls, id: \.self) { url in
+                            let selected = model.currentURL == url
+                            Button { model.selectOverviewImage(url) } label: {
+                                FolderThumbnailCell(url: url, size: tileSize, pixelLimit: limit,
+                                                    layout: .square, selected: selected)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                            .id(url)
+                        }
+                    }
+                    .padding(.vertical, 12)
+                }
+                .overlay {
+                    if urls.isEmpty {
+                        Text(L10n.text("没有可预览的图片")).foregroundStyle(.secondary)
+                    }
+                }
+                .onChange(of: model.currentURL, initial: true) { _, url in
+                    if overview?.indices[url] != nil { proxy.scrollTo(url) }
+                }
+                .onChange(of: urls) { _, _ in
+                    if overview?.indices[model.currentURL] != nil { proxy.scrollTo(model.currentURL) }
+                }
+            }
+        }
+        .frame(width: SidebarWindowPreference.sidebarWidth)
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+}
+
 private struct FolderThumbnailCell: View {
+    enum Layout {
+        case square
+        case details(compact: Bool)
+    }
     let url: URL
     let size: CGFloat
     let pixelLimit: Int
-    let compact: Bool
+    let layout: Layout
     let selected: Bool
     @State private var thumbnail: FolderThumbnailWorker.Thumbnail?
     @State private var unavailable = false
 
     var body: some View {
+        let details = thumbnail?.details.text(compact: false) ?? ""
+        Group {
+            switch layout {
+            case .square:
+                squareTile
+            case .details(let compact):
+                detailedTile(compact: compact)
+            }
+        }
+        .help(details.isEmpty ? url.lastPathComponent : url.lastPathComponent + "\n" + details)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(url.lastPathComponent)
+        .accessibilityValue(details)
+        .task(id: pixelLimit) {
+            if let thumbnail, thumbnail.pixelLimit >= pixelLimit { return }
+            let result = await FolderThumbnailWorker.worker(for: url).thumbnail(for: url, pixelLimit: pixelLimit)
+            guard !Task.isCancelled else { return }
+            thumbnail = result
+            unavailable = result == nil
+        }
+        .onDisappear {
+            // SwiftUI can retain off-screen cell state: keep only the bounded cache.
+            thumbnail = nil
+            unavailable = false
+        }
+    }
+
+    private var squareTile: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.06))
+            .frame(width: size, height: size)
+            .overlay {
+                if let thumbnail {
+                    Image(decorative: thumbnail.image, scale: 1)
+                        .resizable()
+                        .scaledToFill()
+                } else if unavailable {
+                    Image(systemName: "photo").foregroundStyle(.secondary)
+                }
+            }
+            .clipped()
+            .overlay {
+                if selected {
+                    Rectangle().strokeBorder(Color.accentColor, lineWidth: 2)
+                }
+            }
+    }
+
+    private func detailedTile(compact: Bool) -> some View {
         let details = thumbnail?.details.text(compact: compact) ?? ""
-        VStack(spacing: 5) {
+        return VStack(spacing: 5) {
             ZStack {
                 RoundedRectangle(cornerRadius: 6)
                     .fill(Color.primary.opacity(0.045))
@@ -345,21 +505,5 @@ private struct FolderThumbnailCell: View {
         }
         .padding(3)
         .background(selected ? Color.accentColor.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 8))
-        .help(details.isEmpty ? url.lastPathComponent : url.lastPathComponent + "\n" + details)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(url.lastPathComponent)
-        .accessibilityValue(details)
-        .task(id: pixelLimit) {
-            if let thumbnail, thumbnail.pixelLimit >= pixelLimit { return }
-            let result = await FolderThumbnailWorker.worker(for: url).thumbnail(for: url, pixelLimit: pixelLimit)
-            guard !Task.isCancelled else { return }
-            thumbnail = result
-            unavailable = result == nil
-        }
-        .onDisappear {
-            // SwiftUI can retain off-screen cell state: keep only the bounded cache.
-            thumbnail = nil
-            unavailable = false
-        }
     }
 }

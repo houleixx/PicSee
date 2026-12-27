@@ -89,12 +89,16 @@ struct ViewerToolbarIcon: View {
                       (4, 10), (6, 8), (10, 8), (15, 3)])
                 line([(9, 15), (3, 21)])
             case .overview:
-                for y in [3.5, 13.0] {
-                    for x in [3.5, 13.0] {
-                        path.addRoundedRect(in: CGRect(x: x, y: y, width: 7.5, height: 7.5),
-                                            cornerSize: CGSize(width: 1, height: 1))
+                // Align 3 pt tiles and 2 pt gaps to the 17 pt toolbar canvas.
+                let unit = 24 / ViewerToolbarMetrics.iconSize
+                for y: CGFloat in [2, 7, 12] {
+                    for x: CGFloat in [2, 7, 12] {
+                        let tile = CGRect(x: x * unit, y: y * unit, width: 3 * unit, height: 3 * unit)
+                        path.addRoundedRect(in: tile, cornerSize: CGSize(width: 1, height: 1))
                     }
                 }
+                context.fill(path, with: .foreground)
+                return
             case .crop:
                 line([(7.5, 3), (7.5, 16.5), (21, 16.5)])
                 line([(3, 7.5), (16.5, 7.5), (16.5, 21)])

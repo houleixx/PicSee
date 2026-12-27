@@ -6,35 +6,82 @@ import SwiftUI
 /// Separate, bounded thumbnail decoding. Never ask the full-size viewer to decode
 /// an image just to populate the grid.
 actor FolderThumbnailWorker {
-    static let shared = FolderThumbnailWorker()
-    static let maximumPixelSize = 512
-    struct Thumbnail: @unchecked Sendable {
-        let image: CGImage
+    // Two serial lanes bound concurrent decodes. Route each file to the same cache.
+    private static let lanes = [FolderThumbnailWorker(), FolderThumbnailWorker()]
+
+    static func worker(for url: URL) -> FolderThumbnailWorker {
+        lanes[Int(UInt(bitPattern: url.hashValue) % UInt(lanes.count))]
     }
 
-    private let cache = NSCache<NSString, CGImage>()
+    static func pixelLimit(points: CGFloat, scale: CGFloat) -> Int {
+        // Quantize to avoid restarting every cell on each slider tick.
+        min(maximumPixelSize, max(128, Int(ceil(points * scale / 64)) * 64))
+    }
+
+    static let maximumPixelSize = 512
+    struct Details {
+        let dimensions: String?
+        let fileSize: String?
+
+        init(source: CGImageSource, bytes: Int?) {
+            fileSize = bytes.map { ByteCountFormatStyle(style: .file, spellsOutZero: false).format(Int64($0)) }
+            // Use the same source as the thumbnail, without requesting the full bitmap.
+            guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let width = properties[kCGImagePropertyPixelWidth] as? Int, width > 0,
+                  let height = properties[kCGImagePropertyPixelHeight] as? Int, height > 0 else {
+                dimensions = nil
+                return
+            }
+            let rotated = (5...8).contains(properties[kCGImagePropertyOrientation] as? Int ?? 1)
+            dimensions = rotated ? "\(height)×\(width)" : "\(width)×\(height)"
+        }
+
+        func text(compact: Bool) -> String {
+            guard let dimensions, let fileSize else { return dimensions ?? fileSize ?? "" }
+            return dimensions + (compact ? "\n" : " · ") + fileSize
+        }
+    }
+
+    final class Thumbnail: @unchecked Sendable {
+        let image: CGImage
+        let pixelLimit: Int
+
+        let details: Details
+
+        init(image: CGImage, pixelLimit: Int, details: Details) {
+            self.details = details
+            self.image = image
+            self.pixelLimit = pixelLimit
+        }
+    }
+
+    private let cache = NSCache<NSString, Thumbnail>()
 
     init() {
-        cache.totalCostLimit = 48 * 1024 * 1024
-        cache.countLimit = 160
+        cache.totalCostLimit = 24 * 1024 * 1024
+        cache.countLimit = 80
     }
 
-    func thumbnail(for url: URL) -> Thumbnail? {
+    func thumbnail(for url: URL, pixelLimit: Int = maximumPixelSize) -> Thumbnail? {
+        let limit = min(Self.maximumPixelSize, max(1, pixelLimit))
         guard !Task.isCancelled,
               let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]) else { return nil }
         let key = "\(url.absoluteString)|\(values.contentModificationDate?.timeIntervalSince1970 ?? 0)|\(values.fileSize ?? 0)" as NSString
-        if let cached = cache.object(forKey: key) { return Thumbnail(image: cached) }
+        let cached = cache.object(forKey: key)
+        if let cached, cached.pixelLimit >= limit { return cached }
         return autoreleasepool {
             guard !Task.isCancelled,
                   let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
                   let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                     kCGImageSourceCreateThumbnailFromImageAlways: true,
                     kCGImageSourceCreateThumbnailWithTransform: true,
-                    kCGImageSourceThumbnailMaxPixelSize: Self.maximumPixelSize,
+                    kCGImageSourceThumbnailMaxPixelSize: limit,
                     kCGImageSourceShouldCacheImmediately: true
                   ] as CFDictionary), !Task.isCancelled else { return nil }
-            cache.setObject(thumbnail, forKey: key, cost: thumbnail.bytesPerRow * thumbnail.height)
-            return Thumbnail(image: thumbnail)
+            let details = cached?.details ?? Details(source: source, bytes: values.fileSize)
+            let result = Thumbnail(image: thumbnail, pixelLimit: limit, details: details)
+            cache.setObject(result, forKey: key, cost: thumbnail.bytesPerRow * thumbnail.height)
+            return result
         }
     }
 }
@@ -66,14 +113,14 @@ final class FolderOverviewWindowController: NSObject, NSWindowDelegate {
             model: model, onOpen: { [weak self] in self?.dismiss() }
         ))
         let saved = window.setFrameUsingName(Self.frameName) ? window.frame : nil
-        placeWindow(around: viewer, saved: saved, display: false)
+        placeWindow(around: viewer, saved: saved)
         themeObserver = ViewerPreferences.shared.$snapshot.map(\.theme).removeDuplicates()
             .sink { [weak window = self.window] theme in window?.appearance = theme.appearance }
         languageObserver = LanguageSettings.shared.$revision
             .sink { [weak window = self.window] _ in window?.title = L10n.text("图片总览") }
     }
 
-    private func placeWindow(around viewer: NSWindow, saved: NSRect?, display: Bool) {
+    private func placeWindow(around viewer: NSWindow, saved: NSRect?) {
         let preferred = viewer.screen ?? NSScreen.main
         var screens = [NSRect]()
         if let preferred { screens.append(preferred.visibleFrame) }
@@ -82,18 +129,13 @@ final class FolderOverviewWindowController: NSObject, NSWindowDelegate {
         guard !screens.isEmpty else { return }
         let frame = FolderOverviewPlacement.frame(viewer: viewer.frame, visibleFrames: screens, saved: saved)
         if window.frame != frame {
-            window.setFrame(frame, display: display)
+            window.setFrame(frame, display: false)
         }
     }
 
     func show() {
         if let viewer {
             window.level = viewer.level
-            // Explicitly reopening an existing overview is an opportunity to
-            // resolve overlap; don't move the grid under the cursor while browsing.
-            if window.isVisible || window.isMiniaturized {
-                placeWindow(around: viewer, saved: window.frame, display: true)
-            }
         }
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
@@ -115,6 +157,7 @@ private struct FolderOverviewView: View {
     @ObservedObject var model: ImageViewerViewModel
     @ObservedObject private var language = LanguageSettings.shared
     @AppStorage("PicSee.FolderOverview.ThumbnailSize") private var thumbnailSize = 144.0
+    @Environment(\.displayScale) private var displayScale
     @State private var selection: URL?
     @FocusState private var gridFocused: Bool
     let onOpen: () -> Void
@@ -122,7 +165,9 @@ private struct FolderOverviewView: View {
     private var size: CGFloat { CGFloat(min(220, max(80, thumbnailSize))) }
 
     var body: some View {
-        let urls = model.folderOverviewURLs
+        let overview = model.folderOverview
+        let urls = overview?.urls ?? []
+        let indices = overview?.indices ?? [:]
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Text(model.currentURL.isFileURL ? model.currentURL.deletingLastPathComponent().lastPathComponent : "")
@@ -138,11 +183,14 @@ private struct FolderOverviewView: View {
             Divider()
             GeometryReader { geometry in
                 let columns = max(1, Int((geometry.size.width - 24) / (size + 12)))
+                let cellWidth = (geometry.size.width - 24 + 12) / CGFloat(columns) - 12
+                let limit = FolderThumbnailWorker.pixelLimit(points: max(size, cellWidth), scale: displayScale)
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 12), count: columns), spacing: 14) {
                             ForEach(urls, id: \.self) { url in
-                                FolderThumbnailCell(url: url, size: size, selected: selection == url)
+                                FolderThumbnailCell(url: url, size: size, pixelLimit: limit,
+                                                    compact: cellWidth < 128, selected: selection == url)
                                     .id(url)
                                     .contentShape(Rectangle())
                                     .onTapGesture(count: 2) {
@@ -169,27 +217,27 @@ private struct FolderOverviewView: View {
                     .focusEffectDisabled()
                     .focused($gridFocused)
                     .onAppear {
-                        selection = urls.contains(model.currentURL) ? model.currentURL : nil
+                        selection = indices[model.currentURL] != nil ? model.currentURL : nil
                         if let selection { proxy.scrollTo(selection) }
                         gridFocused = true
                     }
                     .onChange(of: model.currentURL) { _, current in
-                        selection = urls.contains(current) ? current : nil
+                        selection = indices[current] != nil ? current : nil
                         if let selection { proxy.scrollTo(selection) }
                     }
                     .onChange(of: model.isImageLoading) { _, loading in
                         if !loading && selection != model.currentURL {
-                            selection = urls.contains(model.currentURL) ? model.currentURL : nil
+                            selection = indices[model.currentURL] != nil ? model.currentURL : nil
                         }
                     }
-                    .onChange(of: urls) { _, updated in
-                        if let selection, updated.contains(selection) { return }
-                        selection = updated.contains(model.currentURL) ? model.currentURL : nil
+                    .onChange(of: urls) { _, _ in
+                        if let selection, indices[selection] != nil { return }
+                        selection = indices[model.currentURL] != nil ? model.currentURL : nil
                         if let selection { proxy.scrollTo(selection) }
                     }
                     .onMoveCommand { direction in
                         guard !urls.isEmpty else { return }
-                        let current = selection.flatMap { urls.firstIndex(of: $0) }
+                        let current = selection.flatMap { indices[$0] }
                         let index: Int
                         if let current {
                             switch direction {
@@ -245,7 +293,7 @@ private struct FolderOverviewView: View {
         gridFocused = true
         model.selectOverviewImage(url)
         if !model.isImageLoading, model.currentURL != url {
-            selection = model.folderOverviewURLs.contains(model.currentURL) ? model.currentURL : nil
+            selection = model.folderOverview?.indices[model.currentURL] != nil ? model.currentURL : nil
         }
     }
 }
@@ -253,11 +301,14 @@ private struct FolderOverviewView: View {
 private struct FolderThumbnailCell: View {
     let url: URL
     let size: CGFloat
+    let pixelLimit: Int
+    let compact: Bool
     let selected: Bool
     @State private var thumbnail: FolderThumbnailWorker.Thumbnail?
     @State private var unavailable = false
 
     var body: some View {
+        let details = thumbnail?.details.text(compact: compact) ?? ""
         VStack(spacing: 5) {
             ZStack {
                 RoundedRectangle(cornerRadius: 6)
@@ -271,8 +322,6 @@ private struct FolderThumbnailCell: View {
                     Image(systemName: "photo")
                         .font(.system(size: 24))
                         .foregroundStyle(.secondary)
-                } else {
-                    ProgressView().controlSize(.small)
                 }
             }
             .frame(height: size)
@@ -280,19 +329,29 @@ private struct FolderThumbnailCell: View {
                 RoundedRectangle(cornerRadius: 6)
                     .strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2)
             }
-            Text(url.lastPathComponent)
-                .font(.caption)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .foregroundStyle(selected ? Color.accentColor : .secondary)
+            VStack(spacing: 2) {
+                Text(url.lastPathComponent)
+                    .font(.caption)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .foregroundStyle(selected ? Color.accentColor : .secondary)
+                Text(verbatim: details)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(compact ? 2 : 1, reservesSpace: true)
+                    .minimumScaleFactor(0.8)
+            }
         }
         .padding(3)
         .background(selected ? Color.accentColor.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 8))
-        .help(url.lastPathComponent)
+        .help(details.isEmpty ? url.lastPathComponent : url.lastPathComponent + "\n" + details)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(url.lastPathComponent)
-        .task(id: url) {
-            let result = await FolderThumbnailWorker.shared.thumbnail(for: url)
+        .accessibilityValue(details)
+        .task(id: pixelLimit) {
+            if let thumbnail, thumbnail.pixelLimit >= pixelLimit { return }
+            let result = await FolderThumbnailWorker.worker(for: url).thumbnail(for: url, pixelLimit: pixelLimit)
             guard !Task.isCancelled else { return }
             thumbnail = result
             unavailable = result == nil

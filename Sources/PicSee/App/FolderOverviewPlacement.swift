@@ -22,12 +22,17 @@ enum FolderOverviewPlacement {
         let desired = CGSize(width: max(minimumSize.width, saved?.width ?? preferredSize.width),
                              height: max(minimumSize.height, saved?.height ?? preferredSize.height))
 
+        // Preserve the saved size even if avoiding the viewer would require shrinking it.
+        let fittingScreens = screens.filter { $0.width >= desired.width && $0.height >= desired.height }
+        let preserveSize = saved != nil && !fittingScreens.isEmpty
+        let availableScreens = preserveSize ? fittingScreens : screens
+
         // Compare all four sides on all displays. Larger usable grids win;
         // equal-sized candidates keep screen and side preference (right, left, below, above).
         // If a 16-point gap cannot fit, try touching edges before allowing overlap.
         for gap in [separation, 0] {
             var best: CGRect?
-            for screen in screens {
+            for screen in availableScreens {
                 let right = min(screen.maxX, max(screen.minX, viewer.maxX + gap))
                 let left = min(screen.maxX, max(screen.minX, viewer.minX - gap))
                 let bottom = min(screen.maxY, max(screen.minY, viewer.minY - gap))
@@ -41,6 +46,7 @@ enum FolderOverviewPlacement {
                 for region in regions {
                     guard region.width >= min(minimumSize.width, screen.width),
                           region.height >= min(minimumSize.height, screen.height) else { continue }
+                    if preserveSize && (region.width < desired.width || region.height < desired.height) { continue }
                     let candidate = fitted(size: desired, around: viewer, inside: region)
                     guard overlap(candidate, viewer) == 0 else { continue }
                     if best.map({ area(candidate) > area($0) }) ?? true {
@@ -55,7 +61,7 @@ enum FolderOverviewPlacement {
         // Keep the grid at its desired usable size and choose the least-obstructing
         // screen corner, preferring a saved position if it is equally good.
         var best: CGRect?
-        for screen in screens {
+        for screen in availableScreens {
             let size = CGSize(width: min(desired.width, screen.width), height: min(desired.height, screen.height))
             let xs = [screen.maxX - size.width, screen.minX]
             let ys = [screen.maxY - size.height, screen.minY]

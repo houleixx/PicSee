@@ -49,6 +49,21 @@ final class ImageViewerViewModelTests: XCTestCase {
         XCTAssertEqual(model.currentURL, second)
     }
 
+    func testOverviewIndexUpdatesWhenSnapshotChanges() {
+        let folder = URL(fileURLWithPath: "/tmp", isDirectory: true).standardizedFileURL
+        let first = folder.appendingPathComponent("first.png")
+        let last = folder.appendingPathComponent("last.png")
+        let navigator = FolderImageNavigator(currentImageURL: first, snapshot: [
+            first, folder.appendingPathComponent("clip.mov"), last
+        ])
+        XCTAssertEqual(navigator.overview(in: folder).indices[last], 1)
+        navigator.removeFromSnapshot(first)
+        let updated = navigator.overview(in: folder)
+        XCTAssertEqual(updated.urls, [last])
+        XCTAssertEqual(updated.indices[last], 0)
+        XCTAssertNil(updated.indices[first])
+    }
+
     @MainActor
     func testOverviewFailedImageDoesNotReplaceCurrentImage() async throws {
         let first = try writePNG(named: "01.png", color: .red)
@@ -72,8 +87,40 @@ final class ImageViewerViewModelTests: XCTestCase {
         let thumbnail = try XCTUnwrap(result)
         XCTAssertLessThanOrEqual(thumbnail.image.width, FolderThumbnailWorker.maximumPixelSize)
         XCTAssertEqual(Double(thumbnail.image.width) / Double(thumbnail.image.height), 4, accuracy: 0.1)
+        let limit = FolderThumbnailWorker.pixelLimit(points: 144, scale: 2)
+        XCTAssertEqual(limit, 320)
+        let lane = FolderThumbnailWorker.worker(for: url)
+        let small = await lane.thumbnail(for: url, pixelLimit: limit)
+        let preview = try XCTUnwrap(small)
+        XCTAssertEqual(preview.image.width, limit)
+        XCTAssertEqual(preview.details.dimensions, "1200×300")
+        let bytes = try Data(contentsOf: url).count
+        XCTAssertEqual(preview.details.fileSize, ByteCountFormatStyle(style: .file, spellsOutZero: false).format(Int64(bytes)))
+        XCTAssertTrue(preview.details.text(compact: true).hasPrefix("1200×300\n"))
+        XCTAssertTrue(preview.details.text(compact: false).hasPrefix("1200×300 · "))
+        XCTAssertLessThan(preview.image.bytesPerRow * preview.image.height,
+                          thumbnail.image.bytesPerRow * thumbnail.image.height)
+        let reused = await lane.thumbnail(for: url, pixelLimit: 192)
+        XCTAssertTrue(preview === reused)
+        let upgraded = await lane.thumbnail(for: url, pixelLimit: 448)
+        XCTAssertEqual(upgraded?.image.width, 448)
+        XCTAssertEqual(upgraded?.details.dimensions, preview.details.dimensions)
         let invalid = await worker.thumbnail(for: temporaryDirectory.appendingPathComponent("missing.png"))
         XCTAssertNil(invalid)
+    }
+
+    @MainActor
+    func testOverviewUsesOriginalOrientedJPEGDimensions() async throws {
+        let png = try writePNG(named: "source.png", color: .blue, size: NSSize(width: 640, height: 320))
+        let source = try XCTUnwrap(CGImageSourceCreateWithURL(png as CFURL, nil))
+        let bitmap = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        let url = temporaryDirectory.appendingPathComponent("portrait.jpg")
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, "public.jpeg" as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, bitmap, [kCGImagePropertyOrientation: 6] as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        let result = await FolderThumbnailWorker().thumbnail(for: url, pixelLimit: 128)
+        XCTAssertEqual(result?.details.dimensions, "320×640")
+        XCTAssertEqual(result?.image.height, 128)
     }
 
     @MainActor

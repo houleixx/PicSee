@@ -5,13 +5,13 @@ PicSee 是一个面向 macOS 的轻量级图片查看器，主打“Finder 双�
 **[下载 PicSee（DMG）](https://picsee.pages.dev/download/PicSee.dmg)** · macOS 14 及以上 · [官网](https://picsee.pages.dev/) · [更新日志](CHANGELOG.md) · [历史版本](https://github.com/houleixx/PicSee/releases)
 
 <p align="left">
-  <img src="https://picsee.pages.dev/github-images/preview.png" alt="PicSee 看图窗口和底部工具栏" width="800">
+  <img src="https://picsee.pages.dev/github-images/preview.png?v=0.2.126" alt="PicSee 看图窗口和底部工具栏" width="800">
 </p>
 
 ### 核心功能
 
 - **按 Finder 顺序翻图**　用方向键浏览同一文件夹的照片和视频，也可以用幻灯片自动播放照片。
-- **图片总览**　点击底部四宫格按钮，在独立窗口平铺预览当前文件夹的图片；单击联动大图，双击返回看图，可调整缩略图大小。
+- **图片总览**　点击底部九宫格按钮，在独立窗口浏览当前文件夹的缩略图、原图分辨率和文件大小。单击或按方向键切换大图，双击或按回车返回看图。
 - **查看大图和长截图**　超大图片先显示预览，放大后按需加载细节。阅读长截图时，可选「适合宽度」，再将滚轮设为「上下滚动」。
 - **提取文字**　直接拖选图片里的文字，按 `⌘C` 复制。文字识别在 Mac 本机完成。
 - **查看剪贴板图片**　在看图窗口按 `⌘V` 打开临时图片。关闭或替换前，按 `⌘S` 另存为。
@@ -24,7 +24,7 @@ PicSee 是一个面向 macOS 的轻量级图片查看器，主打“Finder 双�
 按 `⌘⇧A` 框选区域，或输入精确的像素宽高。添加箭头、文字或马赛克后，直接复制或另存为 PNG，原图保持不变。
 
 <p align="left">
-  <img src="https://picsee.pages.dev/github-images/preview-edit.png" alt="PicSee 裁剪选区和标注工具栏" width="800">
+  <img src="https://picsee.pages.dev/github-images/preview-edit.png?v=0.2.126" alt="PicSee 裁剪选区和标注工具栏" width="800">
 </p>
 
 ### 快速上手

@@ -168,14 +168,17 @@ final class UpdateSessionTests: XCTestCase {
         let height: CGFloat = 360
         let inset: CGFloat = 12
         let toolbarHeight = ViewerToolbarMetrics.viewerButtonSize + 2 * ViewerToolbarMetrics.viewerVerticalPadding
-        let wide = NSSize(width: 900, height: height)
-        let narrow = NSSize(width: 650, height: height)
+        let cardWidth: CGFloat = 192
+        // The centered toolbar needs room for the card and both margins on either side.
+        let sideBySideWidth = ViewerToolbarMetrics.viewerWidth + 2 * (cardWidth + 2 * inset)
+        let wide = NSSize(width: sideBySideWidth + 20, height: height)
+        let narrow = NSSize(width: sideBySideWidth - 20, height: height)
         let host = NSHostingView(rootView: ViewerBottomControlsLayout(inset: inset) {
-            Color.clear.frame(width: 192, height: 72)
+            Color.clear.frame(width: cardWidth, height: 72)
                 .onGeometryChange(for: CGRect.self) {
                     $0.frame(in: .named("viewer"))
                 } action: { frame in
-                    guard frame.width == 192 else { return }
+                    guard frame.width == cardWidth else { return }
                     if abs(frame.maxY - (height - inset)) < 1 {
                         besideToolbar.fulfill()
                     } else if abs(frame.maxY - (height - toolbarHeight - 2 * inset)) < 1 {

@@ -304,6 +304,8 @@ final class WindowManager {
         guard let model = currentViewModel else { return }
         if model.isOverviewSidebarVisible {
             setSidebarVisible(false)
+        } else if let folderOverview, folderOverview.window.isVisible, !folderOverview.window.isMiniaturized {
+            folderOverview.dismiss()
         } else {
             showFolderOverview(model.overviewMode)
         }

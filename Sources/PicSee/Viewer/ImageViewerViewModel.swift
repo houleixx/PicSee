@@ -20,6 +20,11 @@ final class ImageViewerViewModel: ObservableObject {
     enum OverviewMode { case window, sidebar }
     var overviewMode: OverviewMode = .window
     @Published var isOverviewSidebarVisible = false
+    @Published var isOverviewWindowVisible = false
+    var visibleOverviewMode: OverviewMode? {
+        if isOverviewSidebarVisible { return .sidebar }
+        return isOverviewWindowVisible ? .window : nil
+    }
     @Published var toast: Toast?
     @Published private(set) var sessionID = UUID()
     @Published private(set) var currentURL: URL

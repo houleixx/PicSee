@@ -5,6 +5,51 @@ import XCTest
 
 @MainActor
 final class ViewerWindowTests: XCTestCase {
+    func testOverviewButtonRestoresMinimizedWindowThenClosesIt() async throws {
+        _ = NSApplication.shared
+        let suite = "PicSee.OverviewToggle.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preference = SidebarWindowPreference(defaults: defaults)
+        preference.prefersSidebar = false
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Fixtures/ocr-test.png")
+        let manager = WindowManager(updateChecker: nil, finderOrderProvider: FilenameFolderOrderProvider(),
+                                    loadingMode: .immediate, sidebarDefaults: defaults)
+        manager.openViewer(for: fixture)
+        let viewer = try XCTUnwrap(manager.currentWindow)
+        defer { viewer.close() }
+        let model = try XCTUnwrap(manager.currentViewModel)
+        XCTAssertNil(model.visibleOverviewMode)
+        manager.toggleFolderOverview()
+        let window = try XCTUnwrap(manager.folderOverview?.window)
+        XCTAssertEqual(model.visibleOverviewMode, .window)
+        for restoreWithButton in [false, true] {
+            let minimized = expectation(forNotification: NSWindow.didMiniaturizeNotification, object: window)
+            window.miniaturize(nil)
+            await fulfillment(of: [minimized], timeout: 4)
+            XCTAssertNil(model.visibleOverviewMode)
+            let restored = expectation(forNotification: NSWindow.didDeminiaturizeNotification, object: window)
+            if restoreWithButton { manager.toggleFolderOverview() } else { window.deminiaturize(nil) }
+            await fulfillment(of: [restored], timeout: 4)
+            XCTAssertTrue(manager.folderOverview?.window === window)
+            XCTAssertTrue(window.isVisible)
+            XCTAssertEqual(model.visibleOverviewMode, .window)
+        }
+        viewer.makeKeyAndOrderFront(nil)
+        manager.toggleFolderOverview()
+        XCTAssertNil(manager.folderOverview)
+        XCTAssertFalse(window.isVisible)
+        XCTAssertNil(model.visibleOverviewMode)
+        XCTAssertFalse(preference.prefersSidebar)
+        manager.toggleFolderOverview()
+        let reopened = try XCTUnwrap(manager.folderOverview?.window)
+        XCTAssertEqual(model.visibleOverviewMode, .window)
+        reopened.performClose(nil)
+        XCTAssertNil(model.visibleOverviewMode)
+        XCTAssertNil(manager.folderOverview)
+    }
+
     func testFolderOverviewHasIndependentWindowAndClosesWithViewer() throws {
         _ = NSApplication.shared
         let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()

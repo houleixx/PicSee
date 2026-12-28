@@ -509,7 +509,7 @@ struct ImageViewerView: View {
                 onToggleImageParameters: { setImageParametersVisible(!imageParametersVisible) },
                 pinning: pinningController,
                 canShowFolderOverview: viewModel.canShowFolderOverview,
-                sidebarVisible: viewModel.isOverviewSidebarVisible,
+                visibleOverviewMode: viewModel.visibleOverviewMode,
                 onShowFolderOverview: onShowFolderOverview,
                 onChooseOverviewMode: onChooseOverviewMode
             )
@@ -670,7 +670,14 @@ struct ImageToolBar: View {
     let onToggleImageParameters: () -> Void
     @ObservedObject var pinning: WindowPinningController
     var canShowFolderOverview = false
-    var sidebarVisible = false
+    var visibleOverviewMode: ImageViewerViewModel.OverviewMode?
+    private var overviewHelp: String {
+        switch visibleOverviewMode {
+        case .sidebar: return L10n.text("收起右侧列表")
+        case .window: return L10n.text("关闭图片总览")
+        case nil: return L10n.text("图片总览（右键切换显示方式）")
+        }
+    }
     var onShowFolderOverview: () -> Void = {}
     var onChooseOverviewMode: (ImageViewerViewModel.OverviewMode) -> Void = { _ in }
 
@@ -714,11 +721,11 @@ struct ImageToolBar: View {
                     .frame(width: ViewerToolbarMetrics.viewerButtonSize, height: ViewerToolbarMetrics.viewerButtonSize)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(ViewerToolbarButtonStyle(selected: sidebarVisible))
+            .buttonStyle(ViewerToolbarButtonStyle(selected: visibleOverviewMode != nil))
             .accessibilityLabel(L10n.text("图片总览"))
-            .accessibilityAddTraits(sidebarVisible ? .isSelected : [])
-            .help(sidebarVisible ? L10n.text("收起右侧列表") : L10n.text("图片总览（右键切换显示方式）"))
-            .disabled(!canShowFolderOverview && !sidebarVisible)
+            .accessibilityAddTraits(visibleOverviewMode != nil ? .isSelected : [])
+            .help(overviewHelp)
+            .disabled(!canShowFolderOverview && visibleOverviewMode == nil)
             .contextMenu {
                 Button { onChooseOverviewMode(.window) } label: {
                     Label(L10n.text("独立窗口"), systemImage: "macwindow")

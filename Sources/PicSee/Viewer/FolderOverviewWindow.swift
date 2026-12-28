@@ -91,6 +91,7 @@ actor FolderThumbnailWorker {
 final class FolderOverviewWindowController: NSObject, NSWindowDelegate {
     let window: NSWindow
     private weak var viewer: NSWindow?
+    private weak var model: ImageViewerViewModel?
     private var themeObserver: AnyCancellable?
     private var languageObserver: AnyCancellable?
     private var restoreViewerFocus = true
@@ -99,6 +100,7 @@ final class FolderOverviewWindowController: NSObject, NSWindowDelegate {
 
     init(model: ImageViewerViewModel, viewer: NSWindow, onDock: @escaping () -> Void) {
         self.viewer = viewer
+        self.model = model
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 650),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
@@ -139,6 +141,15 @@ final class FolderOverviewWindowController: NSObject, NSWindowDelegate {
         }
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
+        model?.isOverviewWindowVisible = true
+    }
+
+    func windowDidMiniaturize(_ notification: Notification) {
+        model?.isOverviewWindowVisible = false
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        model?.isOverviewWindowVisible = true
     }
 
     func dismiss(restoreViewerFocus: Bool = true) {
@@ -147,6 +158,7 @@ final class FolderOverviewWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        model?.isOverviewWindowVisible = false
         window.saveFrame(usingName: Self.frameName)
         if restoreViewerFocus { viewer?.makeKeyAndOrderFront(nil) }
         onClose?()

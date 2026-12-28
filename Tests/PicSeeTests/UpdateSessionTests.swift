@@ -5,6 +5,94 @@ import XCTest
 
 @MainActor
 final class UpdateSessionTests: XCTestCase {
+    func testUpdateRestoresMixedOverviewLayoutsWithoutOpeningDetachedWindow() async throws {
+        _ = NSApplication.shared
+        let suite = "PicSee.MixedOverview.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preference = SidebarWindowPreference(defaults: defaults)
+        preference.registerDefaults()
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Fixtures/ocr-test.png")
+        func makeViewer() -> WindowManager {
+            WindowManager(updateChecker: nil, finderOrderProvider: FilenameFolderOrderProvider(),
+                          loadingMode: .immediate, sidebarDefaults: defaults)
+        }
+        let original = [makeViewer(), makeViewer(), makeViewer()]
+        for manager in original { manager.openViewer(for: fixture, presentsWindow: false) }
+        original[0].toggleFolderOverview()
+        original[2].showFolderOverview(.window)
+        let session = UpdateSession(viewer: original[0].captureUpdateViewer(),
+            additionalViewers: original.dropFirst().compactMap { $0.captureUpdateViewer() })
+        original.forEach { $0.currentWindow?.close() }
+        let saved = try JSONDecoder().decode(UpdateSession.self, from: JSONEncoder().encode(session))
+        let states = [try XCTUnwrap(saved.viewer)] + (saved.additionalViewers ?? [])
+        XCTAssertEqual(states.map(\.overviewLayout), [.sidebarExpanded, .sidebarCollapsed, .window])
+        preference.prefersSidebar = true
+        preference.isSidebarVisible = true
+        let viewers = states.map { _ in makeViewer() }
+        defer { viewers.forEach { $0.currentWindow?.close() } }
+        let ready = expectation(description: "All viewers restored")
+        ready.expectedFulfillmentCount = states.count
+        for (manager, state) in zip(viewers, states) {
+            manager.restoreUpdateViewer(state) { ready.fulfill() }
+        }
+        await fulfillment(of: [ready], timeout: 4)
+        XCTAssertEqual(viewers.map { $0.currentViewModel?.overviewMode }, [.sidebar, .sidebar, .window])
+        XCTAssertEqual(viewers.map { $0.currentViewModel?.visibleOverviewMode }, [.sidebar, nil, nil])
+        XCTAssertTrue(viewers.allSatisfy { $0.folderOverview == nil })
+        XCTAssertTrue(preference.isSidebarVisible)
+        XCTAssertTrue(preference.prefersSidebar)
+    }
+
+    func testFirstOverviewToggleAfterUpdateCollapsesRestoredSidebar() async throws {
+        _ = NSApplication.shared
+        let suite = "PicSee.RestoredSidebar.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preference = SidebarWindowPreference(defaults: defaults)
+        preference.prefersSidebar = true
+        preference.isSidebarVisible = true
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Fixtures/ocr-test.png")
+        let manager = WindowManager(updateChecker: nil, finderOrderProvider: FilenameFolderOrderProvider(),
+            loadingMode: .background, screenGeometryOverride: (CGRect(x: 0, y: 0, width: 1440, height: 900), 2),
+            sidebarDefaults: defaults)
+        let original = WindowManager(updateChecker: nil, finderOrderProvider: FilenameFolderOrderProvider(),
+            loadingMode: .immediate, sidebarDefaults: defaults)
+        let beforeUpdate = AppDelegate(windowManager: original)
+        original.openViewer(for: fixture)
+        let originalWindow = try XCTUnwrap(original.currentWindow)
+        originalWindow.setFrame(CGRect(x: 352, y: 257, width: 964, height: 435), display: true)
+        let file = try beforeUpdate.captureUpdateSession().write()
+        originalWindow.close()
+        let session = try XCTUnwrap(UpdateSession.consume(arguments: [
+            "PicSee", "--picsee-update-session", file.path, "--picsee-update-success"
+        ]))
+        let state = try XCTUnwrap(session.viewer)
+        XCTAssertEqual(state.overviewLayout, .sidebarExpanded)
+        preference.prefersSidebar = false
+        preference.isSidebarVisible = false
+        let restored = expectation(description: "Restored viewer ready")
+        let delegate = AppDelegate(windowManager: manager)
+        delegate.restoreUpdateSession(session) { restored.fulfill() }
+        defer { manager.currentWindow?.close() }
+        await fulfillment(of: [restored], timeout: 4)
+        let model = try XCTUnwrap(manager.currentViewModel)
+        let window = try XCTUnwrap(manager.currentWindow)
+        XCTAssertEqual(model.visibleOverviewMode, .sidebar)
+        XCTAssertFalse(preference.prefersSidebar)
+        XCTAssertFalse(preference.isSidebarVisible)
+        let host = try XCTUnwrap(window.contentViewController as? NSHostingController<ImageViewerView>)
+        host.rootView.onShowFolderOverview()
+        XCTAssertNil(model.visibleOverviewMode)
+        XCTAssertFalse(preference.isSidebarVisible)
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertNil(model.visibleOverviewMode)
+        XCTAssertNil(manager.folderOverview)
+        XCTAssertEqual(window.frame.width, state.frame.width - 215, accuracy: 1)
+    }
+
     func testAutoHiddenToolbarReservesItsFullSizeForUpdateCard() {
         _ = NSApplication.shared
         let size = CGSize(width: 320, height: 40)
@@ -311,7 +399,10 @@ final class UpdateSessionTests: XCTestCase {
         manager.restoreUpdateViewer(state) { DispatchQueue.main.async { restored.fulfill() } }
         defer { manager.currentWindow?.close() }
         await fulfillment(of: [restored], timeout: 3)
-        XCTAssertEqual(manager.captureUpdateViewer(), state)
+        var recaptured = try XCTUnwrap(manager.captureUpdateViewer())
+        XCTAssertNotNil(recaptured.overviewLayout)
+        recaptured.overviewLayout = nil // The original session predates per-window layouts.
+        XCTAssertEqual(recaptured, state)
         let window = try XCTUnwrap(manager.currentWindow)
         let model = try XCTUnwrap(manager.currentViewModel)
         model.navigate(to: second)

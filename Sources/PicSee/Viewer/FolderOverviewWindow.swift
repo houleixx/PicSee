@@ -238,16 +238,9 @@ private struct FolderOverviewView: View {
                                                     layout: .details(compact: cellWidth < 128), selected: selection == url)
                                     .id(url)
                                     .contentShape(Rectangle())
-                                    .onTapGesture(count: 2) {
-                                        guard model.canShowFolderOverview else { return }
-                                        select(url); onOpen()
-                                    }
                                     .onTapGesture { select(url) }
                                     .accessibilityAddTraits(selection == url ? .isSelected : [])
-                                    .accessibilityAction {
-                                        guard model.canShowFolderOverview else { return }
-                                        select(url); onOpen()
-                                    }
+                                    .accessibilityAction { select(url) }
                             }
                         }
                         .padding(12)

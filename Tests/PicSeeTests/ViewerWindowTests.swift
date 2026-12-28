@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import XCTest
 @testable import PicSee
 
@@ -175,8 +176,13 @@ final class ViewerWindowTests: XCTestCase {
         settle()
         XCTAssertEqual(model.currentURL, landscape)
         XCTAssertEqual(window.frame, manualFrame)
-        manager.toggleFolderOverview()
+        let canvasWidth = canvas.bounds.width
+        // A surrounding SwiftUI animation must not slide the sidebar or resize the canvas.
+        withAnimation(.linear(duration: 1)) { manager.toggleFolderOverview() }
         XCTAssertFalse(model.isOverviewSidebarVisible)
+        XCTAssertEqual(window.frame.minX, manualFrame.minX)
+        XCTAssertEqual(window.frame.width, manualFrame.width - 215)
+        XCTAssertEqual(canvas.bounds.width, canvasWidth, accuracy: 1)
         settle()
         XCTAssertEqual(window.frame, NSRect(x: manualFrame.minX, y: manualFrame.minY,
                                              width: manualFrame.width - 215, height: manualFrame.height))
@@ -186,9 +192,12 @@ final class ViewerWindowTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(collapsed.currentViewModel).overviewMode, .sidebar)
         collapsed.currentWindow?.close()
 
-        manager.toggleFolderOverview()
+        withAnimation(.linear(duration: 1)) { manager.toggleFolderOverview() }
+        XCTAssertEqual(window.frame, manualFrame)
+        XCTAssertEqual(canvas.bounds.width, canvasWidth, accuracy: 1)
         settle()
         XCTAssertEqual(window.frame, manualFrame)
+        XCTAssertEqual(canvas.bounds.width, canvasWidth, accuracy: 1)
         let reopened = makeManager(.background)
         reopened.openViewer(for: portrait)
         let deadline = Date().addingTimeInterval(4)

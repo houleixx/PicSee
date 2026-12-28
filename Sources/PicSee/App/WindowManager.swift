@@ -278,13 +278,24 @@ final class WindowManager {
         } else if normal {
             sidebarPreference.save(currentFrame)
         }
-        model.isOverviewSidebarVisible = visible
+        // Keep SwiftUI's sidebar layout in sync with the immediate AppKit resize.
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            model.isOverviewSidebarVisible = visible
+        }
         guard normal, let screen else { return }
         let target = SidebarWindowPreference.toggledFrame(from: currentFrame, visible: visible, in: screen)
         // Release the old layout's size constraints before applying the anchored frame.
         applyFixedWindowState(false, to: window)
-        window.contentView?.layoutSubtreeIfNeeded()
-        window.setFrame(target, display: true)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            context.allowsImplicitAnimation = false
+            window.contentView?.layoutSubtreeIfNeeded()
+            window.setFrame(target, display: false, animate: false)
+            window.contentView?.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+        }
         applyFixedWindowState(WindowFramePreference.isFixedEnabled(), to: window)
         saveWindowFrame(window)
     }

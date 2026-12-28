@@ -49,6 +49,22 @@ final class ImageViewerViewModelTests: XCTestCase {
         XCTAssertEqual(model.currentURL, second)
     }
 
+    @MainActor
+    func testRepeatedOverviewClickDoesNotRestartPendingImage() async throws {
+        let first = try writePNG(named: "01.png", color: .red)
+        let second = try writePNG(named: "02.png", color: .blue)
+        let model = ImageViewerViewModel(imageURL: first)
+        try await waitUntil { model.canShowFolderOverview && model.image != nil }
+        var starts = 0
+        let observer = model.$isImageLoading.sink { if $0 { starts += 1 } }
+        defer { observer.cancel() }
+        model.selectOverviewImage(second)
+        XCTAssertTrue(model.isImageLoading)
+        model.selectOverviewImage(second)
+        try await waitUntil { model.currentURL == second && !model.isImageLoading }
+        XCTAssertEqual(starts, 1)
+    }
+
     func testOverviewIndexUpdatesWhenSnapshotChanges() {
         let folder = URL(fileURLWithPath: "/tmp", isDirectory: true).standardizedFileURL
         let first = folder.appendingPathComponent("first.png")

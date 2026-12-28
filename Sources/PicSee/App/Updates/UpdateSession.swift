@@ -3,6 +3,9 @@ import AppKit
 /// A one-shot handoff to the process launched by the installer, never a normal-launch preference.
 struct UpdateSession: Codable, Equatable {
     struct Viewer: Codable, Equatable {
+        enum OverviewLayout: String, Codable {
+            case sidebarExpanded, sidebarCollapsed, window
+        }
         var url: URL
         var frame: CGRect
         var zoom: CGFloat
@@ -11,6 +14,8 @@ struct UpdateSession: Codable, Equatable {
         var fullScreen: Bool
         var desktopFullScreen: Bool
         var minimized: Bool
+        // Older installers only passed the viewer frame and image transforms.
+        var overviewLayout: OverviewLayout? = nil
     }
 
     var viewer: Viewer?

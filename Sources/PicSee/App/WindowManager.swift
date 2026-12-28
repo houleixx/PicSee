@@ -345,11 +345,13 @@ final class WindowManager {
             zoom: model.zoomScale, pan: model.panOffset, rotation: model.rotationDegrees,
             fullScreen: window.styleMask.contains(.fullScreen),
             desktopFullScreen: (window as? ViewerWindow)?.isTemporaryDesktopFullScreenActive == true,
-            minimized: window.isMiniaturized)
+            minimized: window.isMiniaturized,
+            overviewLayout: model.overviewMode == .window ? .window :
+                (model.isOverviewSidebarVisible ? .sidebarExpanded : .sidebarCollapsed))
     }
 
     func restoreUpdateViewer(_ state: UpdateSession.Viewer, completion: @escaping @MainActor () -> Void = {}) {
-        openViewer(for: state.url, presentsWindow: false)
+        openViewer(url: state.url, initialImage: nil, presentsWindow: false, restoring: state.overviewLayout)
         guard let window = currentWindow, let model = currentViewModel else {
             completion()
             return
@@ -449,7 +451,8 @@ final class WindowManager {
         openViewer(url: clipboard.url, initialImage: clipboard.photo, presentsWindow: true)
     }
 
-    private func openViewer(url: URL, initialImage: LoadedImage?, presentsWindow: Bool) {
+    private func openViewer(url: URL, initialImage: LoadedImage?, presentsWindow: Bool,
+                            restoring layout: UpdateSession.Viewer.OverviewLayout? = nil) {
         guard currentWindow == nil else { return }
 
         let viewModel = ImageViewerViewModel(
@@ -477,9 +480,12 @@ final class WindowManager {
             styleMask: styleMask
         )
         let initialWindowFrame: NSRect
-        viewModel.overviewMode = sidebarPreference.prefersSidebar ? .sidebar : .window
-        if sidebarPreference.prefersSidebar, sidebarPreference.isSidebarVisible,
-           url.isFileURL, FolderImageNavigator.isSupportedImage(url),
+        // Restore each window independently without changing the next normal open.
+        let prefersSidebar = layout.map { $0 != .window } ?? sidebarPreference.prefersSidebar
+        viewModel.overviewMode = prefersSidebar ? .sidebar : .window
+        let expanded = layout.map { $0 == .sidebarExpanded } ??
+            (sidebarPreference.isSidebarVisible && url.isFileURL && FolderImageNavigator.isSupportedImage(url))
+        if prefersSidebar, expanded,
            let screen = screenGeometry(for: nil)?.visibleFrame {
             initialWindowFrame = sidebarFrame(on: screen)
             viewModel.isOverviewSidebarVisible = true

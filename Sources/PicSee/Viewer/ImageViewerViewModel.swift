@@ -415,6 +415,8 @@ final class ImageViewerViewModel: ObservableObject {
               let index = navigator.index(of: url) else { return }
         slideshow.stop()
         pendingNavigationDirections.removeAll()
+        // A second click on a thumbnail must not cancel and restart its pending decode.
+        if requested?.url == url, requested?.index == index { return }
         navigationRevision += 1
         if url == currentURL, image != nil {
             imageLoadRevision += 1

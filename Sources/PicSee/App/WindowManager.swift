@@ -196,7 +196,6 @@ final class WindowManager {
     private var automaticImageObserver: AnyCancellable?
     private var automaticVideoObserver: AnyCancellable?
     private let sidebarPreference: SidebarWindowPreference
-    private var frameBeforeSidebar: NSRect?
     private var frameBeforeVideo: NSRect?
     private var sizingNavigationObserver: AnyCancellable?
     private var automaticSizePreferenceObserver: AnyCancellable?
@@ -267,26 +266,27 @@ final class WindowManager {
     }
 
     private func setSidebarVisible(_ visible: Bool) {
-        guard let model = currentViewModel, model.isOverviewSidebarVisible != visible,
-              let window = currentWindow as? ViewerWindow else { return }
+        guard let model = currentViewModel, let window = currentWindow as? ViewerWindow else { return }
+        sidebarPreference.isSidebarVisible = visible
+        guard model.isOverviewSidebarVisible != visible else { return }
         let normal = !window.isNativeFullScreenTransitionActive && !window.styleMask.contains(.fullScreen)
             && !window.isTemporaryDesktopFullScreenActive
+        let currentFrame = window.frame
+        let screen = screenGeometry(for: window)?.visibleFrame
         if visible {
-            frameBeforeSidebar = frameBeforeVideo ?? window.persistableFrame
             frameBeforeVideo = nil
         } else if normal {
-            sidebarPreference.save(window.frame)
+            sidebarPreference.save(currentFrame)
         }
         model.isOverviewSidebarVisible = visible
-        defer { if !visible { frameBeforeSidebar = nil } }
-        guard normal, let screen = screenGeometry(for: window)?.visibleFrame else { return }
-        let target = visible ? sidebarFrame(on: screen) : WindowResizeGeometry.clamped(
-            frameBeforeSidebar ?? window.frame, to: screen, minimumSize: WindowPlacement.minimumWindowSize)
-        // Release the old layout's size constraints before restoring the other frame.
-        window.contentView?.layoutSubtreeIfNeeded()
+        guard normal, let screen else { return }
+        let target = SidebarWindowPreference.toggledFrame(from: currentFrame, visible: visible, in: screen)
+        // Release the old layout's size constraints before applying the anchored frame.
         applyFixedWindowState(false, to: window)
+        window.contentView?.layoutSubtreeIfNeeded()
         window.setFrame(target, display: true)
         applyFixedWindowState(WindowFramePreference.isFixedEnabled(), to: window)
+        saveWindowFrame(window)
     }
 
     func toggleFolderOverview() {
@@ -464,11 +464,11 @@ final class WindowManager {
             styleMask: styleMask
         )
         let initialWindowFrame: NSRect
-        if sidebarPreference.prefersSidebar, url.isFileURL, FolderImageNavigator.isSupportedImage(url),
+        viewModel.overviewMode = sidebarPreference.prefersSidebar ? .sidebar : .window
+        if sidebarPreference.prefersSidebar, sidebarPreference.isSidebarVisible,
+           url.isFileURL, FolderImageNavigator.isSupportedImage(url),
            let screen = screenGeometry(for: nil)?.visibleFrame {
-            frameBeforeSidebar = ordinaryFrame
             initialWindowFrame = sidebarFrame(on: screen)
-            viewModel.overviewMode = .sidebar
             viewModel.isOverviewSidebarVisible = true
         } else {
             initialWindowFrame = ordinaryFrame
@@ -727,7 +727,6 @@ final class WindowManager {
                 self?.automaticImageObserver = nil
                 self?.automaticVideoObserver = nil
                 self?.frameBeforeVideo = nil
-                self?.frameBeforeSidebar = nil
                 self?.sizingNavigationObserver = nil
                 self?.automaticSizePreferenceObserver = nil
                 self?.automaticDisplayModeObserver = nil

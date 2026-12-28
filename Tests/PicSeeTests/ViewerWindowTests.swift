@@ -67,7 +67,7 @@ final class ViewerWindowTests: XCTestCase {
         defer { window.close() }
         func settle() { RunLoop.current.run(until: Date().addingTimeInterval(0.08)) }
         settle()
-        XCTAssertTrue(model.isOverviewSidebarVisible)
+        XCTAssertFalse(model.isOverviewSidebarVisible)
         for sidebar in [true, false] {
             manager.showFolderOverview(sidebar ? .sidebar : .window)
             settle()
@@ -152,7 +152,8 @@ final class ViewerWindowTests: XCTestCase {
         XCTAssertNil(manager.folderOverview)
         XCTAssertTrue(model.isOverviewSidebarVisible)
         let frame = window.frame
-        XCTAssertEqual(frame, NSRect(x: 120, y: 60, width: 960, height: 680))
+        XCTAssertEqual(frame, NSRect(x: originalFrame.minX, y: originalFrame.minY,
+                                      width: originalFrame.width + 215, height: originalFrame.height))
         let canvas = try XCTUnwrap(window.resizeCanvas)
         XCTAssertLessThan(canvas.bounds.width, window.contentView!.bounds.width)
         model.selectOverviewImage(portrait)
@@ -166,7 +167,8 @@ final class ViewerWindowTests: XCTestCase {
         settle()
         XCTAssertEqual(window.frame, frame)
         XCTAssertGreaterThan(model.zoomScale, 1)
-        window.setContentSize(NSSize(width: 790, height: 460))
+        // Move as well as resize the sidebar; closing must use this live frame.
+        window.setFrame(NSRect(x: 160, y: 160, width: 790, height: 460), display: true)
         let manualFrame = window.frame
         XCTAssertNotEqual(manualFrame, frame)
         model.navigateToPrevious()
@@ -176,7 +178,14 @@ final class ViewerWindowTests: XCTestCase {
         manager.toggleFolderOverview()
         XCTAssertFalse(model.isOverviewSidebarVisible)
         settle()
-        XCTAssertEqual(window.frame, originalFrame)
+        XCTAssertEqual(window.frame, NSRect(x: manualFrame.minX, y: manualFrame.minY,
+                                             width: manualFrame.width - 215, height: manualFrame.height))
+        let collapsed = makeManager()
+        collapsed.openViewer(for: portrait, presentsWindow: false)
+        XCTAssertFalse(try XCTUnwrap(collapsed.currentViewModel).isOverviewSidebarVisible)
+        XCTAssertEqual(try XCTUnwrap(collapsed.currentViewModel).overviewMode, .sidebar)
+        collapsed.currentWindow?.close()
+
         manager.toggleFolderOverview()
         settle()
         XCTAssertEqual(window.frame, manualFrame)

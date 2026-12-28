@@ -1,0 +1,191 @@
+name: Build v0.2.128 on Intel
+
+on:
+  push:
+    branches:
+      - release/publish-v0.2.128
+    paths:
+      - .github/workflows/release-v0.2.128-intel.yml
+
+permissions:
+  contents: write
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  release:
+    runs-on: macos-15-intel
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: e2ac887bd27784760c6977730aaf9927d46bff42
+
+      - name: Verify release tag and absence of an existing release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = e2ac887bd27784760c6977730aaf9927d46bff42
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v0.2.128" --jq .object.sha)" = e2ac887bd27784760c6977730aaf9927d46bff42
+          if gh release view v0.2.128 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'Release already exists; refusing to overwrite it.' >&2
+            exit 1
+          fi
+
+      - name: Intel native logic and regression tests
+        run: bash Scripts/test-swift.sh logic
+      - name: Intel sidebar interaction regression
+        run: swift test --skip-build --disable-swift-testing --filter 'ViewerWindowTests/testOverviewSidebarKeepsOneWindowDuringNavigationRotationAndZoom'
+
+      - name: Resolve version
+        id: version
+        shell: bash
+        run: |
+          VERSION=0.2.128
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "dmg_name=PicSee-$VERSION.dmg" >> "$GITHUB_OUTPUT"
+
+      - name: Make scripts executable
+        run: chmod +x Scripts/build-app.sh Scripts/build-dmg.sh
+
+      - name: Set up Python for DMG layout
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check localization coverage
+        run: python3 Scripts/check-localizations.py
+
+      - name: Configure signing identity
+        id: signing
+        env:
+          MACOS_CERTIFICATE_BASE64: ${{ secrets.MACOS_CERTIFICATE_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+        run: |
+          if [ -z "$MACOS_CERTIFICATE_BASE64" ]; then
+            echo "No Developer ID certificate configured, falling back to ad-hoc signing"
+            echo "PICSEE_CODESIGN_IDENTITY=-" >> "$GITHUB_ENV"
+            echo "has_certificate=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          CERTIFICATE_PATH="$RUNNER_TEMP/developer-id.p12"
+          KEYCHAIN_PATH="$RUNNER_TEMP/app-signing.keychain-db"
+
+          echo "$MACOS_CERTIFICATE_BASE64" | base64 --decode > "$CERTIFICATE_PATH"
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERTIFICATE_PATH" -P "$MACOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+
+          CODESIGN_IDENTITY="$(
+            security find-identity -v -p codesigning "$KEYCHAIN_PATH" \
+              | awk 'NR == 1 { print $2 }'
+          )"
+          if [ -z "$CODESIGN_IDENTITY" ]; then
+            echo "No valid codesigning identity found in imported keychain" >&2
+            exit 1
+          fi
+          echo "PICSEE_CODESIGN_IDENTITY=$CODESIGN_IDENTITY" >> "$GITHUB_ENV"
+          echo "has_certificate=true" >> "$GITHUB_OUTPUT"
+
+      - name: Build DMG
+        run: |
+          PICSEE_VERSION="${{ steps.version.outputs.version }}" \
+          PICSEE_BUILD_NUMBER="${{ github.run_number }}" \
+          PICSEE_SKIP_LOCAL_INSTALL=1 \
+          PICSEE_CODESIGN_IDENTITY="$PICSEE_CODESIGN_IDENTITY" \
+          Scripts/build-dmg.sh
+
+      - name: Verify universal binary
+        run: |
+          lipo -info build/PicSee.app/Contents/MacOS/PicSee
+          lipo -verify_arch arm64 x86_64 build/PicSee.app/Contents/MacOS/PicSee
+
+      - name: Verify installer contents and layout
+        run: bash Tests/verify-dmg.sh "build/dmg/${{ steps.version.outputs.dmg_name }}"
+
+      - name: Notarize DMG
+        if: ${{ steps.signing.outputs.has_certificate == 'true' }}
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          set -o pipefail
+
+          for name in APPLE_ID APPLE_TEAM_ID APPLE_APP_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::$name secret is empty"
+              exit 1
+            fi
+          done
+
+          DMG_PATH="build/dmg/${{ steps.version.outputs.dmg_name }}"
+          NOTARY_OUTPUT="$RUNNER_TEMP/notarytool-submit.json"
+
+          xcrun notarytool submit "$DMG_PATH" \
+            --apple-id "$APPLE_ID" \
+            --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_APP_PASSWORD" \
+            --wait \
+            --timeout 30m \
+            --output-format json | tee "$NOTARY_OUTPUT"
+
+          xcrun stapler staple "$DMG_PATH"
+          xcrun stapler validate "$DMG_PATH"
+          codesign --verify --strict "$DMG_PATH"
+          spctl --assess --type open --context context:primary-signature --verbose=4 "$DMG_PATH"
+
+      - name: Copy verified DMG to stable download name
+        env:
+          DMG_NAME: ${{ steps.version.outputs.dmg_name }}
+        run: |
+          set -euo pipefail
+          DMG_PATH="build/dmg/$DMG_NAME"
+          hdiutil verify "$DMG_PATH"
+          cp "$DMG_PATH" build/dmg/PicSee.dmg
+          cmp "$DMG_PATH" build/dmg/PicSee.dmg
+          shasum -a 256 "$DMG_PATH" build/dmg/PicSee.dmg
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.version.outputs.dmg_name }}
+          path: |
+            build/dmg/${{ steps.version.outputs.dmg_name }}
+            build/dmg/PicSee.dmg
+
+      - name: Prepare release notes
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          lines = Path("CHANGELOG.md").read_text().splitlines()
+          heading = f"## [{os.environ['RELEASE_VERSION']}]"
+          start = next(i for i, line in enumerate(lines) if line.startswith(heading))
+          end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## [")), len(lines))
+          notes = "\n".join(lines[start + 1:end]).strip()
+          Path("build/release-notes.md").write_text(notes + "\n")
+          PY
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.2.128
+          files: |
+            build/dmg/${{ steps.version.outputs.dmg_name }}
+            build/dmg/PicSee.dmg
+          fail_on_unmatched_files: true
+          body_path: build/release-notes.md
+          generate_release_notes: true

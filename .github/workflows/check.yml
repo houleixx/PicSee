@@ -17,18 +17,5 @@ jobs:
     runs-on: ${{ inputs.apple_silicon && 'macos-26' || 'macos-15-intel' }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Swift logic and regression tests
-        run: bash Scripts/test-swift.sh logic
-      # Intel hosted VMs abort in Metal when creating the viewer window.
-      - name: Sidebar window interaction regression
-        if: runner.arch == 'ARM64'
-        run: swift test --skip-build --disable-swift-testing --filter 'ViewerWindowTests/testOverviewSidebarKeepsOneWindowDuringNavigationRotationAndZoom'
-      - name: Localization coverage
-        run: python3 Scripts/check-localizations.py
-      - name: Website language tests
-        run: node --test Tests/Website/language.test.cjs
-      - name: DMG build script tests
-        run: bash Tests/build-dmg-tests.sh
+      - name: Project checks
+        uses: ./.github/actions/project-checks

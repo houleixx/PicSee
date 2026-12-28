@@ -16,6 +16,8 @@ jobs:
           node-version: '22'
       - name: Swift logic and regression tests
         run: bash Scripts/test-swift.sh logic
+      - name: Sidebar window interaction regression
+        run: swift test --skip-build --disable-swift-testing --filter 'ViewerWindowTests/testOverviewSidebarKeepsOneWindowDuringNavigationRotationAndZoom'
       - name: Localization coverage
         run: python3 Scripts/check-localizations.py
       - name: Website language tests

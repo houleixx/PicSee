@@ -3,6 +3,56 @@ import XCTest
 @testable import PicSee
 
 final class WindowPlacementTests: XCTestCase {
+    func testSidebarVisibilityDefaultsToHiddenAndRemembersExplicitChanges() throws {
+        let suite = "PicSee.SidebarVisibility.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preference = SidebarWindowPreference(defaults: defaults)
+        // Simulate an installation upgraded from v0.2.127 with sidebar mode selected.
+        preference.prefersSidebar = true
+        preference.registerDefaults()
+        XCTAssertTrue(preference.prefersSidebar)
+        XCTAssertFalse(preference.isSidebarVisible)
+
+        preference.isSidebarVisible = true
+        XCTAssertTrue(SidebarWindowPreference(defaults: defaults).isSidebarVisible)
+        preference.isSidebarVisible = false
+        XCTAssertFalse(SidebarWindowPreference(defaults: defaults).isSidebarVisible)
+        XCTAssertTrue(preference.prefersSidebar)
+        preference.prefersSidebar = false
+        XCTAssertFalse(preference.isSidebarVisible)
+    }
+
+    func testSidebarToggleUsesCurrentFrameAndPreservesLeftEdge() {
+        let screen = NSRect(x: -1200, y: 24, width: 1200, height: 800)
+        let original = NSRect(x: -1000, y: 150, width: 480, height: 400)
+        let expanded = SidebarWindowPreference.toggledFrame(from: original, visible: true, in: screen)
+        XCTAssertEqual(expanded, NSRect(x: -1000, y: 150, width: 695, height: 400))
+        XCTAssertEqual(SidebarWindowPreference.toggledFrame(from: expanded, visible: false, in: screen), original)
+
+        let moved = NSRect(x: -800, y: 180, width: 760, height: 420)
+        let collapsed = SidebarWindowPreference.toggledFrame(from: moved, visible: false, in: screen)
+        XCTAssertEqual(collapsed, NSRect(x: -800, y: 180, width: 545, height: 420))
+        XCTAssertEqual(collapsed.maxY, moved.maxY)
+    }
+
+    func testSidebarToggleFitsNearScreenRightEdge() {
+        let screen = NSRect(x: 0, y: 0, width: 1200, height: 800)
+        let nearEdge = NSRect(x: 600, y: 100, width: 550, height: 400)
+        let expanded = SidebarWindowPreference.toggledFrame(from: nearEdge, visible: true, in: screen)
+        XCTAssertEqual(expanded.minX, nearEdge.minX)
+        XCTAssertEqual(expanded.maxX, screen.maxX)
+        let collapsed = SidebarWindowPreference.toggledFrame(from: expanded, visible: false, in: screen)
+        XCTAssertEqual(collapsed.minX, expanded.minX)
+        XCTAssertEqual(collapsed.width, 385)
+        let farRight = NSRect(x: 880, y: 100, width: 320, height: 400)
+        let minimumExpanded = SidebarWindowPreference.toggledFrame(from: farRight, visible: true, in: screen)
+        XCTAssertTrue(screen.contains(minimumExpanded))
+        XCTAssertEqual(minimumExpanded.width, 535)
+        XCTAssertEqual(SidebarWindowPreference.toggledFrame(from: minimumExpanded, visible: false, in: screen).minX,
+                       minimumExpanded.minX)
+    }
+
     func testSidebarRestoresItsDisplayOrFitsTheRemainingScreen() throws {
         let suite = "PicSee.SidebarFrame.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

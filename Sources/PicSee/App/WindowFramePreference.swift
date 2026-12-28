@@ -149,12 +149,14 @@ enum WindowResizeGeometry {
 /// The docked gallery owns a separate frame, independent of media dimensions.
 struct SidebarWindowPreference {
     static let sidebarWidth: CGFloat = 214
+    private static let sidebarExtent = sidebarWidth + 1 // Including the divider.
     let defaults: UserDefaults
     private let modeKey = "PicSee.FolderOverview.UseSidebar"
+    private let visibilityKey = "PicSee.FolderOverview.SidebarVisible"
     private let frameKey = "PicSee.FolderOverview.SidebarFrame"
 
     func registerDefaults() {
-        defaults.register(defaults: [modeKey: true])
+        defaults.register(defaults: [modeKey: true, visibilityKey: false])
     }
 
     var prefersSidebar: Bool {
@@ -162,12 +164,35 @@ struct SidebarWindowPreference {
         nonmutating set { defaults.set(newValue, forKey: modeKey) }
     }
 
+    // The display mode and the user's last explicit visibility choice are independent.
+    // Existing installations have no visibility value and therefore start collapsed.
+    var isSidebarVisible: Bool {
+        get { defaults.bool(forKey: visibilityKey) }
+        nonmutating set { defaults.set(newValue, forKey: visibilityKey) }
+    }
+
+    static func toggledFrame(from frame: NSRect, visible: Bool, in screen: NSRect) -> NSRect {
+        let ordinaryMinimum = WindowPlacement.minimumWindowSize
+        let minimum = NSSize(width: ordinaryMinimum.width + (visible ? sidebarExtent : 0),
+                             height: ordinaryMinimum.height)
+        var target = frame
+        if visible {
+            // Grow to the right, preserving the current left edge whenever the minimum fits.
+            target.size.width = min(frame.width + sidebarExtent,
+                                    max(minimum.width, screen.maxX - frame.minX))
+        } else {
+            // Remove only the sidebar from the current frame, not a stale initial position.
+            target.size.width = max(minimum.width, frame.width - sidebarExtent)
+        }
+        return WindowResizeGeometry.clamped(target, to: screen, minimumSize: minimum)
+    }
+
     func save(_ frame: NSRect) {
         defaults.set(NSStringFromRect(frame), forKey: frameKey)
     }
 
     func frame(in screen: NSRect, otherScreens: [NSRect] = []) -> NSRect {
-        let minimum = NSSize(width: WindowPlacement.minimumWindowSize.width + Self.sidebarWidth + 1,
+        let minimum = NSSize(width: WindowPlacement.minimumWindowSize.width + Self.sidebarExtent,
                              height: WindowPlacement.minimumWindowSize.height)
         if let string = defaults.string(forKey: frameKey) {
             let saved = NSRectFromString(string)

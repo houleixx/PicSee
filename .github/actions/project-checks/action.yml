@@ -1,0 +1,25 @@
+name: PicSee project checks
+description: Run regression, localization, website and DMG script checks on the current runner
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+    - name: Swift logic and regression tests
+      shell: bash
+      run: bash Scripts/test-swift.sh logic
+    # Intel hosted VMs abort in Metal when creating the viewer window.
+    - name: Sidebar window interaction regression
+      if: runner.arch == 'ARM64'
+      shell: bash
+      run: swift test --skip-build --disable-swift-testing --filter 'ViewerWindowTests/testOverviewSidebarKeepsOneWindowDuringNavigationRotationAndZoom'
+    - name: Localization coverage
+      shell: bash
+      run: python3 Scripts/check-localizations.py
+    - name: Website language tests
+      shell: bash
+      run: node --test Tests/Website/language.test.cjs
+    - name: DMG build script tests
+      shell: bash
+      run: bash Tests/build-dmg-tests.sh

@@ -18,18 +18,17 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
-  checks:
-    uses: ./.github/workflows/check.yml
-    permissions:
-      contents: read
-
   release:
-    needs: checks
     runs-on: macos-15-intel
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Project checks
+        uses: ./.github/actions/project-checks
 
       - name: Resolve version
         id: version
@@ -50,9 +49,6 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-
-      - name: Check localization coverage
-        run: python3 Scripts/check-localizations.py
 
       - name: Configure signing identity
         id: signing

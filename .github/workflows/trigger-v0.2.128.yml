@@ -21,12 +21,12 @@ jobs:
           RELEASE_TAG: v0.2.128
         run: |
           set -euo pipefail
-          existing="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq .object.sha 2>/dev/null || true)"
-          if [[ -n "$existing" && "$existing" != "$RELEASE_SHA" ]]; then
-            echo "Tag exists at an unexpected commit; refusing to move it." >&2
-            exit 1
-          fi
-          if [[ -z "$existing" ]]; then
+          if existing="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq .object.sha 2>/dev/null)"; then
+            if [[ "$existing" != "$RELEASE_SHA" ]]; then
+              echo "Tag exists at an unexpected commit; refusing to move it." >&2
+              exit 1
+            fi
+          else
             gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$RELEASE_TAG" -f sha="$RELEASE_SHA"
           fi
           gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref "$RELEASE_TAG" -f version=0.2.128

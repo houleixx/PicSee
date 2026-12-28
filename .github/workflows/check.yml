@@ -2,13 +2,19 @@ name: Project checks
 
 on:
   workflow_call:
+  workflow_dispatch:
+    inputs:
+      apple_silicon:
+        description: Run on Apple Silicon with the sidebar interaction regression
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 jobs:
   checks:
-    runs-on: macos-15
+    runs-on: ${{ inputs.apple_silicon && 'macos-26' || 'macos-15-intel' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -16,7 +22,9 @@ jobs:
           node-version: '22'
       - name: Swift logic and regression tests
         run: bash Scripts/test-swift.sh logic
+      # Intel hosted VMs abort in Metal when creating the viewer window.
       - name: Sidebar window interaction regression
+        if: runner.arch == 'ARM64'
         run: swift test --skip-build --disable-swift-testing --filter 'ViewerWindowTests/testOverviewSidebarKeepsOneWindowDuringNavigationRotationAndZoom'
       - name: Localization coverage
         run: python3 Scripts/check-localizations.py

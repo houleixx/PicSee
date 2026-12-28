@@ -25,7 +25,7 @@ jobs:
 
   release:
     needs: checks
-    runs-on: macos-15
+    runs-on: macos-15-intel
 
     steps:
       - name: Checkout
@@ -62,6 +62,10 @@ jobs:
           KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
         run: |
           if [ -z "$MACOS_CERTIFICATE_BASE64" ]; then
+            if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+              echo "::error::Developer ID certificate required for release"
+              exit 1
+            fi
             echo "No Developer ID certificate configured, falling back to ad-hoc signing"
             echo "PICSEE_CODESIGN_IDENTITY=-" >> "$GITHUB_ENV"
             echo "has_certificate=false" >> "$GITHUB_OUTPUT"

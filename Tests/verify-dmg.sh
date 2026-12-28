@@ -19,6 +19,16 @@ trap cleanup EXIT
 hdiutil attach "$DMG_PATH" -readonly -nobrowse -mountpoint "$MOUNT_POINT" >/dev/null
 MOUNTED=1
 codesign --verify --deep --strict "$MOUNT_POINT/PicSee.app"
+contents="$MOUNT_POINT/PicSee.app/Contents"
+binary="$contents/MacOS/PicSee"
+lipo "$binary" -verify_arch arm64 x86_64
+test "$(plutil -extract LSMinimumSystemVersion raw "$contents/Info.plist")" = 14.0
+for arch in arm64 x86_64; do
+  minimum="$(otool -arch "$arch" -l "$binary" | awk '$1 == "minos" {print $2}')"
+  echo "$arch minimum macOS $minimum"
+  [[ "$minimum" == 14.0 || "$minimum" == 14.0.0 ]]
+done
+
 diff -qr "$SOURCE_ROOT/build/PicSee.app" "$MOUNT_POINT/PicSee.app"
 test "$(readlink "$MOUNT_POINT/Applications")" = /Applications
 test -s "$MOUNT_POINT/.background.tiff"

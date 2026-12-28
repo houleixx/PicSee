@@ -1,0 +1,32 @@
+name: Trigger v0.2.128 release
+on:
+  push:
+    branches:
+      - release/publish-v0.2.128
+    paths:
+      - .github/workflows/trigger-v0.2.128.yml
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create tag on tested master commit and dispatch existing release workflow
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_SHA: e2ac887bd27784760c6977730aaf9927d46bff42
+          RELEASE_TAG: v0.2.128
+        run: |
+          set -euo pipefail
+          existing="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq .object.sha 2>/dev/null || true)"
+          if [[ -n "$existing" && "$existing" != "$RELEASE_SHA" ]]; then
+            echo "Tag exists at an unexpected commit; refusing to move it." >&2
+            exit 1
+          fi
+          if [[ -z "$existing" ]]; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$RELEASE_TAG" -f sha="$RELEASE_SHA"
+          fi
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref "$RELEASE_TAG" -f version=0.2.128

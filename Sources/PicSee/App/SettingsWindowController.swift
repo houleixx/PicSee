@@ -370,13 +370,13 @@ private struct PreferenceSettingsView: View {
             Divider()
             preferenceRow(
                 L10n.text("显示 Dock 图标"),
-                detail: L10n.text("点击 Dock 中的 PicSee 图标可回到窗口。"),
+                detail: L10n.text("点击 Dock 中的 PicSee 图标，即可回到看图窗口。"),
                 keyPath: \.dockIconVisible
             )
             Divider()
             preferenceRow(
                 L10n.text("删除前确认"),
-                detail: L10n.text("将图片或视频移到废纸篓前询问。"),
+                detail: L10n.text("将图片或视频移到废纸篓前，显示确认提示。"),
                 keyPath: \.asksBeforeDeleting
             )
         }
@@ -384,13 +384,13 @@ private struct PreferenceSettingsView: View {
         settingsCard(L10n.text("文件保存")) {
             preferenceRow(
                 L10n.text("记住上次保存位置"),
-                detail: L10n.text("图片另存为和保存截图时使用同一文件夹。"),
+                detail: L10n.text("另存图片或保存截图时，使用同一文件夹。"),
                 keyPath: \.remembersSaveLocation
             )
             Divider()
             preferenceRow(
                 L10n.text("记住上次保存格式"),
-                detail: L10n.text("图片另存为时沿用上次选择的 JPEG 或 PNG 格式。"),
+                detail: L10n.text("另存图片时，沿用上次选择的 JPEG 或 PNG 格式。"),
                 keyPath: \.remembersSaveFormat
             )
         }
@@ -438,9 +438,13 @@ private struct PreferenceSettingsView: View {
                 .frame(width: settingsPickerWidth)
             }
             .disabled(preferences.snapshot.titleBarVisible)
-            .help(L10n.text("隐藏标题栏时可用。开启后，缩放比例和文件信息移至右上角。"))
+            .help(L10n.text("隐藏标题栏时可用。选择“左上角”后，缩放比例和文件信息移至右上角。"))
             Divider()
-            preferenceRow(L10n.text("启用图片和视频评星"), detail: L10n.text("按 1–5 评星，0 清除。评分仅保存在本机，不修改原文件。"), keyPath: \.ratingsEnabled)
+            preferenceRow(
+                L10n.text("启用星级评分"),
+                detail: L10n.text("按 1～5 评分，按 0 清除评分。评分仅保存在本机，不修改原文件。"),
+                keyPath: \.ratingsEnabled
+            )
             Divider()
             preferenceRow(L10n.text("显示文件信息"), keyPath: \.fileInfoVisible)
             Divider()
@@ -487,7 +491,7 @@ private struct PreferenceSettingsView: View {
                     .id(language.revision)
                     .frame(width: settingsPickerWidth)
                 }
-                Text(L10n.text("打开或切换图片时使用所选方式。适合宽度便于阅读长图，固定窗口时同样适用。"))
+                Text(L10n.text("打开或切换图片时，使用所选的显示方式。“适合宽度”便于阅读长图，固定窗口时同样适用。"))
                     .font(.system(size: 11)).foregroundStyle(Color(nsColor: SettingsWindowSurface.detail))
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -510,7 +514,7 @@ private struct PreferenceSettingsView: View {
                     .frame(width: settingsPickerWidth)
                 }
                 Text(preferences.snapshot.mouseWheelBehavior == .scroll
-                    ? L10n.text("图片高度超出窗口时才能上下滚动。请先放大图片，或将长图设为“适合宽度”。")
+                    ? L10n.text("图片高度超出窗口时，才能上下滚动。请先放大图片，或将长图设为“适合宽度”。")
                     : L10n.text("若滚轮无法缩放图片，请尝试关闭鼠标软件中的“平滑滚动”。"))
                     .font(.system(size: 11)).foregroundStyle(Color(nsColor: SettingsWindowSurface.detail))
                     .fixedSize(horizontal: false, vertical: true)
@@ -549,7 +553,7 @@ private struct PreferenceSettingsView: View {
                         .frame(width: settingsPickerWidth)
                     }
                 }
-                Text(L10n.text("使用“适合窗口”时生效，仅调整全屏小图的显示方式。"))
+                Text(L10n.text("仅在使用“适合窗口”时生效。此设置只影响全屏时小图的显示方式。"))
                     .font(.system(size: 11)).foregroundStyle(Color(nsColor: SettingsWindowSurface.detail))
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -557,13 +561,13 @@ private struct PreferenceSettingsView: View {
             Divider()
             preferenceRow(
                 L10n.text("图片切换动画"),
-                detail: L10n.text("切换图片时显示过渡动画，关闭后直接显示图片。"),
+                detail: L10n.text("切换图片时，显示过渡动画。关闭后，直接显示图片。"),
                 keyPath: \.imageNavigationAnimationEnabled
             )
             Divider()
             preferenceRow(
                 L10n.text("右键手势关闭图片"),
-                detail: L10n.text("按住鼠标右键，先向下再向右拖动（↓ →），松开后关闭图片。"),
+                detail: L10n.text("按住鼠标右键，先向下拖动，再向右拖动（↓ →）。松开右键即可关闭图片。"),
                 keyPath: \.rightMouseCloseGestureEnabled
             )
         }
@@ -579,7 +583,7 @@ private struct PreferenceSettingsView: View {
             Divider()
             preferenceRow(
                 L10n.text("全局置顶"),
-                detail: L10n.text("默认置顶所有看图窗口。可单独取消当前窗口置顶，切换此开关会重置各窗口的置顶状态。"),
+                detail: L10n.text("默认置顶所有看图窗口，也可单独取消当前窗口置顶。切换此开关时，各窗口的置顶状态会重置。"),
                 keyPath: \.alwaysOnTopEnabled
             )
             Divider()
@@ -598,7 +602,7 @@ private struct PreferenceSettingsView: View {
             Divider()
             preferenceRow(
                 L10n.text("窗口跟随缩放"),
-                detail: L10n.text("缩放图片时窗口随之变化，拖动窗口边缘时保持图片比例。固定窗口或全屏时不可用。"),
+                detail: L10n.text("缩放图片时，窗口大小随之变化。拖动窗口边缘时，保持图片比例。固定窗口或全屏时不可用。"),
                 keyPath: \.windowFollowsZoomEnabled
             )
             .disabled(preferences.snapshot.fixedWindowEnabled)
@@ -723,7 +727,7 @@ private struct AboutSettingsView: View {
                     linkRow(L10n.text("问题反馈"), value: L10n.text("小红书"), url: AppMenu.feedbackURL)
                         .help(L10n.text("前往小红书反馈"))
                 }
-                Text(L10n.text("感谢“大脑袋范同学”提出的优化建议"))
+                Text(L10n.text("感谢“大脑袋范同学”提出的优化建议。"))
                     .font(.system(size: 12)).foregroundStyle(Color(nsColor: SettingsWindowSurface.detail))
             }
             .padding(SettingsLayout.pageInset)

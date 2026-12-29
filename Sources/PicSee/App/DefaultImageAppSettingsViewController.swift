@@ -116,8 +116,8 @@ final class DefaultImageAppSettingsViewController: NSViewController {
         title.font = .systemFont(ofSize: 22, weight: .semibold)
         primaryLabels.append(title)
 
-        let subtitle = wrappingLabel(L10n.text("应用时，勾选的格式改用 PicSee，本次取消勾选且默认用 PicSee 的格式改用“预览”。"))
-        LanguageSettings.bind(subtitle) { $0.stringValue = L10n.text("应用时，勾选的格式改用 PicSee，本次取消勾选且默认用 PicSee 的格式改用“预览”。") }
+        let subtitle = wrappingLabel(L10n.text("应用后，勾选的格式改用 PicSee。本次取消勾选且原本由 PicSee 默认打开的格式改用“预览”。"))
+        LanguageSettings.bind(subtitle) { $0.stringValue = L10n.text("应用后，勾选的格式改用 PicSee。本次取消勾选且原本由 PicSee 默认打开的格式改用“预览”。") }
         secondaryLabels.append(subtitle)
 
         textStack.addArrangedSubview(title)
@@ -452,7 +452,7 @@ final class DefaultImageAppSettingsViewController: NSViewController {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = result.completed.isEmpty ? L10n.text("设置默认打开方式失败") : L10n.text("部分格式设置失败")
-        let fallback = { L10n.text("\n\n可在 Finder 的“显示简介”→“打开方式”中选择所需应用，并点“全部更改…”。") }
+        let fallback = { L10n.text("\n\n可在 Finder 的“显示简介” → “打开方式”中选择所需应用，并点“全部更改…”。") }
         alert.informativeText = result.statusMessage + "\n\n" + result.failureDetails + fallback()
         alert.addButton(withTitle: L10n.text("好"))
         LanguageSettings.bind(alert) {

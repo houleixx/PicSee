@@ -11,13 +11,13 @@
 "主题" = "Theme";
 "界面元素" = "Interface";
 "显示 Dock 图标" = "Show Dock Icon";
-"点击 Dock 中的 PicSee 图标可回到窗口。" = "Click the PicSee icon in the Dock to return to its window.";
+"点击 Dock 中的 PicSee 图标，即可回到看图窗口。" = "Click the PicSee icon in the Dock to return to its window.";
 "图片浏览" = "Image Browsing";
 "图片切换动画" = "Image Transition Animation";
-"切换图片时显示过渡动画，关闭后直接显示图片。" = "Animate transitions between images. Turn off to show images immediately.";
+"切换图片时，显示过渡动画。关闭后，直接显示图片。" = "Animate transitions between images. Turn off to show images immediately.";
 "显示标题栏" = "Show Title Bar";
 "关闭按钮显示在左上角" = "Show Close Button in Top-Left Corner";
-"隐藏标题栏时可用。开启后，缩放比例和文件信息移至右上角。" = "Available when the title bar is hidden. When enabled, the zoom percentage and file information move to the top-right corner.";
+"隐藏标题栏时可用。选择“左上角”后，缩放比例和文件信息移至右上角。" = "Available when the title bar is hidden. Choosing “Top Left” moves the zoom percentage and file information to the top-right corner.";
 "隐藏标题栏时，在关闭按钮的另一侧显示文件信息。" = "When the title bar is hidden, show file information on the opposite side from the close button.";
 "显示缩略图" = "Show Minimap";
 "图片超出窗口时，显示用于快速定位的缩略图。" = "Show a navigation preview when the image extends beyond the window.";
@@ -36,20 +36,20 @@
 "当前窗口置顶" = "Pin This Window";
 "全局置顶" = "Pin All Windows";
 "当前窗口置顶（⌃⌘T）" = "Pin This Window (⌃⌘T)";
-"默认置顶所有看图窗口。可单独取消当前窗口置顶，切换此开关会重置各窗口的置顶状态。" = "Pin all viewer windows by default. You can unpin individual windows. Changing this setting resets each window’s pin state.";
+"默认置顶所有看图窗口，也可单独取消当前窗口置顶。切换此开关时，各窗口的置顶状态会重置。" = "Pin all viewer windows by default. You can unpin individual windows. Changing this setting resets each window’s pin state.";
 "取消当前窗口置顶（⌃⌘T）" = "Unpin This Window (⌃⌘T)";
 "固定窗口大小和位置" = "Remember Window Size and Position";
 "根据图片自动调整窗口大小" = "Resize Window to Fit Image";
 "打开或切换图片时，自动调整窗口大小。固定窗口后不可用。" = "Automatically resize the window when opening or switching images. Unavailable when the window size and position are fixed.";
 "窗口跟随缩放" = "Resize Window with Zoom";
-"缩放图片时窗口随之变化，拖动窗口边缘时保持图片比例。固定窗口或全屏时不可用。" = "Resize the window as you zoom and keep the image’s proportions when dragging window edges. Unavailable in full screen or when the window is fixed.";
+"缩放图片时，窗口大小随之变化。拖动窗口边缘时，保持图片比例。固定窗口或全屏时不可用。" = "Resize the window as you zoom and keep the image’s proportions when dragging window edges. Unavailable in full screen or when the window is fixed.";
 "窗口缩放动画" = "Window Resize Animation";
 "切换图片或视频时，平滑过渡到新的窗口大小。" = "Smoothly resize the window when switching images or videos.";
 "记住当前看图窗口的大小和位置，用于之后打开的图片。" = "Save the current viewer window’s size and position for images opened later.";
 "下载地址：" = "Download:";
 "问题反馈" = "Send Feedback";
 "前往小红书反馈" = "Share feedback on Xiaohongshu";
-"感谢“大脑袋范同学”提出的优化建议" = "Thanks to “Da Naodai Fan Tongxue” for the improvement suggestions";
+"感谢“大脑袋范同学”提出的优化建议。" = "Thanks to “Da Naodai Fan Tongxue” for the improvement suggestions.";
 "当前构建缺少版本信息，无法检查更新。" = "This build has no version information and cannot check for updates.";
 "检查更新" = "Check for Updates";
 "重试检查" = "Try Again";
@@ -60,7 +60,7 @@
 "下载失败，请重试。" = "Download failed. Please try again.";
 "下载并安装" = "Download and Install";
 "默认图片打开方式" = "Default Image App";
-"应用时，勾选的格式改用 PicSee，本次取消勾选且默认用 PicSee 的格式改用“预览”。" = "When you apply, selected formats switch to PicSee. Formats you deselect switch to Preview if PicSee is their current default.";
+"应用后，勾选的格式改用 PicSee。本次取消勾选且原本由 PicSee 默认打开的格式改用“预览”。" = "When you apply, selected formats switch to PicSee. Formats you deselect switch to Preview if PicSee is their current default.";
 "支持的图片格式" = "Supported Image Formats";
 "常用图片格式" = "Common Image Formats";
 "%1$@ 等" = "%1$@…";
@@ -70,9 +70,9 @@
 "请至少勾选或取消勾选一种图片格式。" = "Select or deselect at least one image format.";
 "设置默认打开方式失败" = "Couldn’t Set Default App";
 "部分格式设置失败" = "Some Formats Couldn’t Be Set";
-"\n\n可在 Finder 的“显示简介”→“打开方式”中选择所需应用，并点“全部更改…”。" = "\n\nIn Finder, choose the app in Get Info → Open with, then click Change All…";
+"\n\n可在 Finder 的“显示简介” → “打开方式”中选择所需应用，并点“全部更改…”。" = "\n\nIn Finder, choose the app in Get Info → Open with, then click Change All…";
 "好" = "OK";
-"其他格式可在 Finder 的“显示简介”→“打开方式”中选择 PicSee，并点“全部更改…”。" = "For other formats, choose Get Info → Open with\n→ PicSee in Finder, then click Change All…";
+"其他格式可在 Finder 的“显示简介” → “打开方式”中选择 PicSee，并点“全部更改…”。" = "For other formats, choose Get Info → Open with\n→ PicSee in Finder, then click Change All…";
 "默认打开方式设置完成" = "Default app settings applied";
 "已完成 %1$@ 种，%2$@ 种失败。" = "Formats completed: %1$@. Failed: %2$@.";
 "无法读取当前应用的 Bundle ID。" = "Couldn’t read this app’s bundle ID.";
@@ -290,18 +290,18 @@
 "可重试更新，或从发布页面手动安装。安装日志：%1$@" = "Retry the update or install it manually from the releases page. Installation log: %1$@";
 "输出尺寸超过当前内存预算，请减小选区或输出尺寸。" = "The output exceeds the current memory budget. Reduce the selection or output dimensions.";
 "右键手势关闭图片" = "Right-button gesture to close images";
-"按住鼠标右键，先向下再向右拖动（↓ →），松开后关闭图片。" = "Hold the right mouse button, drag down then right (↓ →), and release to close the image.";
+"按住鼠标右键，先向下拖动，再向右拖动（↓ →）。松开右键即可关闭图片。" = "Hold the right mouse button, drag down then right (↓ →), and release to close the image.";
 "设为桌面壁纸" = "Set as Desktop Wallpaper";
 "设置桌面壁纸失败" = "Couldn’t Set Desktop Wallpaper";
 "鼠标滚轮" = "Mouse Wheel";
 "图片默认显示方式" = "Default Image View";
 "适合窗口" = "Fit to Window";
 "适合宽度" = "Fit to Width";
-"打开或切换图片时使用所选方式。适合宽度便于阅读长图，固定窗口时同样适用。" = "Use this view when opening or switching images. Fit to Width makes long images easier to read and also works with fixed windows.";
+"打开或切换图片时，使用所选的显示方式。“适合宽度”便于阅读长图，固定窗口时同样适用。" = "Use this view when opening or switching images. Fit to Width makes long images easier to read and also works with fixed windows.";
 "缩放图片" = "Zoom Image";
 "上下滚动" = "Scroll Vertically";
 "若滚轮无法缩放图片，请尝试关闭鼠标软件中的“平滑滚动”。" = "If the wheel doesn’t zoom the image, try turning off smooth scrolling in your mouse software.";
-"图片高度超出窗口时才能上下滚动。请先放大图片，或将长图设为“适合宽度”。" = "You can scroll vertically when the image is taller than the window. Zoom in or choose Fit to Width for tall images.";
+"图片高度超出窗口时，才能上下滚动。请先放大图片，或将长图设为“适合宽度”。" = "You can scroll vertically when the image is taller than the window. Zoom in or choose Fit to Width for tall images.";
 "无法退出全屏，请退出全屏后重试。" = "Couldn’t leave full screen. Exit full screen and try again.";
 "向左旋转 90 度（⌘←）" = "Rotate Left 90° (⌘←)";
 "向右旋转 90 度（⌘→）" = "Rotate Right 90° (⌘→)";
@@ -328,7 +328,7 @@
 
 "最大放大倍数" = "Maximum enlargement";
 
-"使用“适合窗口”时生效，仅调整全屏小图的显示方式。" = "Applies when using Fit to Window. Only changes how small images appear in full screen.";
+"仅在使用“适合窗口”时生效。此设置只影响全屏时小图的显示方式。" = "Applies when using Fit to Window. Only changes how small images appear in full screen.";
 
 "打印…" = "Print…";
 "无法打印图片" = "Unable to Print Image";
@@ -383,7 +383,7 @@
 "恢复默认设置" = "Restore Defaults";
 "通用、外观、图片浏览、窗口和自动检查更新频率将恢复为默认值。图片文件和默认打开方式不会改变。" = "General, Appearance, Image Browsing, Window and the automatic update check frequency will return to their defaults. Your images and default image apps will stay unchanged.";
 "删除前确认" = "Confirm before deleting";
-"将图片或视频移到废纸篓前询问。" = "Ask before moving an image or video to the Trash.";
+"将图片或视频移到废纸篓前，显示确认提示。" = "Ask before moving an image or video to the Trash.";
 "从剪贴板打开" = "Open from Clipboard";
 "剪贴板图片" = "Clipboard Image";
 "剪贴板中没有图片。" = "There’s no image on the clipboard.";
@@ -393,9 +393,9 @@
 "另存为（⌘S）" = "Save As (⌘S)";
 "文件保存" = "Saving Files";
 "记住上次保存位置" = "Remember last save location";
-"图片另存为和保存截图时使用同一文件夹。" = "Use the same folder for Save As and screenshots.";
+"另存图片或保存截图时，使用同一文件夹。" = "Use the same folder for Save As and screenshots.";
 "记住上次保存格式" = "Remember last save format";
-"图片另存为时沿用上次选择的 JPEG 或 PNG 格式。" = "Use the last JPEG or PNG selection for Save As.";
+"另存图片时，沿用上次选择的 JPEG 或 PNG 格式。" = "Use the last JPEG or PNG selection for Save As.";
 "恢复…" = "Restore…";
 "图片总览" = "Image Overview";
 "浏览当前文件夹中的图片" = "Browse images in the current folder";
@@ -412,11 +412,11 @@
 "在独立窗口中打开" = "Open in Separate Window";
 "切换到右侧列表" = "Switch to Right Sidebar";
 
-"启用图片和视频评星" = "Enable Photo and Video Ratings";
-"按 1–5 评星，0 清除。评分仅保存在本机，不修改原文件。" = "Press 1–5 to rate or 0 to clear. Ratings are stored on this Mac. Original files stay unchanged.";
+"启用星级评分" = "Enable Star Ratings";
+"按 1～5 评分，按 0 清除评分。评分仅保存在本机，不修改原文件。" = "Press 1–5 to rate. Press 0 to clear the rating. Ratings are stored on this Mac. Original files stay unchanged.";
 "无法读取评分。" = "Could not read ratings.";
 "无法保存评分。" = "Could not save the rating.";
-"图片评星" = "Rate Photo";
+"图片评分" = "Rate Photo";
 "全部" = "All";
 "未评分" = "Unrated";
 "已评分" = "Rated";
@@ -427,5 +427,5 @@
 "指定星级" = "Exact Rating";
 "清除筛选" = "Clear Filter";
 "没有符合条件的项目" = "No matching items";
-"视频评星" = "Rate Video";
+"视频评分" = "Rate Video";
 "%1$@ 项" = "%1$@ items";

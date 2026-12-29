@@ -244,7 +244,7 @@ struct ImageViewerView: View {
                     .background(.black)
                     .contextMenu {
                         if viewModel.canRate {
-                            Menu(L10n.text("视频评星")) { MediaRatingOptions(model: viewModel, url: viewModel.currentURL) }
+                            Menu(L10n.text("视频评分")) { MediaRatingOptions(model: viewModel, url: viewModel.currentURL) }
                         }
                         Button(L10n.text("图片总览"), action: onShowFolderOverview)
                             .disabled(!viewModel.canShowFolderOverview)

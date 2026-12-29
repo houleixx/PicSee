@@ -429,3 +429,10 @@
 "没有符合条件的项目" = "No matching items";
 "视频评分" = "Rate Video";
 "%1$@ 项" = "%1$@ items";
+"⌘ A  全选" = "⌘ A  Select All";
+"⌘ 单击  多选" = "⌘ Click  Toggle Selection";
+"⇧ 单击  连续选择" = "⇧ Click  Select Range";
+"拖拽：复制 · ⌘ 拖拽：移动" = "Drag: Copy · ⌘ Drag: Move";
+"选择与拖拽快捷键" = "Selection and Drag Shortcuts";
+"已选 %1$@/%2$@" = "Selected %1$@/%2$@";
+"无法拖拽所选文件。" = "Could not drag the selected files.";

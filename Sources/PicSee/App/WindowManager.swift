@@ -1052,6 +1052,21 @@ final class WindowManager {
                 return event
             }
             if window.firstResponder is NSTextView { return event }
+            if let viewModel, viewModel.isOverviewSidebarVisible, viewModel.overviewSidebarHasKeyboardFocus {
+                let modifiers = event.modifierFlags.intersection([.command, .shift, .control, .option])
+                if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "a" {
+                    if !event.isARepeat { viewModel.selectAllThumbnails() }
+                    return nil
+                }
+                // Let the focused thumbnail grid handle its navigation and rating
+                // shortcuts before the viewer's window-wide keyboard monitor.
+                if modifiers.isEmpty {
+                    if (123...126).contains(event.keyCode) { return event }
+                    if let key = event.charactersIgnoringModifiers, let rating = Int(key), (0...5).contains(rating) {
+                        return event
+                    }
+                }
+            }
             if let viewModel, viewModel.canRate,
                event.modifierFlags.intersection([.command, .shift, .control, .option]).isEmpty,
                let key = event.charactersIgnoringModifiers, let rating = Int(key), (0...5).contains(rating) {

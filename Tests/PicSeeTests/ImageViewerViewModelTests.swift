@@ -50,6 +50,65 @@ final class ImageViewerViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testSharedThumbnailSelectionUsesFilterAndSurvivesOverviewModeChange() async throws {
+        let first = try writePNG(named: "01.png", color: .red)
+        let second = try writePNG(named: "02.png", color: .blue)
+        let third = try writePNG(named: "03.png", color: .green)
+        let suite = "PicSee.OverviewSelection.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = PhotoRatings(directory: temporaryDirectory.appendingPathComponent("db"))
+        try await store.save(5, for: first)
+        try await store.save(4, for: third)
+        let prefs = ViewerPreferences(defaults: defaults)
+        prefs.set(\.ratingsEnabled, to: true)
+        let model = ImageViewerViewModel(imageURL: first, ratingStore: store, defaults: defaults)
+        defer { model.closeViewer() }
+        model.isOverviewWindowVisible = true
+        try await waitUntil { model.canShowFolderOverview && !model.readingRatings && model.ratings[third] == 4 }
+        model.setRatingFilter(.rated)
+        model.selectAllThumbnails()
+        XCTAssertEqual(model.overviewSelection.explicit, Set([first, third]))
+        XCTAssertFalse(model.overviewSelection.explicit?.contains(second) ?? true)
+        model.isOverviewWindowVisible = false
+        model.isOverviewSidebarVisible = true
+        try await waitUntil { !model.readingRatings }
+        XCTAssertEqual(model.overviewSelection.explicit, Set([first, third]))
+        model.setRatingFilter(.exact(5))
+        XCTAssertEqual(model.overviewSelection.explicit, Set([first]))
+        model.setRatingFilter(.all)
+        XCTAssertEqual(model.overviewSelection.explicit, Set([first]))
+    }
+
+    @MainActor
+    func testMoveRefreshKeepsUnmovedFilesAndRecoversCurrentImage() async throws {
+        let first = try writePNG(named: "01.png", color: .red)
+        let second = try writePNG(named: "02.png", color: .blue)
+        let third = try writePNG(named: "03.png", color: .green)
+        let model = ImageViewerViewModel(imageURL: first)
+        defer { model.closeViewer() }
+        try await waitUntil { model.canShowFolderOverview && model.image != nil && !model.readingRatings }
+        model.selectAllThumbnails()
+        let destination = temporaryDirectory.appendingPathComponent("destination")
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: second, to: destination.appendingPathComponent(second.lastPathComponent))
+        model.removeMovedOverviewFiles([second])
+        XCTAssertEqual(model.currentURL, first)
+        XCTAssertEqual(model.folderOverviewURLs, [first, third])
+        XCTAssertEqual(model.overviewSelection.explicit, Set([first, third]))
+        try FileManager.default.moveItem(at: first, to: destination.appendingPathComponent(first.lastPathComponent))
+        model.removeMovedOverviewFiles([first, second])
+        try await waitUntil { model.currentURL == third && !model.isImageLoading }
+        XCTAssertEqual(model.folderOverviewURLs, [third])
+        XCTAssertEqual(model.overviewSelection.explicit, Set([third]))
+        try FileManager.default.moveItem(at: third, to: destination.appendingPathComponent(third.lastPathComponent))
+        model.removeMovedOverviewFiles([third])
+        try await waitUntil { model.isFolderEmpty }
+        XCTAssertTrue(model.folderOverviewURLs.isEmpty)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: destination.appendingPathComponent(first.lastPathComponent).path))
+    }
+
+    @MainActor
     func testRepeatedOverviewClickDoesNotRestartPendingImage() async throws {
         let first = try writePNG(named: "01.png", color: .red)
         let second = try writePNG(named: "02.png", color: .blue)

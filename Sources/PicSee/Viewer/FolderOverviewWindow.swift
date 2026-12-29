@@ -203,6 +203,76 @@ final class FolderOverviewWindowController: NSObject, NSWindowDelegate {
     return count == 1 ? L10n.text("1 项") : L10n.text("%1$@ 项", String(count))
 }
 
+/// The header remains compact even when the sidebar is narrow. Help is
+/// discoverable by hover, click and accessibility without a new status bar.
+private struct OverviewSelectionHelp: View {
+    @State private var showing = false
+
+    private var help: String {
+        [L10n.text("⌘ A  全选"),
+         L10n.text("⌘ 单击  多选"),
+         L10n.text("⇧ 单击  连续选择"),
+         L10n.text("拖拽：复制 · ⌘ 拖拽：移动")].joined(separator: "\n")
+    }
+
+    var body: some View {
+        Button { showing.toggle() } label: {
+            Image(systemName: "questionmark.circle")
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .frame(width: 18, height: ViewerToolbarMetrics.viewerButtonSize)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(L10n.text("选择与拖拽快捷键"))
+        .accessibilityHint(help)
+        .popover(isPresented: $showing, arrowEdge: .bottom) {
+            Text(help)
+                .font(.system(size: 13))
+                .fixedSize(horizontal: true, vertical: true)
+                .padding(12)
+        }
+    }
+}
+
+@MainActor private func selectionCount(_ urls: [URL], model: ImageViewerViewModel, selected: Set<URL>) -> String {
+    if model.overviewSelection.explicit != nil {
+        return L10n.text("已选 %1$@/%2$@", String(selected.count), String(urls.count))
+    }
+    return overviewCount(urls.count, model: model)
+}
+
+private struct OverviewThumbnailInteraction: ViewModifier {
+    let model: ImageViewerViewModel
+    let url: URL
+    let selected: Bool
+    let focus: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .contentShape(Rectangle())
+            .overlay {
+                OverviewMouseSurface(click: { modifiers in
+                    focus()
+                    let gesture: OverviewSelection.Gesture = modifiers.contains(.shift) ? .range :
+                        modifiers.contains(.command) ? .toggle : .single
+                    model.selectThumbnail(url, gesture: gesture)
+                }, drag: { view, event in
+                    focus()
+                    model.dragThumbnails(from: url, view: view, event: event)
+                })
+                .accessibilityHidden(true)
+            }
+            .modifier(ThumbnailRating(model: model, url: url))
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityAction {
+                focus()
+                model.selectThumbnail(url)
+            }
+    }
+}
+
 private struct OverviewHeaderButton: View {
     let symbol: String
     let label: String
@@ -226,7 +296,6 @@ private struct FolderOverviewView: View {
     @ObservedObject private var language = LanguageSettings.shared
     @AppStorage("PicSee.FolderOverview.ThumbnailSize") private var thumbnailSize = 144.0
     @Environment(\.displayScale) private var displayScale
-    @State private var selection: URL?
     @FocusState private var gridFocused: Bool
     let onDock: () -> Void
     let onOpen: () -> Void
@@ -242,17 +311,19 @@ private struct FolderOverviewView: View {
         let overview = model.folderOverview
         let urls = overview?.urls ?? []
         let indices = overview?.indices ?? [:]
+        let selected = model.overviewSelection.selected(in: urls, current: model.currentURL)
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Text(model.currentURL.isFileURL ? model.currentURL.deletingLastPathComponent().lastPathComponent : "")
                     .font(.headline)
                     .lineLimit(1)
                 Spacer()
-                Text(overviewCount(urls.count, model: model))
+                Text(selectionCount(urls, model: model, selected: selected))
                     .font(.system(size: 13, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .fixedSize()
+                OverviewSelectionHelp()
                 RatingFilterMenu(model: model)
                 OverviewHeaderButton(symbol: "sidebar.right", label: L10n.text("切换到右侧列表"), action: onDock)
                     .disabled(!model.canShowFolderOverview)
@@ -275,14 +346,11 @@ private struct FolderOverviewView: View {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 12), count: columns), spacing: 14) {
                             ForEach(urls, id: \.self) { url in
                                 FolderThumbnailCell(url: url, size: size, pixelLimit: limit,
-                                                    layout: .details(compact: cellWidth < 128), selected: selection == url,
+                                                    layout: .details(compact: cellWidth < 128), selected: selected.contains(url),
                                                     rating: model.ratings[url] ?? 0)
-                                    .modifier(ThumbnailRating(model: model, url: url))
+                                    .modifier(OverviewThumbnailInteraction(model: model, url: url,
+                                        selected: selected.contains(url), focus: { gridFocused = true }))
                                     .id(url)
-                                    .contentShape(Rectangle())
-                                    .onTapGesture { select(url) }
-                                    .accessibilityAddTraits(selection == url ? .isSelected : [])
-                                    .accessibilityAction { select(url) }
                             }
                         }
                         .padding(12)
@@ -299,27 +367,29 @@ private struct FolderOverviewView: View {
                     .focusEffectDisabled()
                     .focused($gridFocused)
                     .onAppear {
-                        selection = indices[model.currentURL] != nil ? model.currentURL : nil
-                        if let selection { proxy.scrollTo(selection) }
+                        model.reconcileOverviewSelection()
+                        if indices[model.currentURL] != nil { proxy.scrollTo(model.currentURL) }
                         gridFocused = true
                     }
                     .onChange(of: model.currentURL) { _, current in
-                        selection = indices[current] != nil ? current : nil
-                        if let selection { proxy.scrollTo(selection) }
+                        if indices[current] != nil { proxy.scrollTo(current) }
                     }
                     .onChange(of: model.isImageLoading) { _, loading in
-                        if !loading && selection != model.currentURL {
-                            selection = indices[model.currentURL] != nil ? model.currentURL : nil
-                        }
+                        if !loading { model.finishOverviewSelectionLoad() }
                     }
                     .onChange(of: urls) { _, _ in
-                        if let selection, indices[selection] != nil { return }
-                        selection = indices[model.currentURL] != nil ? model.currentURL : nil
-                        if let selection { proxy.scrollTo(selection) }
+                        model.reconcileOverviewSelection()
+                        if indices[model.currentURL] != nil { proxy.scrollTo(model.currentURL) }
+                    }
+                    .onKeyPress(characters: CharacterSet(charactersIn: "aA"), phases: .down) { key in
+                        guard gridFocused, model.canShowFolderOverview, !model.readingRatings,
+                              key.modifiers.intersection([.command, .shift, .control, .option]) == .command else { return .ignored }
+                        model.selectAllThumbnails()
+                        return .handled
                     }
                     .onMoveCommand { direction in
                         guard !urls.isEmpty else { return }
-                        let current = selection.flatMap { indices[$0] }
+                        let current = indices[model.overviewSelection.lead ?? model.currentURL]
                         let index: Int
                         if let current {
                             switch direction {
@@ -331,19 +401,19 @@ private struct FolderOverviewView: View {
                             }
                         } else { index = 0 }
                         guard urls.indices.contains(index) else { return }
-                        select(urls[index])
+                        model.selectThumbnail(urls[index])
                         proxy.scrollTo(urls[index])
                     }
                     .onKeyPress(characters: .decimalDigits, phases: .down) { key in
-                        guard model.ratingsEnabled, let selection,
+                        guard model.ratingsEnabled, selected.count == 1, let selection = selected.first,
                               key.modifiers.intersection([.command, .shift, .control, .option]).isEmpty,
                               let n = Int(key.characters), (0...5).contains(n) else { return .ignored }
                         model.rate(n, url: selection)
                         return .handled
                     }
                     .onKeyPress(.return) {
-                        guard let selection, model.canShowFolderOverview else { return .ignored }
-                        select(selection)
+                        guard selected.count == 1, let selection = selected.first, model.canShowFolderOverview else { return .ignored }
+                        model.selectThumbnail(selection)
                         onOpen()
                         return .handled
                     }
@@ -381,21 +451,13 @@ private struct FolderOverviewView: View {
         .background(ViewerSurface(.toolbar))
         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
-
-    private func select(_ url: URL) {
-        guard model.canShowFolderOverview else { return }
-        selection = url
-        gridFocused = true
-        model.selectOverviewImage(url)
-        if !model.isImageLoading, model.currentURL != url {
-            selection = model.folderOverview?.indices[model.currentURL] != nil ? model.currentURL : nil
-        }
-    }
 }
 
 struct FolderOverviewSidebar: View {
     @ObservedObject var model: ImageViewerViewModel
+    @ObservedObject private var language = LanguageSettings.shared
     @Environment(\.displayScale) private var displayScale
+    @FocusState private var gridFocused: Bool
     private let tileSize: CGFloat = 54
     private let gap: CGFloat = 8
     private let columnCount = 3
@@ -405,17 +467,19 @@ struct FolderOverviewSidebar: View {
     var body: some View {
         let overview = model.folderOverview
         let urls = overview?.urls ?? []
+        let selected = model.overviewSelection.selected(in: urls, current: model.currentURL)
         let limit = FolderThumbnailWorker.pixelLimit(points: tileSize, scale: displayScale)
         let columns = Array(repeating: GridItem(.fixed(tileSize), spacing: gap), count: columnCount)
         VStack(spacing: 0) {
             HStack(spacing: 4) {
-                Text(overviewCount(urls.count, model: model))
+                Text(selectionCount(urls, model: model, selected: selected))
                     .font(.system(size: 13, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
                 Spacer(minLength: 0)
+                OverviewSelectionHelp()
                 RatingFilterMenu(model: model)
                 OverviewHeaderButton(symbol: "rectangle.on.rectangle", label: L10n.text("在独立窗口中打开"), action: onDetach)
                     .disabled(!model.canShowFolderOverview)
@@ -434,16 +498,12 @@ struct FolderOverviewSidebar: View {
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: gap) {
                         ForEach(urls, id: \.self) { url in
-                            let selected = model.currentURL == url
-                            Button { model.selectOverviewImage(url) } label: {
-                                FolderThumbnailCell(url: url, size: tileSize, pixelLimit: limit,
-                                                    layout: .square, selected: selected, rating: model.ratings[url] ?? 0)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .modifier(ThumbnailRating(model: model, url: url))
-                            .accessibilityAddTraits(selected ? .isSelected : [])
-                            .id(url)
+                            FolderThumbnailCell(url: url, size: tileSize, pixelLimit: limit,
+                                                layout: .square, selected: selected.contains(url),
+                                                rating: model.ratings[url] ?? 0)
+                                .modifier(OverviewThumbnailInteraction(model: model, url: url,
+                                    selected: selected.contains(url), focus: { gridFocused = true }))
+                                .id(url)
                         }
                     }
                     .padding(.vertical, 12)
@@ -453,14 +513,56 @@ struct FolderOverviewSidebar: View {
                         Text(model.hasActiveFilter ? L10n.text("没有符合条件的项目") : L10n.text("没有可预览的图片")).foregroundStyle(.secondary)
                     }
                 }
+                .focusable()
+                .focusEffectDisabled()
+                .focused($gridFocused)
+                .onAppear { model.reconcileOverviewSelection() }
+                .onChange(of: gridFocused) { _, focused in model.overviewSidebarHasKeyboardFocus = focused }
+                .onDisappear { model.overviewSidebarHasKeyboardFocus = false }
+                .onChange(of: model.isImageLoading) { _, loading in
+                    if !loading { model.finishOverviewSelectionLoad() }
+                }
                 .onChange(of: model.currentURL, initial: true) { _, url in
                     if overview?.indices[url] != nil { proxy.scrollTo(url) }
                 }
                 .onChange(of: urls) { _, _ in
+                    model.reconcileOverviewSelection()
                     if overview?.indices[model.currentURL] != nil { proxy.scrollTo(model.currentURL) }
+                }
+                .onKeyPress(characters: CharacterSet(charactersIn: "aA"), phases: .down) { key in
+                    guard gridFocused, model.canShowFolderOverview, !model.readingRatings,
+                          key.modifiers.intersection([.command, .shift, .control, .option]) == .command else { return .ignored }
+                    model.selectAllThumbnails()
+                    return .handled
+                }
+                .onMoveCommand { direction in
+                    guard gridFocused, !urls.isEmpty else { return }
+                    let lead = model.overviewSelection.lead ?? model.currentURL
+                    let index = overview?.indices[lead]
+                    let target: Int
+                    if let index {
+                        switch direction {
+                        case .left: target = index - 1
+                        case .right: target = index + 1
+                        case .up: target = index - columnCount
+                        case .down: target = index + columnCount
+                        @unknown default: return
+                        }
+                    } else { target = 0 }
+                    guard urls.indices.contains(target) else { return }
+                    model.selectThumbnail(urls[target])
+                    proxy.scrollTo(urls[target])
+                }
+                .onKeyPress(characters: .decimalDigits, phases: .down) { key in
+                    guard gridFocused, model.ratingsEnabled, selected.count == 1, let selection = selected.first,
+                          key.modifiers.intersection([.command, .shift, .control, .option]).isEmpty,
+                          let n = Int(key.characters), (0...5).contains(n) else { return .ignored }
+                    model.rate(n, url: selection)
+                    return .handled
                 }
             }
         }
+        .disabled(model.isScreenshotEditing)
         .frame(width: SidebarWindowPreference.sidebarWidth)
         .background(Color(nsColor: .windowBackgroundColor))
     }

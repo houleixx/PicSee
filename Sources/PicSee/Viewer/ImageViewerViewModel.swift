@@ -27,7 +27,14 @@ final class ImageViewerViewModel: ObservableObject {
     }
     @Published var toast: Toast?
     @Published private(set) var sessionID = UUID()
-    @Published private(set) var currentURL: URL
+    @Published private(set) var currentURL: URL {
+        didSet {
+            if oldValue != currentURL { overviewSelection.followCurrent(currentURL) }
+        }
+    }
+    @Published private(set) var overviewSelection = OverviewSelection()
+    private let overviewFileDrag = OverviewFileDrag()
+    var overviewSidebarHasKeyboardFocus = false
     @Published private(set) var isImageLoading = false
     @Published private(set) var image: NSImage?
     private var loadedMetadata: ImageParameterMetadata?
@@ -366,6 +373,7 @@ final class ImageViewerViewModel: ObservableObject {
     private func showEmptyFolder(originalURL: URL) {
         slideshow.stop()
         navigator = nil
+        overviewSelection = OverviewSelection()
         resetRatings()
         currentURL = originalURL
         isFolderEmpty = true
@@ -410,10 +418,10 @@ final class ImageViewerViewModel: ObservableObject {
 
     @Published private(set) var ratingsEnabled = false
     @Published private(set) var ratingFilter = RatingFilter.all {
-        didSet { navigator?.invalidateRatings() }
+        didSet { navigator?.invalidateRatings(); reconcileOverviewSelection() }
     }
     @Published private(set) var ratings: [URL: Int] = [:] {
-        didSet { navigator?.invalidateRatings() }
+        didSet { navigator?.invalidateRatings(); reconcileOverviewSelection() }
     }
     @Published private(set) var readingRatings = false
     private var ratingRead: Task<Void, Never>?
@@ -558,6 +566,96 @@ final class ImageViewerViewModel: ObservableObject {
             && (FolderImageNavigator.isBrowsableMedia(currentURL) || unfilteredCount > 0)
     }
 
+    func selectThumbnail(_ url: URL, gesture: OverviewSelection.Gesture = .single) {
+        guard canShowFolderOverview, let overview = folderOverview, overview.indices[url] != nil else { return }
+        overviewSelection.click(url, gesture: gesture, visible: overview.urls, current: currentURL)
+        if gesture == .single {
+            selectOverviewImage(url)
+            if !isImageLoading && currentURL != url { finishOverviewSelectionLoad() }
+        }
+    }
+
+    func selectAllThumbnails() {
+        guard canShowFolderOverview, !readingRatings else { return }
+        overviewSelection.selectAll(folderOverviewURLs, current: currentURL)
+    }
+
+    func reconcileOverviewSelection() {
+        let visible = folderOverviewURLs
+        var selection = overviewSelection
+        selection.prune(visible)
+        if selection != overviewSelection { overviewSelection = selection }
+    }
+
+    func finishOverviewSelectionLoad() {
+        if overviewSelection.explicit == nil && overviewSelection.lead != currentURL {
+            overviewSelection.followCurrent(currentURL)
+        }
+    }
+
+    func dragThumbnails(from url: URL, view: NSView, event: NSEvent) {
+        guard canShowFolderOverview, !readingRatings else { return }
+        let visible = folderOverviewURLs
+        let urls = overviewSelection.dragURLs(from: url, visible: visible, current: currentURL)
+        guard !urls.isEmpty else { return }
+        let session = sessionID
+        if !overviewSelection.selected(in: visible, current: currentURL).contains(url) {
+            selectThumbnail(url)
+        }
+        if !overviewFileDrag.begin(from: view, event: event, urls: urls, completion: { [weak self] operation in
+            guard operation == .move else { return }
+            self?.refreshAfterOverviewMove(urls, session: session)
+        }) {
+            fileOperationError = L10n.text("无法拖拽所选文件。")
+        }
+    }
+
+    private func refreshAfterOverviewMove(_ urls: [URL], session: UUID) {
+        // Finder may finish the file operation after the drag ends. Recheck the
+        // actual original paths instead of assuming every selected item moved.
+        Task { [weak self] in
+            for delay in [100, 500, 1500, 5000, 15000, 30000] {
+                try? await Task.sleep(for: .milliseconds(delay))
+                guard let self, self.sessionID == session,
+                      self.currentURL.deletingLastPathComponent() == urls.first?.deletingLastPathComponent() else { return }
+                let removed = await Task.detached {
+                    Set(urls.filter { !FileManager.default.fileExists(atPath: $0.path) })
+                }.value
+                guard self.sessionID == session,
+                      self.currentURL.deletingLastPathComponent() == urls.first?.deletingLastPathComponent() else { return }
+                self.removeMovedOverviewFiles(removed)
+                if removed.count == urls.count { return }
+            }
+        }
+    }
+
+    func removeMovedOverviewFiles(_ removed: Set<URL>) {
+        guard let navigator, !removed.isEmpty,
+              navigator.images.contains(where: { removed.contains($0) }) else { return }
+        let original = currentURL
+        let order = navigator.images.filter { !removed.contains($0) || $0 == original }
+        if let requested, removed.contains(requested.url) { cancelPendingSelection() }
+        if removed.contains(original) {
+            // Recovery is already choosing another image; don't restart it on
+            // a delayed Finder completion check.
+            guard navigator.images.contains(original) else { return }
+            navigator.removeFromSnapshot(removed)
+            reconcileOverviewSelection()
+            cancelPendingSelection()
+            navigationRevision += 1
+            finderOrderTask?.cancel()
+            pendingNavigationDirections.removeAll()
+            prefetchCache.clear()
+            slideshow.pause()
+            stopVideo()
+            let index = order.firstIndex(of: original) ?? 0
+            continueAfterDeletion(originalURL: original, order: order, index: index)
+        } else {
+            self.navigator = FolderImageNavigator(currentImageURL: original, snapshot: order, fileManager: fileManager)
+            reconcileOverviewSelection()
+        }
+    }
+
     /// Selecting a file in the overview retains the navigation snapshot and session.
     /// Repeated selections use the standard request revision to discard stale decodes.
     func selectOverviewImage(_ url: URL) {
@@ -697,6 +795,7 @@ final class ImageViewerViewModel: ObservableObject {
     }
 
     private func beginNewSession() {
+        overviewSelection = OverviewSelection()
         toast = nil
         isScreenshotEditing = false
         deletions.removeAll()
@@ -876,7 +975,10 @@ final class ImageViewerViewModel: ObservableObject {
         }
         isFolderEmpty = false
         let changedFolder = currentURL.deletingLastPathComponent() != standardizedURL.deletingLastPathComponent()
-        if changedFolder && ratingsEnabled { resetRatings() }
+        if changedFolder {
+            overviewSelection = OverviewSelection()
+            if ratingsEnabled { resetRatings() }
+        }
         currentURL = standardizedURL
         if ratingsEnabled && (changedFolder || ratings[currentURL] == nil) && !readingRatings { refreshRatings() }
         if let photo {

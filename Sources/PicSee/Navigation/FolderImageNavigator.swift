@@ -182,6 +182,17 @@ final class FolderImageNavigator {
         }
     }
 
+    /// Prune an entire batch in one pass, rather than shifting the array once
+    /// for every item moved out of a large folder.
+    func removeFromSnapshot(_ urls: Set<URL>) {
+        guard !urls.isEmpty, !images.isEmpty else { return }
+        let preceding = images.prefix(currentIndex).filter { urls.contains($0) }.count
+        let remaining = images.filter { !urls.contains($0) }
+        guard remaining.count != images.count else { return }
+        images = remaining
+        currentIndex = images.isEmpty ? 0 : min(currentIndex - preceding, images.count - 1)
+    }
+
     private static func normalizedPreferredOrder(_ order: [URL]?, in folderURL: URL) -> [URL] {
         guard let order else { return [] }
 

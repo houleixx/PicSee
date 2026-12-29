@@ -41,7 +41,7 @@ struct DefaultImageFormat: Equatable, Identifiable {
 enum DefaultImageAppSettings {
     static let formats = ImageFormatCatalog.formats.map(DefaultImageFormat.init)
 
-    static var fallbackInstructions: String { L10n.text("其他格式可在 Finder 的“显示简介”→“打开方式”中选择 PicSee，并点“全部更改…”。") }
+    static var fallbackInstructions: String { L10n.text("其他格式可在 Finder 的“显示简介” → “打开方式”中选择 PicSee，并点“全部更改…”。") }
 
     static func shouldShowSettingsWindowAfterLaunch(didReceiveOpenRequest: Bool, hasOpenViewer: Bool) -> Bool {
         !didReceiveOpenRequest && !hasOpenViewer

@@ -85,6 +85,7 @@ struct RatingFilterMenu: View {
                 Divider()
                 ForEach(2...4, id: \.self) { option(.minimum($0)) }
                 option(.exact(5))
+                Divider()
                 Menu(L10n.text("指定星级")) {
                     ForEach(1...5, id: \.self) { option(.exact($0)) }
                 }

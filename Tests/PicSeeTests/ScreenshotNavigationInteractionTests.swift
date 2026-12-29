@@ -5,6 +5,46 @@ import XCTest
 
 @MainActor
 final class ScreenshotNavigationInteractionTests: XCTestCase {
+    func testPhotoRatingRemainsClickableWithHiddenToolbarAndEitherClosePosition() throws {
+        let prefs = ViewerPreferences.shared
+        let saved = prefs.snapshot
+        defer {
+            prefs.set(\.closeButtonOnLeft, to: saved.closeButtonOnLeft)
+            prefs.set(\.fileInfoVisible, to: saved.fileInfoVisible)
+            prefs.set(\.titleBarVisible, to: saved.titleBarVisible)
+            prefs.setToolbarMode(saved.toolbarMode)
+        }
+        prefs.set(\.titleBarVisible, to: false)
+        prefs.setToolbarMode(.hidden)
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: ViewerPreferencesSnapshot.ratingsKey)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Fixtures/ocr-test.png")
+        let model = ImageViewerViewModel(loadingMode: .immediate, imageURL: fixture,
+            ratingStore: PhotoRatings(directory: directory), defaults: defaults)
+        let host = NSHostingView(rootView: ImageViewerView(viewModel: model, updateChecker: nil,
+            onTitleBarVisibilityChanged: { _ in }, onFixedWindowChanged: { _ in }, onRequestDeletion: {}))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 320, height: 260),
+            styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        for (left, info, stars) in [(false, true, 3), (true, false, 4), (true, true, 5), (false, false, 2)] {
+            prefs.set(\.closeButtonOnLeft, to: left)
+            prefs.set(\.fileInfoVisible, to: info)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+            let center = host.bounds.width - (left ? 12 : 68) - 64.5
+            let point = CGPoint(x: center + CGFloat(stars - 3) * 23, y: host.bounds.height - 27)
+            try send([(.leftMouseDown, point), (.leftMouseUp, point)], to: window)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+            XCTAssertEqual(model.ratings[model.currentURL], stars)
+        }
+    }
+
     func testToolbarPinOnlyTogglesTheCurrentViewer() throws {
         let originalToolbar = ViewerOverlayPreference.toolbarMode()
         let originalGlobal = WindowPinningPreference.isEnabled()

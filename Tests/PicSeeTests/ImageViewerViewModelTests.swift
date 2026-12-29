@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import AVFoundation
 import ImageIO
 import XCTest
@@ -29,7 +30,7 @@ final class ImageViewerViewModelTests: XCTestCase {
         let provider = StubFinderOrderProvider(orderedURLs: [third, movie, first, second])
         let model = ImageViewerViewModel(imageURL: first, finderOrderProvider: provider)
         try await waitUntil { model.canShowFolderOverview && model.image != nil }
-        XCTAssertEqual(model.folderOverviewURLs, [third, first, second])
+        XCTAssertEqual(model.folderOverviewURLs, [third, movie, first, second])
         let session = model.sessionID
         model.selectOverviewImage(third)
         try await waitUntil { model.currentURL == third && !model.isImageLoading }
@@ -38,9 +39,8 @@ final class ImageViewerViewModelTests: XCTestCase {
         model.selectOverviewImage(first)
         model.selectOverviewImage(second)
         try await waitUntil { model.currentURL == second && !model.isImageLoading }
-        XCTAssertEqual(model.folderOverviewURLs, [third, first, second])
+        XCTAssertEqual(model.folderOverviewURLs, [third, movie, first, second])
         XCTAssertEqual(model.sessionID, session)
-        model.selectOverviewImage(movie)
         model.selectOverviewImage(temporaryDirectory.appendingPathComponent("missing.png"))
         XCTAssertEqual(model.currentURL, second)
         model.isScreenshotEditing = true
@@ -69,14 +69,13 @@ final class ImageViewerViewModelTests: XCTestCase {
         let folder = URL(fileURLWithPath: "/tmp", isDirectory: true).standardizedFileURL
         let first = folder.appendingPathComponent("first.png")
         let last = folder.appendingPathComponent("last.png")
-        let navigator = FolderImageNavigator(currentImageURL: first, snapshot: [
-            first, folder.appendingPathComponent("clip.mov"), last
-        ])
-        XCTAssertEqual(navigator.overview(in: folder).indices[last], 1)
+        let movie = folder.appendingPathComponent("clip.mov")
+        let navigator = FolderImageNavigator(currentImageURL: first, snapshot: [first, movie, last])
+        XCTAssertEqual(navigator.overview(in: folder).indices[last], 2)
         navigator.removeFromSnapshot(first)
         let updated = navigator.overview(in: folder)
-        XCTAssertEqual(updated.urls, [last])
-        XCTAssertEqual(updated.indices[last], 0)
+        XCTAssertEqual(updated.urls, [movie, last])
+        XCTAssertEqual(updated.indices[last], 1)
         XCTAssertNil(updated.indices[first])
     }
 
@@ -172,6 +171,160 @@ final class ImageViewerViewModelTests: XCTestCase {
         try await waitUntil { model.currentURL == last.standardizedFileURL }
         XCTAssertNotNil(model.image)
         XCTAssertNil(model.errorMessage)
+    }
+
+    @MainActor
+    func testRatingFilterMatrixAcrossOverviewModes() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let prefs = ViewerPreferences(defaults: defaults)
+        let store = PhotoRatings(directory: temporaryDirectory.appendingPathComponent("db"))
+        var files: [URL] = []
+        for n in 0...5 {
+            let url = try writePNG(named: "photo-\(n).png", color: .blue)
+            if n > 0 { try await store.save(n, for: url) }
+            files.append(url)
+        }
+        let movie = temporaryDirectory.appendingPathComponent("video.mov").standardizedFileURL
+        try await Self.writeMovie(to: movie)
+        let unratedMovie = temporaryDirectory.appendingPathComponent("unrated.mov").standardizedFileURL
+        try FileManager.default.copyItem(at: movie, to: unratedMovie)
+        try await store.save(3, for: movie)
+        let order = [files[4], movie, files[0], files[1], files[5], unratedMovie, files[3], files[2]]
+        let model = ImageViewerViewModel(imageURL: files[4], finderOrderProvider: StubFinderOrderProvider(orderedURLs: order),
+                                         ratingStore: store, defaults: defaults)
+        defer { model.closeViewer() }
+        try await waitUntil { model.canShowFolderOverview && model.image != nil }
+        let cases: [(RatingFilter, [Int])] = [
+            (.all, Array(0...7)), (.unrated, [2, 5]), (.rated, [0, 1, 3, 4, 6, 7]),
+            (.minimum(2), [0, 1, 4, 6, 7]), (.minimum(3), [0, 1, 4, 6]), (.minimum(4), [0, 4]),
+            (.exact(1), [3]), (.exact(2), [7]), (.exact(3), [1, 6]), (.exact(4), [0]), (.exact(5), [4])
+        ]
+        for sidebar in [true, false] {
+            model.isOverviewSidebarVisible = sidebar
+            model.isOverviewWindowVisible = !sidebar
+            XCTAssertEqual(model.folderOverviewURLs, order)
+            prefs.set(\.ratingsEnabled, to: true)
+            try await waitUntil { model.ratingsEnabled && !model.readingRatings }
+            for (filter, positions) in cases {
+                let expected = positions.map { order[$0] }
+                model.setRatingFilter(filter)
+                try await waitUntil { !model.isImageLoading }
+                XCTAssertEqual(model.folderOverviewURLs, expected, "\(filter), sidebar=\(sidebar)")
+                XCTAssertEqual(model.unfilteredCount, order.count)
+                let index = try XCTUnwrap(expected.firstIndex(of: model.currentURL))
+                XCTAssertEqual(model.nextURL, expected.count == 1 ? nil : expected[(index + 1) % expected.count])
+                XCTAssertEqual(model.previousURL, expected.count == 1 ? nil : expected[(index + expected.count - 1) % expected.count])
+            }
+            model.rate(0, url: files[5])
+            try await waitUntil { model.folderOverviewURLs.isEmpty }
+            XCTAssertNil(model.nextURL)
+            XCTAssertNil(model.previousURL)
+            model.rate(5, url: files[5])
+            try await waitUntil { model.folderOverviewURLs == [files[5]] }
+            prefs.set(\.ratingsEnabled, to: false)
+            try await waitUntil { !model.ratingsEnabled }
+            XCTAssertEqual(model.folderOverviewURLs, order)
+            XCTAssertFalse(model.hasActiveFilter)
+        }
+    }
+
+    @MainActor
+    func testRapidRatingFiltersKeepLastSelection() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: ViewerPreferencesSnapshot.ratingsKey)
+        let store = PhotoRatings(directory: temporaryDirectory.appendingPathComponent("db"))
+        let a = try writePNG(named: "a.png", color: .red)
+        let b = try writePNG(named: "b.png", color: .blue)
+        try await store.save(3, for: a)
+        try await store.save(5, for: b)
+        let model = ImageViewerViewModel(imageURL: a, ratingStore: store, defaults: defaults)
+        defer { model.closeViewer() }
+        model.isOverviewSidebarVisible = true
+        try await waitUntil { model.canShowFolderOverview && model.image != nil && !model.readingRatings }
+        model.setRatingFilter(.exact(5))
+        model.setRatingFilter(.exact(3))
+        try await waitUntil { !model.isImageLoading }
+        XCTAssertEqual(model.folderOverviewURLs, [a])
+        XCTAssertEqual(model.currentURL, a)
+        model.setRatingFilter(.exact(5))
+        model.setRatingFilter(.unrated)
+        try await waitUntil { !model.isImageLoading }
+        XCTAssertTrue(model.folderOverviewURLs.isEmpty)
+        XCTAssertEqual(model.currentURL, a)
+    }
+
+    @MainActor
+    func testMixedPhotoAndVideoStarFilterPreservesPlayback() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let prefs = ViewerPreferences(defaults: defaults)
+        let photo = try writePNG(named: "01.png", color: .red)
+        let clip = temporaryDirectory.appendingPathComponent("02.mov").standardizedFileURL
+        try await Self.writeMovie(to: clip, portrait: true)
+        let original = try Data(contentsOf: clip)
+        let poster = await FolderThumbnailWorker().thumbnail(for: clip, pixelLimit: 64)
+        let frame = try XCTUnwrap(poster?.image)
+        XCTAssertGreaterThan(frame.height, frame.width)
+        XCTAssertLessThanOrEqual(frame.height, 64)
+
+        let store = PhotoRatings(directory: temporaryDirectory.appendingPathComponent("db"))
+        let model = ImageViewerViewModel(imageURL: photo, ratingStore: store, defaults: defaults)
+        defer { model.closeViewer() }
+        model.isOverviewSidebarVisible = true
+        try await waitUntil { model.image != nil && model.isNavigationOrderReady }
+        XCTAssertEqual(model.folderOverviewURLs, [photo, clip])
+        XCTAssertEqual(model.unfilteredCount, 2)
+        model.selectOverviewImage(clip)
+        try await waitUntil { model.video?.player.timeControlStatus == .playing }
+        let originalPlayback = try XCTUnwrap(model.video)
+        XCTAssertFalse(model.canRate)
+        prefs.set(\.ratingsEnabled, to: true)
+        try await waitUntil { model.ratingsEnabled && !model.readingRatings }
+        XCTAssertEqual(model.folderOverviewURLs, [photo, clip])
+        XCTAssertEqual(model.unfilteredCount, 2)
+        XCTAssertTrue(model.video === originalPlayback)
+        model.rate(3, url: photo)
+        let playback = try XCTUnwrap(model.video)
+        XCTAssertTrue(model.canRate)
+        model.rate(5, url: clip)
+        try await waitUntil { model.ratings[clip] == 5 && model.ratings[photo] == 3 }
+        model.selectOverviewImage(clip)
+        model.setRatingFilter(.minimum(3))
+        XCTAssertEqual(model.folderOverviewURLs, [photo, clip])
+        XCTAssertEqual(model.nextURL, photo)
+        model.setRatingFilter(.exact(5))
+        XCTAssertEqual(model.folderOverviewURLs, [clip])
+        XCTAssertNil(model.nextURL)
+        XCTAssertTrue(model.video === playback)
+        XCTAssertEqual(playback.player.timeControlStatus, .playing)
+        XCTAssertEqual(try Data(contentsOf: clip), original)
+        model.isOverviewSidebarVisible = false
+        model.isOverviewWindowVisible = true
+        try await waitUntil { !model.readingRatings }
+        XCTAssertEqual(model.folderOverviewURLs, [clip])
+        model.setRatingFilter(.exact(3))
+        try await waitUntil { model.currentURL == photo }
+        XCTAssertNil(playback.player.currentItem)
+        XCTAssertEqual(model.folderOverviewURLs, [photo])
+        model.setRatingFilter(.minimum(3))
+        XCTAssertEqual(model.folderOverviewURLs, [photo, clip])
+        model.navigateToNext()
+        try await waitUntil { model.video != nil }
+        let current = try XCTUnwrap(model.video)
+        prefs.set(\.ratingsEnabled, to: false)
+        try await waitUntil { !model.ratingsEnabled }
+        XCTAssertFalse(model.canRate)
+        XCTAssertTrue(model.video === current)
+        XCTAssertEqual(model.folderOverviewURLs, [photo, clip])
+        XCTAssertEqual(model.unfilteredCount, 2)
+        XCTAssertFalse(model.hasActiveFilter)
+        let saved = try await store.read([clip])
+        XCTAssertEqual(saved[clip], 5)
     }
 
     @MainActor
@@ -746,6 +899,109 @@ final class ImageViewerViewModelTests: XCTestCase {
         let viewModel = ImageViewerViewModel(loadingMode: .immediate, imageURL: imageURL)
 
         XCTAssertTrue(viewModel.imageParametersText?.contains(L10n.text("创建时间") + ": " + (L10n.languageCode == "en" ? "2016-07-25 15:30" : "2016年07月25日 15:30")) ?? false)
+    }
+
+    @MainActor
+    func testPhotoRatingLeavesImageBytesAndOtherAttributesIntact() async throws {
+        let url = try writePNG(named: "photo.png", color: .blue)
+        let original = try Data(contentsOf: url)
+        var before = stat()
+        XCTAssertEqual(stat(url.path, &before), 0)
+        let store = PhotoRatings(directory: temporaryDirectory)
+        for stars in [3, 5, 0] {
+            try await store.save(stars, for: url)
+            let bytes = try Data(contentsOf: url)
+            XCTAssertEqual(bytes, original)
+            XCTAssertEqual(Insecure.MD5.hash(data: bytes), Insecure.MD5.hash(data: original))
+            var after = stat()
+            XCTAssertEqual(stat(url.path, &after), 0)
+            XCTAssertEqual(before.st_mtimespec.tv_sec, after.st_mtimespec.tv_sec)
+            XCTAssertEqual(before.st_mtimespec.tv_nsec, after.st_mtimespec.tv_nsec)
+            XCTAssertEqual(before.st_ctimespec.tv_sec, after.st_ctimespec.tv_sec)
+            XCTAssertEqual(before.st_ctimespec.tv_nsec, after.st_ctimespec.tv_nsec)
+            XCTAssertEqual(before.st_birthtimespec.tv_sec, after.st_birthtimespec.tv_sec)
+            XCTAssertEqual(before.st_birthtimespec.tv_nsec, after.st_birthtimespec.tv_nsec)
+            let reopened = PhotoRatings(directory: temporaryDirectory)
+            let values = try await reopened.read([url])
+            XCTAssertEqual(values[url], stars)
+        }
+    }
+
+    @MainActor
+    func testPhotoRatingFollowsFileAndFolderRenameAndMove() async throws {
+        let url = try writePNG(named: "source.png", color: .blue)
+        let store = PhotoRatings(directory: temporaryDirectory)
+        try await store.save(4, for: url)
+        let folder = temporaryDirectory.appendingPathComponent("sub", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let renamed = temporaryDirectory.appendingPathComponent("renamed.png")
+        let moved = folder.appendingPathComponent("renamed.png")
+        let newFolder = temporaryDirectory.appendingPathComponent("new", isDirectory: true)
+        let final = newFolder.appendingPathComponent("renamed.png")
+        for (old, new, photo) in [(url, renamed, renamed), (renamed, moved, moved), (folder, newFolder, final)] {
+            try FileManager.default.moveItem(at: old, to: new)
+            let reopened = PhotoRatings(directory: temporaryDirectory)
+            let values = try await reopened.read([photo])
+            XCTAssertEqual(values[photo], 4)
+        }
+        let replaced = try writePNG(named: "source.png", color: .red)
+        let replacement = try await store.read([replaced])
+        XCTAssertEqual(replacement[replaced], 0)
+    }
+
+    @MainActor
+    func testPhotoRatingSwitchFilterAndNavigation() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = ViewerPreferences(defaults: defaults)
+        let a = try writePNG(named: "01.png", color: .red)
+        let b = try writePNG(named: "02.png", color: .green)
+        let c = try writePNG(named: "03.png", color: .blue)
+        let database = temporaryDirectory.appendingPathComponent("db")
+        let store = PhotoRatings(directory: database)
+        let model = ImageViewerViewModel(imageURL: a, ratingStore: store, defaults: defaults)
+        model.isOverviewSidebarVisible = true
+        try await waitUntil { model.image != nil && model.canShowFolderOverview }
+        XCTAssertFalse(model.ratingsEnabled)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: database.path))
+        preferences.set(\.ratingsEnabled, to: true)
+        try await waitUntil { model.canRate && !model.readingRatings }
+        model.rate(3, url: a)
+        model.rate(5, url: c)
+        try await waitUntil { model.ratings[a] == 3 && model.ratings[c] == 5 }
+        model.setRatingFilter(.minimum(3))
+        XCTAssertEqual(model.folderOverviewURLs, [a, c])
+        XCTAssertEqual(model.nextURL, c)
+        model.navigateToNext()
+        try await waitUntil { model.currentURL == c }
+        model.isOverviewSidebarVisible = false
+        model.isOverviewWindowVisible = true
+        try await waitUntil { !model.readingRatings }
+        XCTAssertEqual(model.folderOverviewURLs, [a, c])
+        model.setRatingFilter(.exact(3))
+        try await waitUntil { model.currentURL == a }
+        XCTAssertNil(model.nextURL)
+        model.setRatingFilter(.unrated)
+        try await waitUntil { model.currentURL == b }
+        model.rate(4, url: b)
+        try await waitUntil { model.folderOverviewURLs.isEmpty }
+        XCTAssertNil(model.previousURL)
+        preferences.set(\.ratingsEnabled, to: false)
+        try await waitUntil { !model.ratingsEnabled }
+        XCTAssertEqual(model.folderOverviewURLs, [a,b,c])
+        XCTAssertTrue(model.ratings.isEmpty)
+        preferences.set(\.ratingsEnabled, to: true)
+        try await waitUntil { model.ratings[b] == 4 }
+        model.setRatingFilter(.rated)
+        let folder = temporaryDirectory.appendingPathComponent("new", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let copy = folder.appendingPathComponent("01.png")
+        try FileManager.default.copyItem(at: a, to: copy)
+        model.navigate(to: copy)
+        try await waitUntil { model.currentURL == copy && model.isNavigationOrderReady && !model.readingRatings }
+        XCTAssertEqual(model.ratingFilter, .all)
+        XCTAssertEqual(model.ratings[copy], 0)
     }
 
     private func writePNG(named name: String, color: NSColor, size: NSSize = NSSize(width: 8, height: 8)) throws -> URL {

@@ -41,7 +41,7 @@ enum PhosphorImages {
         })
 
     private static let settingsImages: [String: NSImage] =
-        Dictionary(uniqueKeysWithValues: ["images-bold", "monitor-bold", "sun-fill", "info-fill"].map { name in
+        Dictionary(uniqueKeysWithValues: ["images", "monitor-bold", "sun-fill", "info-fill"].map { name in
             guard let url = PicSeeResourceBundle.url(
                 forResource: name, withExtension: "svg",
                 subdirectory: "Phosphor.xcassets/\(name).imageset"

@@ -96,7 +96,7 @@ final class ViewerPreferencesTests: XCTestCase {
         let flags: [WritableKeyPath<ViewerPreferencesSnapshot, Bool>] = [
             \.remembersSaveFormat, \.remembersSaveLocation,
             \.asksBeforeDeleting, \.dockIconVisible, \.titleBarVisible, \.closeButtonOnLeft, \.minimapEnabled,
-            \.fileInfoVisible, \.imageParametersVisible, \.alwaysOnTopEnabled, \.singleWindowEnabled,
+            \.ratingsEnabled, \.fileInfoVisible, \.imageParametersVisible, \.alwaysOnTopEnabled, \.singleWindowEnabled,
             \.fixedWindowEnabled, \.automaticWindowSizeEnabled, \.windowFollowsZoomEnabled,
             \.automaticWindowResizeAnimationEnabled, \.rightMouseCloseGestureEnabled,
             \.imageNavigationAnimationEnabled

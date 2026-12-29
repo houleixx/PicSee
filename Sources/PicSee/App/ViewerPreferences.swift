@@ -41,6 +41,8 @@ struct ViewerPreferencesSnapshot: Equatable {
     var titleBarVisible: Bool
     var closeButtonOnLeft: Bool
     var minimapEnabled: Bool
+    static let ratingsKey = "PicSee.RatingsEnabled"
+    var ratingsEnabled: Bool
     var fileInfoVisible: Bool
     var toolbarMode: ToolbarMode
     var imageParametersVisible: Bool
@@ -66,6 +68,7 @@ struct ViewerPreferencesSnapshot: Equatable {
         titleBarVisible = ViewerTitleBarPreference.isVisible(in: defaults)
         closeButtonOnLeft = ViewerCloseButtonPreference.isOnLeft(in: defaults)
         minimapEnabled = ViewerOverlayPreference.isMinimapEnabled(in: defaults)
+        ratingsEnabled = defaults.bool(forKey: Self.ratingsKey)
         fileInfoVisible = ViewerOverlayPreference.isFileInfoVisible(in: defaults)
         toolbarMode = ViewerOverlayPreference.toolbarMode(in: defaults)
         imageParametersVisible = ViewerOverlayPreference.isImageParametersVisible(in: defaults)
@@ -129,6 +132,7 @@ final class ViewerPreferences: ObservableObject {
             ImageDeletionConfirmation.asksBeforeDeletingKey,
             AppLanguage.defaultsKey, DockIconPreference.defaultsKey, ViewerTheme.defaultsKey,
             ViewerTitleBarPreference.defaultsKey, ViewerCloseButtonPreference.defaultsKey,
+            ViewerPreferencesSnapshot.ratingsKey,
             ViewerOverlayPreference.minimapEnabledDefaultsKey, ViewerOverlayPreference.fileInfoVisibleDefaultsKey,
             ViewerOverlayPreference.toolbarVisibleDefaultsKey, ViewerOverlayPreference.imageParametersVisibleDefaultsKey,
             WindowPinningPreference.defaultsKey, SingleWindowPreference.enabledKey, SingleWindowPreference.ownerKey,
@@ -191,6 +195,9 @@ final class ViewerPreferences: ObservableObject {
         case \.titleBarVisible: ViewerTitleBarPreference.setVisible(value, in: defaults)
         case \.closeButtonOnLeft: ViewerCloseButtonPreference.setOnLeft(value, in: defaults)
         case \.minimapEnabled: ViewerOverlayPreference.setMinimapEnabled(value, in: defaults)
+        case \.ratingsEnabled:
+            defaults.set(value, forKey: ViewerPreferencesSnapshot.ratingsKey)
+            ViewerPreferenceChange.post(in: defaults)
         case \.fileInfoVisible: ViewerOverlayPreference.setFileInfoVisible(value, in: defaults)
         case \.imageParametersVisible: ViewerOverlayPreference.setImageParametersVisible(value, in: defaults)
         case \.alwaysOnTopEnabled: WindowPinningPreference.setEnabled(value, in: defaults)

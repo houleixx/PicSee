@@ -399,7 +399,6 @@
 "恢复…" = "Restore…";
 "图片总览" = "Image Overview";
 "浏览当前文件夹中的图片" = "Browse images in the current folder";
-"%1$@ 张图片" = "%1$@ images";
 "没有可预览的图片" = "No images to preview";
 "缩小缩略图" = "Smaller thumbnails";
 "放大缩略图" = "Larger thumbnails";
@@ -409,6 +408,24 @@
 "关闭图片总览" = "Close Image Overview";
 "收起右侧列表" = "Hide Right Sidebar";
 "图片总览（右键切换显示方式）" = "Image Overview (right-click to change layout)";
-"1 张图片" = "1 image";
+"1 项" = "1 item";
 "在独立窗口中打开" = "Open in Separate Window";
 "切换到右侧列表" = "Switch to Right Sidebar";
+
+"启用图片和视频评星" = "Enable Photo and Video Ratings";
+"按 1–5 评星，0 清除。评分仅保存在本机，不修改原文件。" = "Press 1–5 to rate or 0 to clear. Ratings are stored on this Mac. Original files stay unchanged.";
+"无法读取评分。" = "Could not read ratings.";
+"无法保存评分。" = "Could not save the rating.";
+"图片评星" = "Rate Photo";
+"全部" = "All";
+"未评分" = "Unrated";
+"已评分" = "Rated";
+"%1$@ 星及以上" = "%1$@ Stars and Up";
+"%1$@ 星" = "%1$@ ★";
+"清除评分" = "Clear Rating";
+"按星级筛选" = "Filter by Rating";
+"指定星级" = "Exact Rating";
+"清除筛选" = "Clear Filter";
+"没有符合条件的项目" = "No matching items";
+"视频评星" = "Rate Video";
+"%1$@ 项" = "%1$@ items";

@@ -6,6 +6,7 @@ enum ViewerToolbarMetrics {
     static let imageInfoIconSize: CGFloat = 18
     static let strokeWidth: CGFloat = 2
     static let slideshowButtonWidth: CGFloat = 34
+    static let badgeHeight: CGFloat = 30
     static let viewerButtonSize: CGFloat = 30
     static let viewerVerticalPadding: CGFloat = 5
     static let viewerSpacing: CGFloat = 8

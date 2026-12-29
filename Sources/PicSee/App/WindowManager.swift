@@ -484,7 +484,7 @@ final class WindowManager {
         let prefersSidebar = layout.map { $0 != .window } ?? sidebarPreference.prefersSidebar
         viewModel.overviewMode = prefersSidebar ? .sidebar : .window
         let expanded = layout.map { $0 == .sidebarExpanded } ??
-            (sidebarPreference.isSidebarVisible && url.isFileURL && FolderImageNavigator.isSupportedImage(url))
+            (sidebarPreference.isSidebarVisible && url.isFileURL && FolderImageNavigator.isBrowsableMedia(url))
         if prefersSidebar, expanded,
            let screen = screenGeometry(for: nil)?.visibleFrame {
             initialWindowFrame = sidebarFrame(on: screen)
@@ -1052,6 +1052,12 @@ final class WindowManager {
                 return event
             }
             if window.firstResponder is NSTextView { return event }
+            if let viewModel, viewModel.canRate,
+               event.modifierFlags.intersection([.command, .shift, .control, .option]).isEmpty,
+               let key = event.charactersIgnoringModifiers, let rating = Int(key), (0...5).contains(rating) {
+                if !event.isARepeat { viewModel.rate(rating, url: viewModel.currentURL) }
+                return nil
+            }
             if event.keyCode == 53, viewModel?.slideshow.isFullScreenTransitioning == true { return nil }
             switch KeyboardNavigation.action(
                 for: event.keyCode,

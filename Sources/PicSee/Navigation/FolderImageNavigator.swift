@@ -4,7 +4,7 @@ final class FolderImageNavigator {
     static let supportedExtensions = Set(ImageFormatCatalog.formats.flatMap(\.suffixes))
 
     private(set) var images: [URL] {
-        didSet { cachedOverview = nil }
+        didSet { cachedOverview = nil; filteredOverview = nil }
     }
 
     struct Overview {
@@ -14,11 +14,26 @@ final class FolderImageNavigator {
     }
 
     private var cachedOverview: Overview?
+    private var filteredOverview: Overview?
+
+    func invalidateRatings() { filteredOverview = nil }
+
+    func filtered(in folder: URL, matching matches: (URL) -> Bool) -> Overview {
+        if let filteredOverview, filteredOverview.folder == folder { return filteredOverview }
+        var result = Overview(folder: folder)
+        for url in overview(in: folder).urls where matches(url) {
+            result.indices[url] = result.urls.count
+            result.urls.append(url)
+        }
+        filteredOverview = result
+        return result
+    }
 
     func overview(in folder: URL) -> Overview {
         if let cachedOverview, cachedOverview.folder == folder { return cachedOverview }
         var result = Overview(folder: folder)
-        for url in images where Self.isSupportedImage(url) && url.deletingLastPathComponent() == folder {
+        for url in images where url.deletingLastPathComponent() == folder {
+            guard Self.isBrowsableMedia(url) else { continue }
             result.indices[url] = result.urls.count
             result.urls.append(url)
         }

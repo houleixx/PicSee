@@ -51,11 +51,20 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         }
     }
 
+    // Match the visible artwork, keeping every row on the same 18 pt grid.
+    var sidebarIconSize: CGFloat {
+        switch self {
+        case .defaultApps: 20
+        case .window, .browsing: 19
+        default: 18
+        }
+    }
+
     var iconName: String {
         switch self {
         case .general: "gear"
         case .appearance: "circle-half"
-        case .browsing: "images-bold"
+        case .browsing: "images"
         case .window: "app-window"
         case .defaultApps: "squares-four"
         case .about: "info"
@@ -217,6 +226,7 @@ private struct SettingsSidebar: View {
                     HStack(spacing: 11) {
                         Image(nsImage: PhosphorImages.image(named: page.iconName))
                             .resizable().renderingMode(.template)
+                            .frame(width: page.sidebarIconSize, height: page.sidebarIconSize)
                             .frame(width: 18, height: 18)
                             .opacity(selected ? 1 : 0.78)
                         Text(page.title).lineLimit(1)
@@ -429,6 +439,8 @@ private struct PreferenceSettingsView: View {
             }
             .disabled(preferences.snapshot.titleBarVisible)
             .help(L10n.text("隐藏标题栏时可用。开启后，缩放比例和文件信息移至右上角。"))
+            Divider()
+            preferenceRow(L10n.text("启用图片和视频评星"), detail: L10n.text("按 1–5 评星，0 清除。评分仅保存在本机，不修改原文件。"), keyPath: \.ratingsEnabled)
             Divider()
             preferenceRow(L10n.text("显示文件信息"), keyPath: \.fileInfoVisible)
             Divider()

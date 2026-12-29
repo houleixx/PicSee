@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import Combine
 import ImageIO
 import SwiftUI
@@ -22,6 +23,11 @@ actor FolderThumbnailWorker {
     struct Details {
         let dimensions: String?
         let fileSize: String?
+
+        init(videoBytes: Int?) {
+            dimensions = nil
+            fileSize = videoBytes.map { ByteCountFormatStyle(style: .file, spellsOutZero: false).format(Int64($0)) }
+        }
 
         init(source: CGImageSource, bytes: Int?) {
             fileSize = bytes.map { ByteCountFormatStyle(style: .file, spellsOutZero: false).format(Int64($0)) }
@@ -62,13 +68,40 @@ actor FolderThumbnailWorker {
         cache.countLimit = 80
     }
 
-    func thumbnail(for url: URL, pixelLimit: Int = maximumPixelSize) -> Thumbnail? {
+    // AVFoundation suspends during decoding. Keep one active generator per lane
+    // while allowing photo thumbnails to proceed independently.
+    private var generatingFrame = false
+    private var waitingForFrame: [CheckedContinuation<Void, Never>] = []
+
+    private func videoFrame(_ url: URL, limit: Int) async -> CGImage? {
+        if generatingFrame {
+            await withCheckedContinuation { waitingForFrame.append($0) }
+        }
+        generatingFrame = true
+        defer {
+            if waitingForFrame.isEmpty { generatingFrame = false }
+            else { waitingForFrame.removeFirst().resume() }
+        }
+        guard !Task.isCancelled else { return nil }
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: limit, height: limit)
+        return try? await generator.image(at: .zero).image
+    }
+
+    func thumbnail(for url: URL, pixelLimit: Int = maximumPixelSize) async -> Thumbnail? {
         let limit = min(Self.maximumPixelSize, max(1, pixelLimit))
         guard !Task.isCancelled,
               let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]) else { return nil }
         let key = "\(url.absoluteString)|\(values.contentModificationDate?.timeIntervalSince1970 ?? 0)|\(values.fileSize ?? 0)" as NSString
         let cached = cache.object(forKey: key)
         if let cached, cached.pixelLimit >= limit { return cached }
+        if FolderImageNavigator.isSupportedVideo(url) {
+            guard let frame = await videoFrame(url, limit: limit), !Task.isCancelled else { return nil }
+            let result = Thumbnail(image: frame, pixelLimit: limit, details: Details(videoBytes: values.fileSize))
+            cache.setObject(result, forKey: key, cost: frame.bytesPerRow * frame.height)
+            return result
+        }
         return autoreleasepool {
             guard !Task.isCancelled,
                   let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
@@ -165,8 +198,9 @@ final class FolderOverviewWindowController: NSObject, NSWindowDelegate {
     }
 }
 
-private func overviewImageCount(_ count: Int) -> String {
-    count == 1 ? L10n.text("1 张图片") : L10n.text("%1$@ 张图片", String(count))
+@MainActor private func overviewCount(_ count: Int, model: ImageViewerViewModel) -> String {
+    if model.hasActiveFilter { return "\(count) / \(model.unfilteredCount)" }
+    return count == 1 ? L10n.text("1 项") : L10n.text("%1$@ 项", String(count))
 }
 
 private struct OverviewHeaderButton: View {
@@ -214,17 +248,23 @@ private struct FolderOverviewView: View {
                     .font(.headline)
                     .lineLimit(1)
                 Spacer()
-                Text(overviewImageCount(urls.count))
+                Text(overviewCount(urls.count, model: model))
                     .font(.system(size: 13, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .fixedSize()
+                RatingFilterMenu(model: model)
                 OverviewHeaderButton(symbol: "sidebar.right", label: L10n.text("切换到右侧列表"), action: onDock)
                     .disabled(!model.canShowFolderOverview)
             }
             .padding(.leading, 16)
             .padding(.trailing, 10)
             .frame(height: 44)
+            if model.hasActiveFilter {
+                ActiveRatingFilter(model: model)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16).padding(.bottom, 8)
+            }
             Divider()
             GeometryReader { geometry in
                 let columns = max(1, Int((geometry.size.width - 24) / (size + 12)))
@@ -235,7 +275,9 @@ private struct FolderOverviewView: View {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 12), count: columns), spacing: 14) {
                             ForEach(urls, id: \.self) { url in
                                 FolderThumbnailCell(url: url, size: size, pixelLimit: limit,
-                                                    layout: .details(compact: cellWidth < 128), selected: selection == url)
+                                                    layout: .details(compact: cellWidth < 128), selected: selection == url,
+                                                    rating: model.ratings[url] ?? 0)
+                                    .modifier(ThumbnailRating(model: model, url: url))
                                     .id(url)
                                     .contentShape(Rectangle())
                                     .onTapGesture { select(url) }
@@ -249,7 +291,7 @@ private struct FolderOverviewView: View {
                     .contentMargins(.bottom, toolbarHeight + toolbarInset, for: .scrollContent)
                     .overlay {
                         if urls.isEmpty {
-                            Text(L10n.text("没有可预览的图片"))
+                            Text(model.hasActiveFilter ? L10n.text("没有符合条件的项目") : L10n.text("没有可预览的图片"))
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -291,6 +333,13 @@ private struct FolderOverviewView: View {
                         guard urls.indices.contains(index) else { return }
                         select(urls[index])
                         proxy.scrollTo(urls[index])
+                    }
+                    .onKeyPress(characters: .decimalDigits, phases: .down) { key in
+                        guard model.ratingsEnabled, let selection,
+                              key.modifiers.intersection([.command, .shift, .control, .option]).isEmpty,
+                              let n = Int(key.characters), (0...5).contains(n) else { return .ignored }
+                        model.rate(n, url: selection)
+                        return .handled
                     }
                     .onKeyPress(.return) {
                         guard let selection, model.canShowFolderOverview else { return .ignored }
@@ -360,13 +409,14 @@ struct FolderOverviewSidebar: View {
         let columns = Array(repeating: GridItem(.fixed(tileSize), spacing: gap), count: columnCount)
         VStack(spacing: 0) {
             HStack(spacing: 4) {
-                Text(overviewImageCount(urls.count))
+                Text(overviewCount(urls.count, model: model))
                     .font(.system(size: 13, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
                 Spacer(minLength: 0)
+                RatingFilterMenu(model: model)
                 OverviewHeaderButton(symbol: "rectangle.on.rectangle", label: L10n.text("在独立窗口中打开"), action: onDetach)
                     .disabled(!model.canShowFolderOverview)
                 OverviewHeaderButton(symbol: "sidebar.right", label: L10n.text("收起右侧列表"), action: onClose)
@@ -374,6 +424,11 @@ struct FolderOverviewSidebar: View {
             .padding(.leading, 18)
             .padding(.trailing, 10)
             .frame(height: 44)
+            if model.hasActiveFilter {
+                ActiveRatingFilter(model: model)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16).padding(.bottom, 8)
+            }
             Divider()
             ScrollViewReader { proxy in
                 ScrollView {
@@ -382,10 +437,11 @@ struct FolderOverviewSidebar: View {
                             let selected = model.currentURL == url
                             Button { model.selectOverviewImage(url) } label: {
                                 FolderThumbnailCell(url: url, size: tileSize, pixelLimit: limit,
-                                                    layout: .square, selected: selected)
+                                                    layout: .square, selected: selected, rating: model.ratings[url] ?? 0)
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .modifier(ThumbnailRating(model: model, url: url))
                             .accessibilityAddTraits(selected ? .isSelected : [])
                             .id(url)
                         }
@@ -394,7 +450,7 @@ struct FolderOverviewSidebar: View {
                 }
                 .overlay {
                     if urls.isEmpty {
-                        Text(L10n.text("没有可预览的图片")).foregroundStyle(.secondary)
+                        Text(model.hasActiveFilter ? L10n.text("没有符合条件的项目") : L10n.text("没有可预览的图片")).foregroundStyle(.secondary)
                     }
                 }
                 .onChange(of: model.currentURL, initial: true) { _, url in
@@ -420,6 +476,7 @@ private struct FolderThumbnailCell: View {
     let pixelLimit: Int
     let layout: Layout
     let selected: Bool
+    let rating: Int
     @State private var thumbnail: FolderThumbnailWorker.Thumbnail?
     @State private var unavailable = false
 
@@ -451,6 +508,32 @@ private struct FolderThumbnailCell: View {
         }
     }
 
+    @ViewBuilder private var videoBadge: some View {
+        if FolderImageNavigator.isSupportedVideo(url) {
+            Image(systemName: "play.fill")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 17, height: 17)
+                .background(.black.opacity(0.7), in: Circle())
+                .padding(3)
+                .allowsHitTesting(false)
+        }
+    }
+
+    @ViewBuilder private var ratingBadge: some View {
+        if rating > 0 {
+            HStack(spacing: 2) {
+                Image(systemName: "star.fill").foregroundStyle(Color.ratingGold)
+                Text(String(rating)).foregroundStyle(.white)
+            }
+            .font(.system(size: 10, weight: .semibold))
+            .padding(.horizontal, 4).padding(.vertical, 2)
+            .background(.black.opacity(0.75), in: Capsule())
+            .padding(3)
+            .allowsHitTesting(false)
+        }
+    }
+
     private var squareTile: some View {
         Rectangle()
             .fill(Color.primary.opacity(0.06))
@@ -465,6 +548,8 @@ private struct FolderThumbnailCell: View {
                 }
             }
             .clipped()
+            .overlay(alignment: .topTrailing) { videoBadge }
+            .overlay(alignment: .bottomLeading) { ratingBadge }
             .overlay {
                 if selected {
                     Rectangle().strokeBorder(Color.accentColor, lineWidth: 2)
@@ -490,6 +575,8 @@ private struct FolderThumbnailCell: View {
                 }
             }
             .frame(height: size)
+            .overlay(alignment: .topTrailing) { videoBadge }
+            .overlay(alignment: .bottomLeading) { ratingBadge }
             .overlay {
                 RoundedRectangle(cornerRadius: 6)
                     .strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2)

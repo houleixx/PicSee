@@ -156,6 +156,8 @@ struct ImageViewerView: View {
                     windowLongPressEnabled: screenshotDocument == nil,
                     canTrashImage: viewModel.canTrashCurrentImage,
                     canUndoDeletion: viewModel.canUndoDeletion,
+                    photoRating: viewModel.canRate ? viewModel.ratings[viewModel.currentURL] ?? 0 : nil,
+                    onRatePhoto: { viewModel.rate($0, url: viewModel.currentURL) },
                     onTrashImage: onRequestDeletion,
                     onUndoDeletion: viewModel.undoDeletion,
                     slideshow: viewModel.slideshow,
@@ -170,7 +172,7 @@ struct ImageViewerView: View {
                                 .fixedSize()
                                 .foregroundStyle(.primary)
                                 .padding(.horizontal, 11)
-                                .padding(.vertical, 7)
+                                .frame(height: ViewerToolbarMetrics.badgeHeight)
                                 .background(ViewerSurface(.badge))
 
                             if fileInfoVisible, let imageMetadataText = viewModel.imageMetadataText {
@@ -180,13 +182,13 @@ struct ImageViewerView: View {
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                                     .padding(.horizontal, 11)
-                                    .padding(.vertical, 7)
+                                    .frame(height: ViewerToolbarMetrics.badgeHeight)
                                     .background(ViewerSurface(.badge))
                             }
                         }
                         .padding(.top, hudPadding)
                         .padding(.leading, closeButtonOnLeft ? 56 : hudPadding)
-                        .padding(.trailing, closeButtonOnLeft ? hudPadding : 56)
+                        .padding(.trailing, (closeButtonOnLeft ? hudPadding : 56) + (viewModel.canRate ? 148 : 0))
                         .allowsHitTesting(false)
                     }
                 }
@@ -241,6 +243,11 @@ struct ImageViewerView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(.black)
                     .contextMenu {
+                        if viewModel.canRate {
+                            Menu(L10n.text("视频评星")) { MediaRatingOptions(model: viewModel, url: viewModel.currentURL) }
+                        }
+                        Button(L10n.text("图片总览"), action: onShowFolderOverview)
+                            .disabled(!viewModel.canShowFolderOverview)
                         Button(isFullScreen ? L10n.text("退出全屏") : L10n.text("全屏播放"), action: onToggleFullScreen)
                         Button(L10n.text("移到废纸篓"), action: onRequestDeletion)
                             .disabled(!viewModel.canTrashCurrentImage)
@@ -302,6 +309,35 @@ struct ImageViewerView: View {
                 navigationPointerX = location.x
             case .ended:
                 navigationPointerX = nil
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            if (viewModel.canRate || viewModel.video != nil) && screenshotDocument == nil {
+                VStack(alignment: .trailing, spacing: 6) {
+                    HStack(spacing: 8) {
+                        if viewModel.isVideo {
+                            Button(action: onShowFolderOverview) {
+                                ViewerToolbarIcon(symbol: .overview)
+                                    .frame(width: 30, height: ViewerToolbarMetrics.badgeHeight)
+                                    .background(ViewerSurface(.badge))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!viewModel.canShowFolderOverview)
+                            .help(L10n.text("图片总览"))
+                            .accessibilityLabel(L10n.text("图片总览"))
+                        }
+                        if viewModel.canRate {
+                            PhotoStarBar(value: viewModel.ratings[viewModel.currentURL] ?? 0) {
+                                viewModel.rate($0, url: viewModel.currentURL)
+                            }
+                        }
+                    }
+                    if viewModel.visibleOverviewMode == nil {
+                        ActiveRatingFilter(model: viewModel)
+                    }
+                }
+                .padding(.top, hudPadding)
+                .padding(.trailing, hudPadding + (titleBarVisible || closeButtonOnLeft ? 0 : 56))
             }
         }
         .overlay(alignment: closeButtonOnLeft ? .topLeading : .topTrailing) {

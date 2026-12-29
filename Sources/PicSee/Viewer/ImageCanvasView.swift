@@ -43,6 +43,8 @@ struct ImageCanvasView: NSViewRepresentable {
     var windowLongPressEnabled = true
     var canTrashImage = false
     var canUndoDeletion = false
+    var photoRating: Int?
+    var onRatePhoto: ((Int) -> Void)?
     var onTrashImage: (() -> Void)?
     var onUndoDeletion: (() -> Void)?
     var slideshow: SlideshowController?
@@ -82,6 +84,8 @@ struct ImageCanvasView: NSViewRepresentable {
         view.onCheckForUpdates = onCheckForUpdates
         view.canTrashImage = canTrashImage
         view.canUndoDeletion = canUndoDeletion
+        view.photoRating = photoRating
+        view.onRatePhoto = onRatePhoto
         view.onTrashImage = onTrashImage
         view.onUndoDeletion = onUndoDeletion
         view.slideshow = slideshow
@@ -122,6 +126,8 @@ struct ImageCanvasView: NSViewRepresentable {
         nsView.onCheckForUpdates = onCheckForUpdates
         nsView.canTrashImage = canTrashImage
         nsView.canUndoDeletion = canUndoDeletion
+        nsView.photoRating = photoRating
+        nsView.onRatePhoto = onRatePhoto
         nsView.onTrashImage = onTrashImage
         nsView.onUndoDeletion = onUndoDeletion
         nsView.slideshow = slideshow
@@ -895,6 +901,8 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
     var onClose: (() -> Void)?
     var canTrashImage = false
     var canUndoDeletion = false
+    var photoRating: Int?
+    var onRatePhoto: ((Int) -> Void)?
     var onTrashImage: (() -> Void)?
     var onUndoDeletion: (() -> Void)?
     var slideshow: SlideshowController?
@@ -2091,6 +2099,10 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         onUndoDeletion?()
     }
 
+    @objc private func ratePhotoForMenu(_ sender: NSMenuItem) {
+        onRatePhoto?(sender.tag)
+    }
+
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         let snapshot = ViewerPreferencesSnapshot(defaults: defaults)
         if menuItem.action == #selector(toggleAlwaysOnTopForMenu(_:)) {
@@ -2400,6 +2412,21 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
                 stopItem.target = self
                 menu.addItem(stopItem)
             }
+        }
+        if let photoRating, !menu.items.contains(where: { $0.submenu?.items.first?.action == #selector(ratePhotoForMenu(_:)) }) {
+            let item = NSMenuItem(title: L10n.text("图片评星"), action: nil, keyEquivalent: "")
+            item.image = NSImage(systemSymbolName: "star", accessibilityDescription: nil)
+            let submenu = NSMenu()
+            for n in [1, 2, 3, 4, 5, 0] {
+                let title = n == 0 ? L10n.text("清除评分") : RatingFilter.exact(n).title
+                let option = NSMenuItem(title: title, action: #selector(ratePhotoForMenu(_:)), keyEquivalent: "")
+                option.tag = n
+                option.target = self
+                option.state = photoRating == n ? .on : .off
+                submenu.addItem(option)
+            }
+            item.submenu = submenu
+            menu.addItem(item)
         }
         let shouldAddTitleBarItem = menu.items.first(where: { $0.action == #selector(toggleTitleBarForMenu(_:)) }) == nil
         let shouldAddMinimapItem = menu.items.first(where: { $0.action == #selector(toggleMinimapForMenu(_:)) }) == nil

@@ -441,8 +441,8 @@ private struct PreferenceSettingsView: View {
             .help(L10n.text("隐藏标题栏时可用。选择“左上角”后，缩放比例和文件信息移至右上角。"))
             Divider()
             preferenceRow(
-                L10n.text("启用评星"),
-                detail: L10n.text("按 1～5 评星，按 0 清除评分。评分仅保存在本机，不修改原文件。"),
+                L10n.text("启用星级评分"),
+                detail: L10n.text("按 1～5 评分，按 0 清除评分。评分仅保存在本机，不修改原文件。"),
                 keyPath: \.ratingsEnabled
             )
             Divider()

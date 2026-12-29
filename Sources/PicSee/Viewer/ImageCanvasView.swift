@@ -2414,7 +2414,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
             }
         }
         if let photoRating, !menu.items.contains(where: { $0.submenu?.items.first?.action == #selector(ratePhotoForMenu(_:)) }) {
-            let item = NSMenuItem(title: L10n.text("图片评星"), action: nil, keyEquivalent: "")
+            let item = NSMenuItem(title: L10n.text("图片评分"), action: nil, keyEquivalent: "")
             item.image = NSImage(systemSymbolName: "star", accessibilityDescription: nil)
             let submenu = NSMenu()
             for n in [1, 2, 3, 4, 5, 0] {

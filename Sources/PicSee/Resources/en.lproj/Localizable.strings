@@ -412,11 +412,11 @@
 "在独立窗口中打开" = "Open in Separate Window";
 "切换到右侧列表" = "Switch to Right Sidebar";
 
-"启用评星" = "Enable Ratings";
-"按 1～5 评星，按 0 清除评分。评分仅保存在本机，不修改原文件。" = "Press 1–5 to rate. Press 0 to clear the rating. Ratings are stored on this Mac. Original files stay unchanged.";
+"启用星级评分" = "Enable Star Ratings";
+"按 1～5 评分，按 0 清除评分。评分仅保存在本机，不修改原文件。" = "Press 1–5 to rate. Press 0 to clear the rating. Ratings are stored on this Mac. Original files stay unchanged.";
 "无法读取评分。" = "Could not read ratings.";
 "无法保存评分。" = "Could not save the rating.";
-"图片评星" = "Rate Photo";
+"图片评分" = "Rate Photo";
 "全部" = "All";
 "未评分" = "Unrated";
 "已评分" = "Rated";
@@ -427,5 +427,5 @@
 "指定星级" = "Exact Rating";
 "清除筛选" = "Clear Filter";
 "没有符合条件的项目" = "No matching items";
-"视频评星" = "Rate Video";
+"视频评分" = "Rate Video";
 "%1$@ 项" = "%1$@ items";

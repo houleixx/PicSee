@@ -21,6 +21,51 @@ final class ScreenshotDocumentTests: XCTestCase {
     }
 
     @MainActor
+    func testFullImageAnnotationHidesGuidesExceptWhenAdjustingCrop() throws {
+        let screenshot = try document()
+        screenshot.selectAll()
+        screenshot.tool = .rectangle
+        XCTAssertNil(ScreenshotCanvasNSView(document: screenshot).selectionSizeLabelRect)
+        XCTAssertEqual(screenshot.defaultExportMode, .imageScale)
+
+        let annotation = try ScreenshotDocument(image: screenshot.image, rotationDegrees: 0, initialTool: .rectangle)
+        let canvas = ScreenshotCanvasNSView(document: annotation)
+        for tool in ScreenshotTool.allCases {
+            annotation.tool = tool
+            XCTAssertEqual(canvas.selectionSizeLabelRect != nil, tool == .crop)
+        }
+        XCTAssertEqual(annotation.state.selection, annotation.bounds)
+        annotation.state.selection = annotation.bounds.insetBy(dx: 5, dy: 5)
+        XCTAssertNotNil(canvas.selectionSizeLabelRect)
+    }
+
+    @MainActor
+    func testAnnotationExportKeepsSourcePixelsAndScalesRectangleOnlyOnce() throws {
+        let original = try document()
+        let doc = try ScreenshotDocument(image: original.image, rotationDegrees: 90, initialTool: .rectangle)
+        XCTAssertEqual(doc.pixelSize, CGSize(width: 40, height: 80))
+        XCTAssertEqual(doc.state.selection, doc.bounds)
+        doc.strokeWidth = 2
+        doc.color = .green
+        doc.state.annotations = [doc.makeAnnotation(tool: .rectangle,
+            points: [CGPoint(x: 10, y: 10), CGPoint(x: 30, y: 70)], displayScale: 0.25)]
+        XCTAssertEqual(doc.state.annotations.first?.width, 8)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        for scale: CGFloat in [0.25, 1, 2] {
+            let accessory = ScreenshotExportAccessoryView(sourceSize: doc.pixelSize, displayScale: scale,
+                                                         initialMode: doc.defaultExportMode)
+            let result = try doc.exportImage(mode: accessory.selectedMode, displayPixelScale: scale)
+            try ImageExporter.export(result, to: file, options: accessory.exportOptions)
+            let pixels = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: file)))
+            XCTAssertEqual(pixels.pixelsWide, 40)
+            XCTAssertEqual(pixels.pixelsHigh, 80)
+            let green = (0..<20).filter { (pixels.colorAt(x: $0, y: 40)?.greenComponent ?? 0) > 0.8 }
+            XCTAssertEqual(green, Array(6..<14))
+        }
+    }
+
+    @MainActor
     func testMosaicIsNotPreparedUntilAMosaicAnnotationIsDrawn() throws {
         let document = try self.document()
         XCTAssertFalse(document.hasPreparedMosaic)
@@ -76,17 +121,24 @@ final class ScreenshotDocumentTests: XCTestCase {
     }
 
     @MainActor
-    func testInitialCropIsNotUndoable() throws {
+    func testInitialCropCanUndoToFullImage() throws {
         let document = try document()
         document.checkpoint()
         let crop = CGRect(x: 5, y: 5, width: 30, height: 20)
         document.state.selection = crop
-        XCTAssertTrue(document.undoStates.isEmpty)
+        XCTAssertTrue(document.hasAnnotationChanges)
         document.undo()
+        XCTAssertEqual(document.state.selection, document.bounds)
+        XCTAssertFalse(document.hasAnnotationChanges)
+        document.redo()
         XCTAssertEqual(document.state.selection, crop)
+        document.tool = .pen
+        XCTAssertEqual(document.defaultExportMode, .selectedSize)
         _ = document.resizeSelection(width: 25)
         document.undo()
         XCTAssertEqual(document.state.selection, crop)
+        document.undo()
+        XCTAssertEqual(document.state.selection, document.bounds)
         XCTAssertTrue(document.undoStates.isEmpty)
     }
 
@@ -122,6 +174,7 @@ final class ScreenshotDocumentTests: XCTestCase {
     @MainActor
     func testEmptySelectionCannotExportAndFractionalSelectionRoundsOutward() throws {
         let document = try document()
+        document.state.selection = nil
         XCTAssertThrowsError(try document.renderedImage())
         document.state.selection = CGRect(x: 1.2, y: 2.3, width: 10.2, height: 5.2)
         XCTAssertEqual(ImageExporter.pixelSize(of: try document.renderedImage()), CGSize(width: 11, height: 6))
@@ -164,6 +217,48 @@ final class ScreenshotDocumentTests: XCTestCase {
         canvas.frame = CGRect(x: 0, y: 0, width: 440, height: 240)
         XCTAssertEqual(canvas.selectionSizeText, "800 × 400 px")
         XCTAssertTrue(canvas.bounds.contains(try XCTUnwrap(canvas.selectionSizeLabelRect)))
+    }
+
+    @MainActor
+    func testAnnotationCropDragFromFullImagePreservesMarksAndSupportsUndo() throws {
+        let doc = try ScreenshotDocument(image: document().image, rotationDegrees: 0, initialTool: .rectangle)
+        let canvas = ScreenshotCanvasNSView(document: doc)
+        canvas.frame = CGRect(x: 0, y: 0, width: 480, height: 320)
+        canvas.displayImageRect = CGRect(x: -100, y: 30, width: 800, height: 400)
+        let text = ScreenshotAnnotation(tool: .text, points: [CGPoint(x: 50, y: 25)],
+                                        color: .red, width: 2, text: "A", fontSize: 3)
+        doc.state.annotations = [text]
+        doc.tool = .crop
+        func drag(_ x: CGFloat, _ y: CGFloat, to endX: CGFloat, _ endY: CGFloat) throws {
+            func event(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) throws -> NSEvent {
+                try XCTUnwrap(NSEvent.mouseEvent(with: type, location: CGPoint(x: x * 10 - 100, y: y * 10 + 30),
+                    modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                    eventNumber: 0, clickCount: 1, pressure: 1))
+            }
+            canvas.mouseDown(with: try event(.leftMouseDown, x, y))
+            canvas.mouseDragged(with: try event(.leftMouseDragged, endX, endY))
+            canvas.mouseUp(with: try event(.leftMouseUp, endX, endY))
+        }
+        try drag(30, 15, to: 30.1, 15.1)
+        XCTAssertEqual(doc.state.selection, doc.bounds)
+        XCTAssertTrue(doc.undoStates.isEmpty)
+        try drag(50, 25, to: 15, 5)
+        let crop = CGRect(x: 15, y: 5, width: 35, height: 20)
+        XCTAssertEqual(doc.state.selection, crop)
+        XCTAssertEqual(doc.state.annotations.first?.points, text.points)
+        XCTAssertEqual(ImageExporter.pixelSize(of: try doc.renderedImage()), crop.size)
+        doc.undo()
+        XCTAssertEqual(doc.state.selection, doc.bounds)
+        XCTAssertEqual(doc.state.annotations.count, 1)
+        doc.redo()
+        XCTAssertEqual(doc.state.selection, crop)
+        try drag(25, 10, to: 27, 11)
+        XCTAssertEqual(doc.state.selection, crop.offsetBy(dx: 2, dy: 1))
+        try drag(17, 6, to: 12, 4)
+        XCTAssertEqual(doc.state.selection, CGRect(x: 12, y: 4, width: 40, height: 22))
+        doc.selectAll()
+        try drag(40, 0, to: 40, 5)
+        XCTAssertEqual(doc.state.selection, CGRect(x: 0, y: 5, width: 80, height: 35))
     }
 
     @MainActor
@@ -667,6 +762,7 @@ final class ScreenshotDocumentTests: XCTestCase {
     @MainActor
     func testResizeRejectsInvalidSizesAndAlignsFractionalSelectionToExportPixels() throws {
         let document = try document()
+        document.state.selection = nil
         document.resizeSelection(width: 10)
         XCTAssertNil(document.state.selection)
         document.state.selection = CGRect(x: 1.2, y: 2.3, width: 10.2, height: 5.2)

@@ -41,6 +41,8 @@ struct ViewerPreferencesSnapshot: Equatable {
     var titleBarVisible: Bool
     var closeButtonOnLeft: Bool
     var minimapEnabled: Bool
+    static let annotateOnOpenKey = "PicSee.AnnotateOnOpen"
+    var annotateOnOpen: Bool
     static let ratingsKey = "PicSee.RatingsEnabled"
     var ratingsEnabled: Bool
     var fileInfoVisible: Bool
@@ -78,6 +80,7 @@ struct ViewerPreferencesSnapshot: Equatable {
         automaticWindowSizeEnabled = AutomaticWindowSizePreference.isEnabled(in: defaults)
         windowFollowsZoomEnabled = WindowFollowsZoomPreference.isEnabled(in: defaults)
         automaticWindowResizeAnimationEnabled = AutomaticWindowResizeAnimationPreference.isEnabled(in: defaults)
+        annotateOnOpen = defaults.bool(forKey: Self.annotateOnOpenKey)
         rightMouseCloseGestureEnabled = ImageCloseGesturePreference.isEnabled(in: defaults)
         imageNavigationAnimationEnabled = ImageNavigationAnimationPreference.isEnabled(in: defaults)
         mouseWheelBehavior = MouseWheelPreference.behavior(in: defaults)
@@ -129,7 +132,7 @@ final class ViewerPreferences: ObservableObject {
         let keys = [
             SavePreferences.rememberFormatKey, SavePreferences.rememberLocationKey,
             SavePreferences.formatKey, SavePreferences.directoryKey,
-            ImageDeletionConfirmation.asksBeforeDeletingKey,
+            ImageDeletionConfirmation.asksBeforeDeletingKey, AnnotationOriginal.suppressConfirmationKey,
             AppLanguage.defaultsKey, DockIconPreference.defaultsKey, ViewerTheme.defaultsKey,
             ViewerTitleBarPreference.defaultsKey, ViewerCloseButtonPreference.defaultsKey,
             ViewerPreferencesSnapshot.ratingsKey,
@@ -137,6 +140,7 @@ final class ViewerPreferences: ObservableObject {
             ViewerOverlayPreference.toolbarVisibleDefaultsKey, ViewerOverlayPreference.imageParametersVisibleDefaultsKey,
             WindowPinningPreference.defaultsKey, SingleWindowPreference.enabledKey, SingleWindowPreference.ownerKey,
             AutomaticWindowSizePreference.defaultsKey, WindowFollowsZoomPreference.defaultsKey,
+            ViewerPreferencesSnapshot.annotateOnOpenKey,
             AutomaticWindowResizeAnimationPreference.defaultsKey, ImageCloseGesturePreference.defaultsKey,
             ImageNavigationAnimationPreference.defaultsKey, MouseWheelPreference.defaultsKey,
             ImageDisplayPreference.defaultsKey, FullScreenSmallImagePreference.modeKey,
@@ -206,6 +210,9 @@ final class ViewerPreferences: ObservableObject {
         case \.automaticWindowSizeEnabled: AutomaticWindowSizePreference.setEnabled(value, in: defaults)
         case \.windowFollowsZoomEnabled: WindowFollowsZoomPreference.setEnabled(value, in: defaults)
         case \.automaticWindowResizeAnimationEnabled: AutomaticWindowResizeAnimationPreference.setEnabled(value, in: defaults)
+        case \.annotateOnOpen:
+            defaults.set(value, forKey: ViewerPreferencesSnapshot.annotateOnOpenKey)
+            ViewerPreferenceChange.post(in: defaults)
         case \.rightMouseCloseGestureEnabled: ImageCloseGesturePreference.setEnabled(value, in: defaults)
         case \.imageNavigationAnimationEnabled: ImageNavigationAnimationPreference.setEnabled(value, in: defaults)
         default: preconditionFailure("Unknown viewer preference")

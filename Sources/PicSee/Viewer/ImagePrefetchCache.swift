@@ -47,7 +47,7 @@ final class ImageCacheBudget {
 @MainActor
 final class ImagePrefetchCache {
     static let defaultByteLimit = Int(min(UInt64(128 * 1024 * 1024), ProcessInfo.processInfo.physicalMemory / 16))
-    private struct Stamp: Equatable {
+    struct Stamp: Equatable {
         let modified: Date
         let size: UInt64
         let inode: UInt64

@@ -31,6 +31,9 @@ final class ViewerHover {
     @ObservationIgnored private var size: CGSize = .zero
     @ObservationIgnored private var fullScreen = false
     @ObservationIgnored private var pendingReveal: Task<Void, Never>?
+    @ObservationIgnored private var revealAnchor: CGPoint?
+    @ObservationIgnored private var pendingHide: Task<Void, Never>?
+    @ObservationIgnored private var visibleUntil: ContinuousClock.Instant?
     @ObservationIgnored private var retractingUntil: ContinuousClock.Instant?
 
     // Start revealing before the pointer reaches the floating controls.
@@ -52,31 +55,61 @@ final class ViewerHover {
             hasPrevious: true, hasNext: true, revealsAvailableDirections: false)
         if next != edges { edges = next }
 
-        if ToolbarMode.autoHide.isVisible(isFullScreen: fullScreen, pointerY: location?.y,
-                                          viewerHeight: size.height, alreadyRevealed: toolbarRevealed) {
-            guard !toolbarRevealed, pendingReveal == nil else { return }
+        if let location, ToolbarMode.autoHide.isVisible(
+            isFullScreen: fullScreen, pointerY: location.y,
+            viewerHeight: size.height, alreadyRevealed: toolbarRevealed) {
+            pendingHide?.cancel()
+            pendingHide = nil
+            guard !toolbarRevealed else { return }
             if let retractingUntil, ContinuousClock.now < retractingUntil {
-                toolbarRevealed = true
+                reveal()
                 return
             }
+            // Restart dwell only for substantial sideways travel within the 100 ms window.
+            if let anchor = revealAnchor {
+                let dx = abs(location.x - anchor.x)
+                let dy = abs(location.y - anchor.y)
+                guard dx >= 30, dx > dy * 1.5 else { return }
+                pendingReveal?.cancel()
+            }
+            revealAnchor = location
             pendingReveal = Task { [weak self] in
                 do { try await Task.sleep(for: Self.dwell, tolerance: .milliseconds(1)) } catch { return }
-                self?.pendingReveal = nil
-                self?.toolbarRevealed = true
+                self?.reveal()
             }
         } else {
             pendingReveal?.cancel()
             pendingReveal = nil
-            if toolbarRevealed {
-                retractingUntil = ContinuousClock.now.advanced(by: .seconds(Self.retractDuration))
-                toolbarRevealed = false
+            revealAnchor = nil
+            guard toolbarRevealed, pendingHide == nil else { return }
+            guard let visibleUntil, ContinuousClock.now < visibleUntil else {
+                hide()
+                return
+            }
+            pendingHide = Task { [weak self] in
+                do { try await Task.sleep(until: visibleUntil, clock: .continuous) } catch { return }
+                self?.hide()
             }
         }
     }
 
-    func reset() {
-        pendingReveal?.cancel()
+    private func reveal() {
         pendingReveal = nil
+        revealAnchor = nil
+        visibleUntil = ContinuousClock.now.advanced(by: .milliseconds(300))
+        toolbarRevealed = true
+    }
+
+    private func hide() {
+        pendingHide = nil
+        retractingUntil = ContinuousClock.now.advanced(by: .seconds(Self.retractDuration))
+        toolbarRevealed = false
+    }
+
+    func reset() {
+        pendingHide?.cancel()
+        pendingHide = nil
+        visibleUntil = nil
         retractingUntil = nil
         toolbarRevealed = false
         update(nil)
@@ -89,6 +122,7 @@ enum ViewerOverlayPreference {
     static let toolbarVisibleDefaultsKey = "PicSee.ToolbarVisible"
     static let imageParametersVisibleDefaultsKey = "PicSee.ImageParametersVisible"
     static let toggleImageParametersNotification = Notification.Name("PicSee.ToggleImageParameters")
+    static let beginAnnotationNotification = Notification.Name("PicSee.BeginAnnotation")
     static let beginScreenshotNotification = Notification.Name("PicSee.BeginScreenshot")
     static let didEnterFullScreenNotification = Notification.Name("PicSee.DidEnterFullScreen")
     static let didExitFullScreenNotification = Notification.Name("PicSee.DidExitFullScreen")

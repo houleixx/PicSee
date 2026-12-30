@@ -19,6 +19,46 @@ final class MouseWheelBehaviorTests: XCTestCase {
         defaults = nil
     }
 
+    func testAnnotationWheelMatchesViewerAndLimitsBurstsWithoutChangingScreenshot() throws {
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 80, pixelsHigh: 40,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let image = NSImage(size: CGSize(width: 80, height: 40))
+        image.addRepresentation(bitmap)
+        let editor = ScreenshotCanvasNSView(document: try ScreenshotDocument(
+            image: image, rotationDegrees: 0, initialTool: .rectangle))
+        var factors: [CGFloat] = []
+        var pans: [CGSize] = []
+        editor.onViewport = { action in
+            switch action {
+            case .zoom(let factor, _): factors.append(factor)
+            case .pan(let delta): pans.append(delta)
+            default: XCTFail("Unexpected viewport change")
+            }
+        }
+        for precise in [false, true] {
+            let viewer = makeCanvas()
+            let event = WheelEvent(y: 1, precise: precise)
+            viewer.scrollWheel(with: event)
+            editor.scrollWheel(with: event)
+            let factor = try XCTUnwrap(factors.last)
+            XCTAssertEqual(factor, viewer.zoomScale / 3, accuracy: 0.000001)
+            XCTAssertEqual(factor, exp(precise ? 0.0018 : 0.018), accuracy: 0.000001)
+            editor.scrollWheel(with: WheelEvent(y: -1, precise: precise))
+            XCTAssertEqual(factor * (try XCTUnwrap(factors.last)), 1, accuracy: 0.000001)
+        }
+        editor.scrollWheel(with: WheelEvent(y: 100))
+        XCTAssertEqual(try XCTUnwrap(factors.last), exp(0.054), accuracy: 0.000001)
+        editor.scrollWheel(with: WheelEvent(y: 0))
+        editor.scrollWheel(with: WheelEvent(y: 3, x: 2, precise: true, phase: .changed))
+        XCTAssertEqual(pans, [CGSize(width: 2, height: -3)])
+        let screenshot = ScreenshotCanvasNSView(document: try ScreenshotDocument(image: image, rotationDegrees: 0))
+        screenshot.onViewport = editor.onViewport
+        screenshot.scrollWheel(with: WheelEvent(y: 1))
+        XCTAssertEqual(factors.count, 6)
+        XCTAssertEqual(try XCTUnwrap(factors.last), exp(0.018), accuracy: 0.000001)
+    }
+
     func testDefaultAndUnknownPreferenceKeepWheelZoom() {
         XCTAssertEqual(MouseWheelPreference.behavior(in: defaults), .zoom)
         defaults.set("unknown", forKey: MouseWheelPreference.defaultsKey)
@@ -230,6 +270,7 @@ private final class WheelEvent: NSEvent {
         super.init()
     }
     required init?(coder: NSCoder) { fatalError("Not used") }
+    override var locationInWindow: CGPoint { .zero }
     override var scrollingDeltaY: CGFloat { y }
     override var scrollingDeltaX: CGFloat { x }
     override var hasPreciseScrollingDeltas: Bool { precise }

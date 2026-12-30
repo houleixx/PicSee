@@ -255,7 +255,7 @@ final class ScreenshotNavigationInteractionTests: XCTestCase {
                 let end = editor.convert(CGPoint(x: rect.minX + rect.width * 0.65, y: rect.minY + rect.height * 0.4), to: nil)
                 try send([(.leftMouseDown, start), (.leftMouseDragged, end), (.leftMouseUp, end)], to: window)
                 RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-                XCTAssertTrue(editor.document.canExport,
+                XCTAssertNotEqual(editor.document.state.selection, editor.document.bounds,
                     "Screenshot must receive the first selection drag: repeat=\(repeatCount), delay=\(delay)")
                 // Finish closing the previous session, then switch and reopen immediately.
                 let previousDocument = editor.document
@@ -281,6 +281,355 @@ final class ScreenshotNavigationInteractionTests: XCTestCase {
                 XCTAssertEqual(crop.maxY, reopened.document.pixelSize.height, accuracy: 0.01)
             }
         }
+    }
+
+    private func editablePNG() throws -> Data {
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2400, pixelsHigh: 1600,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        return try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+    }
+
+    func testAnnotationToolbarZoomAndScreenshotIsolation() throws {
+        let fixture = try editablePNG()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        try fixture.write(to: url)
+        let suppression = AnnotationOriginal.suppressConfirmationKey
+        let previous = UserDefaults.standard.object(forKey: suppression)
+        UserDefaults.standard.removeObject(forKey: suppression)
+        defer {
+            UserDefaults.standard.set(previous, forKey: suppression)
+            try? FileManager.default.removeItem(at: url)
+        }
+        let model = ImageViewerViewModel(loadingMode: .immediate, imageURL: url)
+        let host = NSHostingView(rootView: ImageViewerView(viewModel: model, updateChecker: nil,
+            onTitleBarVisibilityChanged: { _ in }, onFixedWindowChanged: { _ in }, onRequestDeletion: {}))
+        let window = ViewerWindow(contentRect: CGRect(x: 0, y: 0, width: 800, height: 600),
+                                  styleMask: [.borderless], backing: .buffered, defer: false)
+        window.viewerModel = model
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer { window.orderOut(nil) }
+        func settle() { RunLoop.current.run(until: Date().addingTimeInterval(0.25)) }
+        settle()
+        NotificationCenter.default.post(name: ViewerOverlayPreference.beginAnnotationNotification, object: window)
+        settle()
+        let editor: ScreenshotCanvasNSView = try XCTUnwrap(find(in: host))
+        let doc = editor.document
+        XCTAssertEqual(doc.state.selection, doc.bounds)
+        XCTAssertEqual(doc.tool, .rectangle)
+        XCTAssertEqual(doc.defaultExportMode, .imageScale)
+        NotificationCenter.default.post(name: ViewerOverlayPreference.beginScreenshotNotification, object: window)
+        settle()
+        XCTAssertTrue(editor.document === doc)
+        let rect = try XCTUnwrap(editor.displayImageRect)
+        let start = editor.convert(CGPoint(x: rect.midX - 20, y: rect.midY + 10), to: nil)
+        let end = editor.convert(CGPoint(x: rect.midX + 20, y: rect.midY - 10), to: nil)
+        try send([(.leftMouseDown, start), (.leftMouseDragged, end), (.leftMouseUp, end)], to: window)
+        settle()
+        let mark = try XCTUnwrap(doc.state.annotations.first)
+        // Both history buttons must be clickable without scrolling the tool strip.
+        let rightEdge = host.bounds.midX + ViewerToolbarMetrics.editorWidth / 2
+        let redoX = rightEdge - ViewerToolbarMetrics.horizontalPadding
+            - 3.5 * ViewerToolbarMetrics.viewerButtonSize - 2 * ViewerToolbarMetrics.editorSpacing
+            - 2 * ViewerToolbarMetrics.editorGroupSpacing - 1
+        for (x, count) in [(redoX - ViewerToolbarMetrics.viewerButtonSize - ViewerToolbarMetrics.editorSpacing, 0),
+                           (redoX, 1)] {
+            let point = CGPoint(x: x, y: 73)
+            try send([(.leftMouseDown, point), (.leftMouseUp, point)], to: window)
+            settle()
+            XCTAssertEqual(doc.state.annotations.count, count)
+        }
+        func key(_ code: UInt16, _ characters: String, type: NSEvent.EventType = .keyDown) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero,
+                modifierFlags: code == 49 ? [] : (characters == "S" ? [.command, .shift] : .command), timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, characters: characters,
+                charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+        }
+        XCTAssertTrue(window.performKeyEquivalent(with: try key(1, "s")))
+        settle()
+        let confirmation = try XCTUnwrap(window.attachedSheet)
+        window.endSheet(confirmation, returnCode: .alertThirdButtonReturn)
+        settle()
+        XCTAssertEqual(try Data(contentsOf: url), fixture)
+        XCTAssertTrue(window.performKeyEquivalent(with: try key(1, "S")))
+        let deadline = Date().addingTimeInterval(3)
+        func savePanel() -> NSSavePanel? {
+            NSApp.windows.compactMap { $0 as? NSSavePanel }.first { $0.isVisible }
+        }
+        while savePanel() == nil && Date() < deadline { settle() }
+        let panel = try XCTUnwrap(savePanel())
+        let accessory = panel.accessoryView as? ImageExportAccessoryView
+        XCTAssertEqual(accessory?.selectedFormat, .png)
+        XCTAssertEqual(panel.allowedContentTypes, [.png])
+        XCTAssertNotEqual(panel.nameFieldStringValue, url.lastPathComponent)
+        panel.cancel(nil)
+        settle()
+        XCTAssertTrue(model.isScreenshotEditing)
+        XCTAssertEqual(doc.state.annotations.count, 1)
+        XCTAssertEqual(mark.width, doc.strokeWidth * doc.pixelSize.width / rect.width, accuracy: 0.01)
+        XCTAssertTrue(window.performKeyEquivalent(with: try key(24, "=")))
+        settle()
+        XCTAssertEqual(try XCTUnwrap(editor.displayImageRect).width, rect.width * 1.25, accuracy: 0.01)
+        XCTAssertTrue(window.performKeyEquivalent(with: try key(27, "-")))
+        settle()
+        XCTAssertEqual(try XCTUnwrap(editor.displayImageRect).width, rect.width, accuracy: 0.01)
+        // Space must reach the overlay even with focus outside it and no overflow.
+        window.makeFirstResponder(nil)
+        window.sendEvent(try key(49, " "))
+        let moved = CGPoint(x: start.x + 21, y: start.y - 15)
+        try send([(.leftMouseDown, start), (.leftMouseDragged, moved), (.leftMouseUp, moved)], to: window)
+        window.sendEvent(try key(49, " ", type: .keyUp))
+        settle()
+        XCTAssertEqual(model.panOffset, CGSize(width: 21, height: -15))
+        XCTAssertEqual(doc.state.annotations.count, 1)
+        XCTAssertEqual(try XCTUnwrap(editor.displayImageRect).midX, rect.midX + 21, accuracy: 0.01)
+        editor.onViewport?(.zoom(1.25, nil))
+        settle()
+        editor.onViewport?(.zoom(0.8, nil))
+        settle()
+        XCTAssertEqual(model.panOffset.width, 21, accuracy: 0.01)
+        XCTAssertEqual(model.panOffset.height, -15, accuracy: 0.01)
+        editor.onViewport?(.actualSize)
+        settle()
+        XCTAssertEqual(try XCTUnwrap(editor.displayImageRect).width * window.backingScaleFactor,
+                       doc.pixelSize.width, accuracy: 0.01)
+        editor.onViewport?(.zoom(10, nil))
+        settle()
+        window.sendEvent(try key(49, " "))
+        let panEnd = CGPoint(x: start.x + 30, y: start.y)
+        try send([(.leftMouseDown, start), (.leftMouseDragged, panEnd), (.leftMouseUp, panEnd)], to: window)
+        window.sendEvent(try key(49, " ", type: .keyUp))
+        XCTAssertEqual(doc.state.annotations.count, 1)
+        settle()
+        XCTAssertEqual(model.panOffset.width, 30, accuracy: 0.01)
+        let canvas: CanvasNSView = try XCTUnwrap(find(in: host))
+        XCTAssertEqual(editor.displayImageRect, canvas.debugGeometry.imageRect)
+        XCTAssertEqual(doc.state.annotations.first?.points, mark.points)
+        XCTAssertEqual(doc.state.annotations.first?.width, mark.width)
+        doc.undo()
+        XCTAssertTrue(doc.state.annotations.isEmpty)
+        doc.redo()
+        XCTAssertEqual(doc.state.annotations.count, 1)
+        editor.onViewport?(.fit)
+        doc.state.selection = CGRect(x: 0, y: 0, width: 96, height: 72)
+        XCTAssertTrue(window.performKeyEquivalent(with: try key(1, "s")))
+        settle()
+        window.endSheet(try XCTUnwrap(window.attachedSheet), returnCode: .alertFirstButtonReturn)
+        settle()
+        XCTAssertEqual(model.imagePixelSize, CGSize(width: 96, height: 72))
+        XCTAssertEqual(LoadedImage.read(url)?.pixelSize, model.imagePixelSize)
+        settle()
+        XCTAssertFalse(model.isScreenshotEditing)
+        NotificationCenter.default.post(name: ViewerOverlayPreference.beginScreenshotNotification, object: window)
+        settle()
+        let crop: ScreenshotCanvasNSView = try XCTUnwrap(find(in: host))
+        XCTAssertEqual(crop.document.state.selection, crop.document.bounds)
+        XCTAssertFalse(crop.document.hasAnnotationChanges)
+        XCTAssertTrue(window.annotationCanvas === crop)
+        XCTAssertEqual(crop.document.defaultExportMode, .selectedSize)
+        XCTAssertEqual(crop.document.tool, .crop)
+        UserDefaults.standard.set(true, forKey: suppression)
+        crop.document.state.selection = CGRect(x: 4, y: 5, width: 60, height: 40)
+        crop.onViewport?(.zoom(1.25, nil))
+        settle()
+        XCTAssertTrue(window.performKeyEquivalent(with: try key(1, "s")))
+        settle()
+        window.endSheet(try XCTUnwrap(window.attachedSheet), returnCode: .alertFirstButtonReturn)
+        settle()
+        let capturePanel = try XCTUnwrap(savePanel())
+        XCTAssertEqual((capturePanel.accessoryView as? ScreenshotExportAccessoryView)?.selectedMode, .selectedSize)
+        capturePanel.cancel(nil)
+        settle()
+        XCTAssertEqual(LoadedImage.read(url)?.pixelSize, CGSize(width: 96, height: 72))
+        XCTAssertTrue(window.performKeyEquivalent(with: try key(1, "s")))
+        settle()
+        window.endSheet(try XCTUnwrap(window.attachedSheet), returnCode: .alertSecondButtonReturn)
+        settle()
+        XCTAssertEqual(LoadedImage.read(url)?.pixelSize, CGSize(width: 60, height: 40))
+    }
+
+    func testContinuousAnnotationNavigation() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.set(true, forKey: ViewerPreferencesSnapshot.annotateOnOpenKey)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let fixture = try editablePNG()
+        let urls = (0..<3).map { directory.appendingPathComponent("\($0).png") }
+        for url in urls { try fixture.write(to: url) }
+        let model = ImageViewerViewModel(imageURL: urls[0], defaults: defaults)
+        let host = NSHostingView(rootView: ImageViewerView(viewModel: model, updateChecker: nil,
+            onTitleBarVisibilityChanged: { _ in }, onFixedWindowChanged: { _ in }, onRequestDeletion: {}))
+        let window = ViewerWindow(contentRect: CGRect(x: 0, y: 0, width: 800, height: 600),
+                                  styleMask: [.borderless], backing: .buffered, defer: false)
+        window.viewerModel = model
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer { window.orderOut(nil); model.closeViewer() }
+        func waitUntil(_ ready: () -> Bool) {
+            let limit = Date().addingTimeInterval(4)
+            while !ready() && Date() < limit { RunLoop.current.run(until: Date().addingTimeInterval(0.03)) }
+        }
+        func canvas() -> ScreenshotCanvasNSView? { find(in: host) }
+        func editor(at index: Int) throws -> ScreenshotCanvasNSView {
+            waitUntil { model.currentURL == urls[index] && model.isNavigationOrderReady && canvas() != nil }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            XCTAssertEqual(model.currentURL, urls[index])
+            XCTAssertTrue(model.isScreenshotEditing)
+            return try XCTUnwrap(canvas())
+        }
+        func arrow(_ editor: ScreenshotCanvasNSView, _ code: UInt16) throws {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, characters: "",
+                charactersIgnoringModifiers: "", isARepeat: false, keyCode: code))
+            editor.keyDown(with: event)
+        }
+        func answer(_ response: NSApplication.ModalResponse) throws {
+            waitUntil { window.attachedSheet != nil }
+            let sheet = try XCTUnwrap(window.attachedSheet)
+            window.endSheet(sheet, returnCode: response)
+            waitUntil { window.attachedSheet == nil }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        }
+        func clickNavigation(_ direction: ImageViewerViewModel.NavigationDirection) throws {
+            // The centered toolbar grows with the localized pan hint.
+            func width(_ key: String, size: CGFloat) -> CGFloat {
+                ceil((L10n.text(key) as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: size)]).width)
+            }
+            let hintWidth = width("按住", size: 12) + width("空格", size: 11) + width("拖动平移", size: 12) + 20
+            let toolbarWidth = 5 * ViewerToolbarMetrics.viewerButtonSize + 42 + 3 + 9 * 2 + 10 + 18 + 13 + hintWidth
+            let firstX = host.bounds.midX - toolbarWidth / 2 + 5 + ViewerToolbarMetrics.viewerButtonSize / 2
+            let point = CGPoint(x: firstX + (direction == .previous ? 0 : ViewerToolbarMetrics.viewerButtonSize + 2),
+                                y: host.bounds.height - 32)
+            try send([(.leftMouseDown, point), (.leftMouseUp, point)], to: window)
+        }
+        _ = try editor(at: 0)
+        try clickNavigation(.next)
+        _ = try editor(at: 1)
+        try clickNavigation(.previous)
+        let first = try editor(at: 0)
+        first.onViewport?(.zoom(1.25, nil))
+        try arrow(first, 124)
+        let second = try editor(at: 1)
+        XCTAssertFalse(first.document === second.document)
+        XCTAssertFalse(second.document.hasAnnotationChanges)
+        second.document.checkpoint()
+        second.document.state.selection = second.document.bounds.insetBy(dx: 10, dy: 10)
+        XCTAssertTrue(second.document.hasAnnotationChanges)
+        try arrow(second, 123)
+        try answer(NSApplication.ModalResponse(rawValue: NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + 3))
+        XCTAssertEqual(model.currentURL, urls[1])
+        XCTAssertTrue(second.document.hasAnnotationChanges)
+        try arrow(second, 123)
+        try answer(.alertSecondButtonReturn)
+        func visiblePanel() -> NSSavePanel? {
+            NSApp.windows.compactMap { $0 as? NSSavePanel }.first { $0.isVisible }
+        }
+        waitUntil { visiblePanel() != nil }
+        let panel = try XCTUnwrap(visiblePanel())
+        let accessory = try XCTUnwrap(panel.accessoryView as? ImageExportAccessoryView)
+        XCTAssertEqual(accessory.selectedFormat, .png)
+        XCTAssertNotEqual(panel.nameFieldStringValue, urls[1].lastPathComponent)
+        XCTAssertEqual(model.currentURL, urls[1])
+        panel.cancel(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.45))
+        XCTAssertEqual(try Data(contentsOf: urls[1]), fixture)
+        XCTAssertTrue(canvas()?.document === second.document)
+        XCTAssertEqual(model.currentURL, urls[1])
+        XCTAssertTrue(second.document.hasAnnotationChanges)
+        second.document.undo()
+        XCTAssertFalse(second.document.hasAnnotationChanges)
+        second.document.state.annotations = [second.document.makeAnnotation(tool: .rectangle,
+            points: [CGPoint(x: 10, y: 10), CGPoint(x: 60, y: 60)], displayScale: 1)]
+        try arrow(second, 123)
+        try answer(.alertThirdButtonReturn)
+        let back = try editor(at: 0)
+        XCTAssertFalse(back.document.hasAnnotationChanges)
+        back.document.state.selection = CGRect(x: 0, y: 0, width: 80, height: 40)
+        try arrow(back, 124)
+        try answer(.alertFirstButtonReturn)
+        let saved = try editor(at: 1)
+        let result = try XCTUnwrap(NSImage(contentsOf: urls[0]))
+        XCTAssertEqual(ImageExporter.pixelSize(of: result), CGSize(width: 80, height: 40))
+        XCTAssertEqual(try Data(contentsOf: urls[1]), fixture)
+        XCTAssertFalse(saved.document.hasAnnotationChanges)
+        saved.cancelOperation(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        model.navigateToPrevious()
+        waitUntil { model.currentURL == urls[0] }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        XCTAssertEqual(model.currentURL, urls[0])
+        XCTAssertEqual(model.imagePixelSize, CGSize(width: 80, height: 40))
+        XCTAssertFalse(model.isScreenshotEditing)
+        XCTAssertNil(canvas())
+
+        for notification in [ViewerOverlayPreference.beginScreenshotNotification,
+                             ViewerOverlayPreference.beginAnnotationNotification] {
+            NotificationCenter.default.post(name: notification, object: window)
+            let manual = try editor(at: 0)
+            try arrow(manual, 124)
+            try arrow(manual, 123)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            XCTAssertEqual(model.currentURL, urls[0])
+            XCTAssertTrue(canvas()?.document === manual.document)
+            XCTAssertNil(window.attachedSheet)
+            manual.cancelOperation(nil)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        }
+    }
+
+    func testAutomaticAnnotationOnlyOncePerSession() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let prefs = ViewerPreferences(defaults: defaults)
+        XCTAssertFalse(prefs.snapshot.annotateOnOpen)
+        prefs.set(\.annotateOnOpen, to: true)
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Fixtures/ocr-test.png")
+        let model = ImageViewerViewModel(imageURL: url, defaults: defaults)
+        let host = NSHostingView(rootView: ImageViewerView(viewModel: model, updateChecker: nil,
+            onTitleBarVisibilityChanged: { _ in }, onFixedWindowChanged: { _ in }, onRequestDeletion: {}))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 800, height: 600),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        // SwiftUI mounts the canvas on the layout pass after the model enters editing.
+        func waitForEditor() async throws -> ScreenshotCanvasNSView {
+            let deadline = Date().addingTimeInterval(3)
+            while (find(in: host) as ScreenshotCanvasNSView?) == nil && Date() < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            return try XCTUnwrap(find(in: host))
+        }
+        let editor = try await waitForEditor()
+        XCTAssertTrue(model.isScreenshotEditing)
+        XCTAssertEqual(editor.document.tool, .rectangle)
+        editor.cancelOperation(nil)
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertFalse(model.isScreenshotEditing)
+        XCTAssertFalse(model.consumeAnnotationOnOpen())
+        let pasted = await ClipboardImage.decode(try Data(contentsOf: url))
+        model.openClipboardImage(try XCTUnwrap(pasted))
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertFalse(model.isScreenshotEditing)
+        XCTAssertTrue(model.canSaveClipboardImage)
+        XCTAssertNil(find(in: host) as ScreenshotCanvasNSView?)
+        NotificationCenter.default.post(name: ViewerOverlayPreference.beginAnnotationNotification, object: window)
+        let reopened = try await waitForEditor()
+        XCTAssertFalse(reopened.document === editor.document)
+        XCTAssertEqual(reopened.document.tool, .rectangle)
+        XCTAssertTrue(model.isScreenshotEditing)
+        XCTAssertFalse(model.canSaveClipboardImage)
+        prefs.restoreDefaults()
+        XCTAssertFalse(prefs.snapshot.annotateOnOpen)
     }
 
     private func find<T: NSView>(in view: NSView) -> T? {

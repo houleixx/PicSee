@@ -102,6 +102,14 @@ final class ImageViewerViewModel: ObservableObject {
         set { fileOperationMessage = newValue.map { value in { value } } }
     }
     @Published private var deletions: [TrashBatch] = []
+    private var checkedAnnotationSession: UUID?
+
+    func consumeAnnotationOnOpen() -> Bool {
+        guard !isImageLoading, checkedAnnotationSession != sessionID else { return false }
+        checkedAnnotationSession = sessionID
+        return currentURL.isFileURL && preferences.snapshot.annotateOnOpen && image != nil && !isScreenshotEditing
+    }
+
     @Published var isScreenshotEditing = false {
         didSet { if isScreenshotEditing { slideshow.pause() } }
     }
@@ -1131,6 +1139,36 @@ final class ImageViewerViewModel: ObservableObject {
         defaultDisplayRequestID += 1
     }
 
+    enum AnnotationViewportAction {
+        case fit, actualSize
+        case zoom(CGFloat, CGPoint?)
+        case pan(CGSize), handPan(CGSize)
+    }
+
+    func adjustAnnotationViewport(_ action: AnnotationViewportAction, using display: ImageDisplayGeometry) {
+        switch action {
+        case .fit: resetViewTransform()
+        case .actualSize:
+            resetViewTransform()
+            displayMode = .actualSize
+        case .zoom(let multiplier, let anchor):
+            let geometry = ImageDisplayGeometry(
+                imageSize: display.imageSize, viewportSize: display.viewportSize,
+                zoomScale: zoomScale, panOffset: panOffset, rotationDegrees: rotationDegrees,
+                backingScaleFactor: display.backingScaleFactor,
+                maximumAutomaticPixelScale: display.maximumAutomaticPixelScale, displayMode: displayMode)
+            let next = ImageZoomAdjustment.adjustment(from: geometry, multiplier: multiplier, anchorPoint: anchor, annotating: true)
+            zoomScale = next.zoomScale
+            panOffset = next.panOffset
+        case .handPan(let delta):
+            panOffset = display.annotationPan(CGSize(width: panOffset.width + delta.width,
+                                                    height: panOffset.height + delta.height))
+        case .pan(let delta):
+            panOffset = display.constrainedPan(CGSize(width: panOffset.width + delta.width,
+                                                      height: panOffset.height + delta.height))
+        }
+    }
+
     func fitToWindow() {
         slideshow.pause()
         transformAnimationID += 1
@@ -1172,7 +1210,7 @@ final class ImageViewerViewModel: ObservableObject {
         panOffset = .zero
     }
 
-    private enum NavigationDirection {
+    enum NavigationDirection {
         case previous
         case next
     }
@@ -1386,9 +1424,27 @@ final class ImageViewerViewModel: ObservableObject {
         }
     }
 
+    func overwriteAnnotation(_ document: ScreenshotDocument) throws {
+        guard isScreenshotEditing, !isImageLoading, let original = document.original,
+              original.url == currentURL, !prefetchCache.displayedFileChanged(at: currentURL)
+        else { throw AnnotationOriginal.Failure.changed }
+        guard document.hasAnnotationChanges else { return }
+        let saved = try original.replace(with: document)
+        prefetchCache.clear()
+        _ = applyLoad(imageURL: currentURL, loaded: .image(saved))
+    }
+
+    func navigateAfterAnnotation(_ direction: NavigationDirection) {
+        guard isScreenshotEditing, !isImageLoading else { return }
+        navigationRevision += 1
+        requestNavigation(direction: direction, wrapping: true, skipsInvalid: true, fromAnnotation: true)
+    }
+
     @discardableResult
-    private func requestNavigation(direction: NavigationDirection, wrapping: Bool, skipsInvalid: Bool) -> Bool {
-        guard isNavigationOrderReady, !isScreenshotEditing, !isManagingOverviewFiles, let navigator else { return false }
+    private func requestNavigation(direction: NavigationDirection, wrapping: Bool, skipsInvalid: Bool,
+                                   fromAnnotation: Bool = false) -> Bool {
+        guard isNavigationOrderReady, !isScreenshotEditing || fromAnnotation,
+              !isManagingOverviewFiles, let navigator else { return false }
         let images = usesManagedNavigation ? folderOverviewURLs : navigator.images
         guard !images.isEmpty else { return false }
         let current = requested?.url ?? currentURL

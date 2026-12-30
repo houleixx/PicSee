@@ -11,7 +11,7 @@ enum ScreenshotTool: String, CaseIterable, Identifiable {
     var id: Self { self }
     var title: String {
         switch self {
-        case .crop: L10n.text("调整选区")
+        case .crop: L10n.text("裁剪")
         case .pen: L10n.text("画笔")
         case .highlighter: L10n.text("荧光笔")
         case .line: L10n.text("直线")
@@ -73,6 +73,14 @@ struct ScreenshotState {
 
 @MainActor
 final class ScreenshotDocument: ObservableObject {
+    private let initialTool: ScreenshotTool
+    let sourceURL: URL?
+    let original: AnnotationOriginal?
+
+    // Keep quick captures at screen size. Drawing directly on the full image uses source pixels.
+    var defaultExportMode: ScreenshotExportSizeMode {
+        initialTool == .crop && (tool == .crop || state.selection != bounds) ? .selectedSize : .imageScale
+    }
     let image: NSImage
     let pixelSize: CGSize
     private(set) var hasPreparedMosaic = false
@@ -100,23 +108,33 @@ final class ScreenshotDocument: ObservableObject {
     @Published private(set) var undoStates: [ScreenshotState] = []
     @Published private(set) var redoStates: [ScreenshotState] = []
 
-    init(image: NSImage, rotationDegrees: Int) throws {
+    init(image: NSImage, rotationDegrees: Int, initialTool: ScreenshotTool = .crop, sourceURL: URL? = nil) throws {
+        self.initialTool = initialTool
+        self.sourceURL = sourceURL
+        original = sourceURL.flatMap(AnnotationOriginal.init)
         if let large = image.largeImageSource, rotationDegrees % 360 == 0 {
             pixelSize = large.pixelSize
             self.image = image
-            return
+        } else {
+            (self.image, pixelSize) = try Self.orientedImage(image, rotationDegrees: rotationDegrees)
         }
+        state.selection = bounds
+        tool = initialTool
+    }
+
+    private static func orientedImage(_ image: NSImage, rotationDegrees: Int) throws -> (NSImage, CGSize) {
         guard let source = image.fullResolutionCGImage else {
             throw ImageExporterError.missingCGImage
         }
         let rotation = ((rotationDegrees % 360) + 360) % 360
         let swapsAxes = rotation == 90 || rotation == 270
-        pixelSize = CGSize(width: swapsAxes ? source.height : source.width,
-                           height: swapsAxes ? source.width : source.height)
+        let pixelSize = CGSize(width: swapsAxes ? source.height : source.width,
+                               height: swapsAxes ? source.width : source.height)
         if rotation == 0 {
             // Match logical dimensions to oriented pixels without copying pixel data.
-            self.image = NSImage(cgImage: source, size: pixelSize)
-            self.image.cacheMode = .never
+            let result = NSImage(cgImage: source, size: pixelSize)
+            result.cacheMode = .never
+            return (result, pixelSize)
         } else {
             let bitmap = try Self.bitmap(size: pixelSize)
             NSGraphicsContext.saveGraphicsState()
@@ -130,12 +148,21 @@ final class ScreenshotDocument: ObservableObject {
             context.rotate(by: CGFloat(rotation) * .pi / 180)
             context.draw(source, in: CGRect(x: -CGFloat(source.width) / 2, y: -CGFloat(source.height) / 2,
                                            width: CGFloat(source.width), height: CGFloat(source.height)))
-            self.image = NSImage(size: pixelSize)
-            self.image.addRepresentation(bitmap)
+            let result = NSImage(size: pixelSize)
+            result.addRepresentation(bitmap)
+            return (result, pixelSize)
         }
     }
 
     var bounds: CGRect { CGRect(origin: .zero, size: pixelSize) }
+    var isCroppingFullImage: Bool {
+        tool == .crop && state.selection == bounds
+    }
+
+    var hasAnnotationChanges: Bool {
+        state.selection != bounds || !state.annotations.isEmpty
+    }
+
     var canExport: Bool { state.selection.map { $0.width >= 1 && $0.height >= 1 } ?? false }
     func checkpoint() {
         // The first valid crop is the editing baseline, never an undoable empty state.

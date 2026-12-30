@@ -87,6 +87,13 @@ struct ScreenshotShortcutTests {
         #expect(model.currentURL == originalURL)
     }
 
+    @Test func annotationShortcutIsDistinctFromScreenshotAndTextEditing() {
+        #expect(KeyboardNavigation.action(for: 14, modifiers: .command) == .annotate)
+        #expect(KeyboardNavigation.action(for: 14, modifiers: .command, isRepeat: true) == .none)
+        #expect(KeyboardNavigation.action(for: 14, modifiers: [.command, .shift]) == .none)
+        #expect(KeyboardNavigation.action(for: 14, modifiers: .command, videoActive: true) == .none)
+    }
+
     @Test func screenshotRequiresCommandShiftAWithoutRepeat() {
         #expect(KeyboardNavigation.action(for: 0, modifiers: [.command, .shift]) == .screenshot)
         #expect(KeyboardNavigation.action(for: 0, modifiers: [.command, .shift], isRepeat: true) == .none)

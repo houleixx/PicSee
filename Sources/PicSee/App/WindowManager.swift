@@ -9,6 +9,20 @@ final class ViewerWindow: NSWindow {
     var pinningController: WindowPinningController?
     weak var viewerModel: ImageViewerViewModel?
     weak var resizeCanvas: CanvasNSView?
+    weak var annotationCanvas: ScreenshotCanvasNSView?
+
+    override func sendEvent(_ event: NSEvent) {
+        if (event.type == .keyDown || event.type == .keyUp), event.keyCode == 49,
+           viewerModel?.isScreenshotEditing == true, attachedSheet == nil,
+           !(firstResponder is NSTextView), let canvas = annotationCanvas,
+           canvas.handleSpace(event) { return }
+        super.sendEvent(event)
+    }
+
+    override func resignKey() {
+        annotationCanvas?.endSpacePan()
+        super.resignKey()
+    }
     var automaticImageResizeTarget: NSRect?
     private struct NativeFullScreenSnapshot {
         let styleMask: NSWindow.StyleMask
@@ -1163,6 +1177,10 @@ final class WindowManager {
                 viewModel.slideshow.pause()
                 ImagePrinter.present(image: image, rotationDegrees: viewModel.rotationDegrees,
                                      title: viewModel.currentFilename, in: window)
+                return nil
+            case .annotate:
+                guard viewModel?.image != nil else { return event }
+                NotificationCenter.default.post(name: ViewerOverlayPreference.beginAnnotationNotification, object: window)
                 return nil
             case .screenshot:
                 guard viewModel?.image != nil else { return nil }

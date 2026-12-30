@@ -42,6 +42,18 @@ struct OverviewSelection: Equatable {
         lead = anchor
     }
 
+    mutating func replace(with selection: Set<URL>, visible urls: [URL]) {
+        explicit = selection.intersection(urls)
+        anchor = urls.first(where: { selection.contains($0) })
+        lead = anchor
+    }
+
+    mutating func remap(_ map: [URL: URL]) {
+        if let explicit { self.explicit = Set(explicit.map { map[$0] ?? $0 }) }
+        if let anchor { self.anchor = map[anchor] ?? anchor }
+        if let lead { self.lead = map[lead] ?? lead }
+    }
+
     mutating func followCurrent(_ current: URL) {
         guard explicit == nil else { return }
         anchor = current

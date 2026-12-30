@@ -409,7 +409,7 @@ struct ImageViewerView: View {
             deletionNoticeVisible = false
         }
         .alert(L10n.text("文件操作失败"), isPresented: Binding(
-            get: { viewModel.fileOperationError != nil },
+            get: { viewModel.fileOperationError != nil && !viewModel.isOverviewWindowVisible },
             set: { if !$0 { viewModel.fileOperationError = nil } }
         )) {
             Button(L10n.text("好")) { viewModel.fileOperationError = nil }

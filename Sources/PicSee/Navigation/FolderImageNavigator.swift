@@ -4,7 +4,7 @@ final class FolderImageNavigator {
     static let supportedExtensions = Set(ImageFormatCatalog.formats.flatMap(\.suffixes))
 
     private(set) var images: [URL] {
-        didSet { cachedOverview = nil; filteredOverview = nil }
+        didSet { cachedOverview = nil; filteredOverview = nil; managedOverview = nil }
     }
 
     struct Overview {
@@ -16,7 +16,22 @@ final class FolderImageNavigator {
     private var cachedOverview: Overview?
     private var filteredOverview: Overview?
 
-    func invalidateRatings() { filteredOverview = nil }
+    private var managedOverview: (folder: URL, order: OverviewOrdering, search: String, result: Overview)?
+
+    func invalidateRatings() { filteredOverview = nil; managedOverview = nil }
+
+    func managed(in folder: URL, order: OverviewOrdering, search: String, ratings: [URL: Int],
+                 matching: (URL) -> Bool) -> Overview {
+        if let cached = managedOverview, cached.folder == folder, cached.order == order, cached.search == search {
+            return cached.result
+        }
+        let visible = overview(in: folder).urls.filter { matching($0) && OverviewOrdering.matches($0, search: search) }
+        let sorted = order.sorted(visible, ratings: ratings)
+        let result = Overview(folder: folder, urls: sorted,
+                              indices: Dictionary(uniqueKeysWithValues: sorted.enumerated().map { ($0.element, $0.offset) }))
+        managedOverview = (folder, order, search, result)
+        return result
+    }
 
     func filtered(in folder: URL, matching matches: (URL) -> Bool) -> Overview {
         if let filteredOverview, filteredOverview.folder == folder { return filteredOverview }

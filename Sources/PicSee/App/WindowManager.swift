@@ -1058,6 +1058,10 @@ final class WindowManager {
                     if !event.isARepeat { viewModel.selectAllThumbnails() }
                     return nil
                 }
+                if modifiers == .command && event.keyCode == 51 {
+                    if !event.isARepeat { viewModel.trashOverviewFiles(viewModel.overviewActionURLs()) }
+                    return nil
+                }
                 // Let the focused thumbnail grid handle its navigation and rating
                 // shortcuts before the viewer's window-wide keyboard monitor.
                 if modifiers.isEmpty {

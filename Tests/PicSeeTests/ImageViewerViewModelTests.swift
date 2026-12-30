@@ -109,6 +109,36 @@ final class ImageViewerViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testManagedSortSearchAndNavigationShareVisibleOrder() async throws {
+        let a = try writePNG(named: "IMG_01.png", color: .red)
+        let b = try writePNG(named: "IMG_02.png", color: .blue)
+        let c = try writePNG(named: "Photo.png", color: .green)
+        let model = ImageViewerViewModel(imageURL: b, finderOrderProvider: StubFinderOrderProvider(orderedURLs: [b, c, a]))
+        defer { model.closeViewer() }
+        try await waitUntil { model.canShowFolderOverview && !model.isImageLoading }
+        XCTAssertEqual(model.folderOverviewURLs, [b, c, a])
+        model.setOverviewOrdering(OverviewOrdering(key: .name))
+        XCTAssertEqual(model.folderOverviewURLs, [a, b, c])
+        XCTAssertEqual(model.nextURL, c)
+        XCTAssertEqual(model.previousURL, a)
+        model.navigateToNext()
+        try await waitUntil { model.currentURL == c && !model.isImageLoading }
+        model.setOverviewSearch("IMG")
+        XCTAssertEqual(model.folderOverviewURLs, [a, b])
+        XCTAssertEqual(model.currentURL, c) // typing a search does not change preview
+        XCTAssertEqual(model.nextURL, a)
+        model.navigateToNext()
+        try await waitUntil { model.currentURL == a && !model.isImageLoading }
+        model.selectAllThumbnails()
+        XCTAssertEqual(model.overviewSelection.explicit, Set([a, b]))
+        model.setOverviewSearch("")
+        model.setOverviewOrdering(OverviewOrdering())
+        XCTAssertEqual(model.folderOverviewURLs, [b, c, a])
+        XCTAssertEqual(model.nextURL, b)
+        XCTAssertEqual(model.overviewSelection.explicit, Set([a, b]))
+    }
+
+    @MainActor
     func testRepeatedOverviewClickDoesNotRestartPendingImage() async throws {
         let first = try writePNG(named: "01.png", color: .red)
         let second = try writePNG(named: "02.png", color: .blue)

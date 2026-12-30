@@ -212,6 +212,8 @@ private struct OverviewSelectionHelp: View {
         [L10n.text("⌘ A  全选"),
          L10n.text("⌘ 单击  多选"),
          L10n.text("⇧ 单击  连续选择"),
+         L10n.text("从空白处拖动  框选"),
+         L10n.text("⌘ 从空白处拖动  切换框选"),
          L10n.text("拖拽：复制 · ⌘ 拖拽：移动")].joined(separator: "\n")
     }
 
@@ -248,6 +250,7 @@ private struct OverviewThumbnailInteraction: ViewModifier {
     let url: URL
     let selected: Bool
     let focus: () -> Void
+    var allowsBatchRename = true
 
     func body(content: Content) -> some View {
         content
@@ -264,7 +267,9 @@ private struct OverviewThumbnailInteraction: ViewModifier {
                 })
                 .accessibilityHidden(true)
             }
-            .modifier(ThumbnailRating(model: model, url: url))
+            .contextMenu {
+                OverviewManagementActions(model: model, url: url, allowsBatchRename: allowsBatchRename)
+            }
             .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityAction {
                 focus()
@@ -297,6 +302,8 @@ private struct FolderOverviewView: View {
     @AppStorage("PicSee.FolderOverview.ThumbnailSize") private var thumbnailSize = 144.0
     @Environment(\.displayScale) private var displayScale
     @FocusState private var gridFocused: Bool
+    @FocusState private var searchFocused: Bool
+    @State private var searchVisible = false
     let onDock: () -> Void
     let onOpen: () -> Void
 
@@ -324,17 +331,34 @@ private struct FolderOverviewView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize()
                 OverviewSelectionHelp()
+                OverviewHeaderButton(symbol: "magnifyingglass", label: L10n.text("搜索文件名")) {
+                    searchVisible.toggle()
+                    if searchVisible { searchFocused = true }
+                    else { model.setOverviewSearch(""); gridFocused = true }
+                }
+                OverviewSortMenu(model: model)
                 RatingFilterMenu(model: model)
+                OverviewMoreMenu(model: model)
                 OverviewHeaderButton(symbol: "sidebar.right", label: L10n.text("切换到右侧列表"), action: onDock)
                     .disabled(!model.canShowFolderOverview)
             }
             .padding(.leading, 16)
             .padding(.trailing, 10)
             .frame(height: 44)
-            if model.hasActiveFilter {
-                ActiveRatingFilter(model: model)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            if searchVisible {
+                TextField(L10n.text("搜索文件名"), text: Binding(get: { model.overviewSearch }, set: { model.setOverviewSearch($0) }))
+                    .textFieldStyle(.roundedBorder)
+                    .focused($searchFocused)
                     .padding(.horizontal, 16).padding(.bottom, 8)
+                    .onSubmit { gridFocused = true }
+            }
+            if model.hasActiveFilter || (!model.overviewSearch.isEmpty && !searchVisible) {
+                HStack(spacing: 6) {
+                    ActiveRatingFilter(model: model)
+                    if !searchVisible { ActiveOverviewSearch(model: model) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16).padding(.bottom, 8)
             }
             Divider()
             GeometryReader { geometry in
@@ -350,16 +374,19 @@ private struct FolderOverviewView: View {
                                                     rating: model.ratings[url] ?? 0)
                                     .modifier(OverviewThumbnailInteraction(model: model, url: url,
                                         selected: selected.contains(url), focus: { gridFocused = true }))
+                                    .overviewTileFrame(url)
                                     .id(url)
                             }
                         }
                         .padding(12)
+                        .frame(minHeight: max(0, geometry.size.height - toolbarHeight - toolbarInset), alignment: .top)
+                        .modifier(OverviewMarquee(model: model, focus: { gridFocused = true }))
                     }
                     // Only inset the scrollable content so the final row clears the floating controls.
                     .contentMargins(.bottom, toolbarHeight + toolbarInset, for: .scrollContent)
                     .overlay {
                         if urls.isEmpty {
-                            Text(model.hasActiveFilter ? L10n.text("没有符合条件的项目") : L10n.text("没有可预览的图片"))
+                            Text((model.hasActiveFilter || !model.overviewSearch.isEmpty) ? L10n.text("没有符合条件的项目") : L10n.text("没有可预览的图片"))
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -405,10 +432,15 @@ private struct FolderOverviewView: View {
                         proxy.scrollTo(urls[index])
                     }
                     .onKeyPress(characters: .decimalDigits, phases: .down) { key in
-                        guard model.ratingsEnabled, selected.count == 1, let selection = selected.first,
+                        guard model.ratingsEnabled, !selected.isEmpty,
                               key.modifiers.intersection([.command, .shift, .control, .option]).isEmpty,
                               let n = Int(key.characters), (0...5).contains(n) else { return .ignored }
-                        model.rate(n, url: selection)
+                        model.rateOverviewFiles(n)
+                        return .handled
+                    }
+                    .onKeyPress(.delete, phases: .down) { key in
+                        guard gridFocused, key.modifiers.contains(.command), !selected.isEmpty else { return .ignored }
+                        model.trashOverviewFiles(model.overviewActionURLs())
                         return .handled
                     }
                     .onKeyPress(.return) {
@@ -425,6 +457,13 @@ private struct FolderOverviewView: View {
             }
         }
         .background(Color(nsColor: .windowBackgroundColor))
+        .onAppear { searchVisible = !model.overviewSearch.isEmpty }
+        .alert(L10n.text("文件操作失败"), isPresented: Binding(
+            get: { model.fileOperationError != nil && model.isOverviewWindowVisible },
+            set: { if !$0 { model.fileOperationError = nil } }
+        )) {
+            Button(L10n.text("好")) { model.fileOperationError = nil }
+        } message: { Text(model.fileOperationError ?? "") }
         .onExitCommand(perform: onOpen)
     }
 
@@ -472,28 +511,34 @@ struct FolderOverviewSidebar: View {
         let columns = Array(repeating: GridItem(.fixed(tileSize), spacing: gap), count: columnCount)
         VStack(spacing: 0) {
             HStack(spacing: 4) {
-                Text(selectionCount(urls, model: model, selected: selected))
-                    .font(.system(size: 13, weight: .medium))
+                Text(model.overviewSelection.explicit != nil ? "\(selected.count)/\(urls.count)" : overviewCount(urls.count, model: model))
+                    .font(.system(size: 12, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                    .minimumScaleFactor(0.7)
+                    .help(selectionCount(urls, model: model, selected: selected))
                 Spacer(minLength: 0)
                 OverviewSelectionHelp()
+                OverviewSortMenu(model: model, compact: true)
                 RatingFilterMenu(model: model)
                 OverviewHeaderButton(symbol: "rectangle.on.rectangle", label: L10n.text("在独立窗口中打开"), action: onDetach)
                     .disabled(!model.canShowFolderOverview)
                 OverviewHeaderButton(symbol: "sidebar.right", label: L10n.text("收起右侧列表"), action: onClose)
             }
-            .padding(.leading, 18)
-            .padding(.trailing, 10)
+            .padding(.leading, 6)
+            .padding(.trailing, 4)
             .frame(height: 44)
-            if model.hasActiveFilter {
-                ActiveRatingFilter(model: model)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16).padding(.bottom, 8)
+            if model.hasActiveFilter || !model.overviewSearch.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    ActiveRatingFilter(model: model)
+                    ActiveOverviewSearch(model: model)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16).padding(.bottom, 8)
             }
             Divider()
+            GeometryReader { geometry in
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: gap) {
@@ -502,15 +547,18 @@ struct FolderOverviewSidebar: View {
                                                 layout: .square, selected: selected.contains(url),
                                                 rating: model.ratings[url] ?? 0)
                                 .modifier(OverviewThumbnailInteraction(model: model, url: url,
-                                    selected: selected.contains(url), focus: { gridFocused = true }))
+                                    selected: selected.contains(url), focus: { gridFocused = true }, allowsBatchRename: false))
+                                .overviewTileFrame(url)
                                 .id(url)
                         }
                     }
                     .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, minHeight: geometry.size.height, alignment: .top)
+                    .modifier(OverviewMarquee(model: model, focus: { gridFocused = true }))
                 }
                 .overlay {
                     if urls.isEmpty {
-                        Text(model.hasActiveFilter ? L10n.text("没有符合条件的项目") : L10n.text("没有可预览的图片")).foregroundStyle(.secondary)
+                        Text((model.hasActiveFilter || !model.overviewSearch.isEmpty) ? L10n.text("没有符合条件的项目") : L10n.text("没有可预览的图片")).foregroundStyle(.secondary)
                     }
                 }
                 .focusable()
@@ -554,12 +602,18 @@ struct FolderOverviewSidebar: View {
                     proxy.scrollTo(urls[target])
                 }
                 .onKeyPress(characters: .decimalDigits, phases: .down) { key in
-                    guard gridFocused, model.ratingsEnabled, selected.count == 1, let selection = selected.first,
+                    guard gridFocused, model.ratingsEnabled, !selected.isEmpty,
                           key.modifiers.intersection([.command, .shift, .control, .option]).isEmpty,
                           let n = Int(key.characters), (0...5).contains(n) else { return .ignored }
-                    model.rate(n, url: selection)
+                    model.rateOverviewFiles(n)
                     return .handled
                 }
+                .onKeyPress(.delete, phases: .down) { key in
+                    guard gridFocused, key.modifiers.contains(.command), !selected.isEmpty else { return .ignored }
+                    model.trashOverviewFiles(model.overviewActionURLs())
+                    return .handled
+                }
+            }
             }
         }
         .disabled(model.isScreenshotEditing)

@@ -87,6 +87,48 @@ struct ImageViewerView: View {
         }
     }
 
+    private func displayGeometry(for image: NSImage, in viewportSize: CGSize) -> ImageDisplayGeometry {
+        ImageDisplayGeometry(
+            imageSize: viewModel.imagePixelSize ?? image.size, viewportSize: viewportSize,
+            zoomScale: viewModel.zoomScale, panOffset: viewModel.panOffset,
+            rotationDegrees: viewModel.rotationDegrees,
+            backingScaleFactor: backingScaleFactor,
+            maximumAutomaticPixelScale: preferences.snapshot.fullScreenSmallImageMode.maximumPixelScale(
+                isFullScreen: isFullScreen, smartLimit: preferences.snapshot.maximumSmallImageScale),
+            displayMode: viewModel.displayMode
+        )
+    }
+
+    private func imageBadges(scale: CGFloat) -> some View {
+        HStack(spacing: 8) {
+            ZStack {
+                // Reserve three digits without clipping larger percentages.
+                Text("100%").hidden().accessibilityHidden(true)
+                Text(ImageViewerViewModel.zoomPercentageText(for: scale))
+            }
+            .font(.system(size: 13, weight: .semibold).monospacedDigit())
+            .fixedSize()
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 11)
+            .frame(height: ViewerToolbarMetrics.badgeHeight)
+            .background(ViewerSurface(.badge))
+
+            if fileInfoVisible, let imageMetadataText = viewModel.imageMetadataText {
+                Text(imageMetadataText)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.primary.opacity(0.88))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .padding(.horizontal, 11)
+                    .frame(height: ViewerToolbarMetrics.badgeHeight)
+                    .background(ViewerSurface(.badge))
+            }
+        }
+        .padding(.top, hudPadding)
+        .padding(.leading, closeButtonOnLeft ? 56 : hudPadding)
+        .padding(.trailing, (closeButtonOnLeft ? hudPadding : 56) + (viewModel.canRate ? 148 : 0))
+    }
+
     @ViewBuilder private var viewerPane: some View {
         // NSHostingView propagates its minimum content size to the window during layout.
         let minimum = NSWindow.contentRect(
@@ -170,31 +212,15 @@ struct ImageViewerView: View {
                     onStartSlideshow: startSlideshowAction
                 )
                 .id(viewModel.sessionID)
-                .overlay(alignment: closeButtonOnLeft ? .topTrailing : .topLeading) {
+                .overlay {
                     if !titleBarVisible && showsBrowsingControls && slideshowChromeVisible {
-                        HStack(spacing: 8) {
-                            Text(viewModel.zoomPercentageText)
-                                .font(.system(size: 13, weight: .semibold))
-                                .fixedSize()
-                                .foregroundStyle(.primary)
-                                .padding(.horizontal, 11)
-                                .frame(height: ViewerToolbarMetrics.badgeHeight)
-                                .background(ViewerSurface(.badge))
-
-                            if fileInfoVisible, let imageMetadataText = viewModel.imageMetadataText {
-                                Text(imageMetadataText)
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(.primary.opacity(0.88))
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                    .padding(.horizontal, 11)
-                                    .frame(height: ViewerToolbarMetrics.badgeHeight)
-                                    .background(ViewerSurface(.badge))
-                            }
+                        GeometryReader { geometry in
+                            // The canvas reports its scale asynchronously, after the first frame.
+                            let display = displayGeometry(for: image, in: geometry.size)
+                            imageBadges(scale: display.pixelDisplayScale)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity,
+                                       alignment: closeButtonOnLeft ? .topTrailing : .topLeading)
                         }
-                        .padding(.top, hudPadding)
-                        .padding(.leading, closeButtonOnLeft ? 56 : hudPadding)
-                        .padding(.trailing, (closeButtonOnLeft ? hudPadding : 56) + (viewModel.canRate ? 148 : 0))
                         .allowsHitTesting(false)
                     }
                 }
@@ -344,12 +370,11 @@ struct ImageViewerView: View {
             if !titleBarVisible && showsBrowsingControls && slideshowChromeVisible {
                 Button(action: onCloseViewer) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(.white)
+                        .font(.system(size: 13, weight: .bold))
                         .frame(width: 32, height: 32)
-                        .background(.black.opacity(0.42), in: Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ViewerToolbarButtonStyle(cornerRadius: 16))
+                .background(ViewerSurface(.badge))
                 .accessibilityLabel(viewModel.isVideo ? L10n.text("关闭视频") : L10n.text("关闭图片"))
                 .padding(.top, hudPadding)
                 .padding(closeButtonOnLeft ? .leading : .trailing, hudPadding)
@@ -358,15 +383,7 @@ struct ImageViewerView: View {
         .overlay {
             if let screenshotDocument, let image = viewModel.image {
                 GeometryReader { geometry in
-                    let display = ImageDisplayGeometry(
-                        imageSize: viewModel.imagePixelSize ?? image.size, viewportSize: geometry.size,
-                        zoomScale: viewModel.zoomScale, panOffset: viewModel.panOffset,
-                        rotationDegrees: viewModel.rotationDegrees,
-                        backingScaleFactor: backingScaleFactor,
-                        maximumAutomaticPixelScale: preferences.snapshot.fullScreenSmallImageMode.maximumPixelScale(
-                            isFullScreen: isFullScreen, smartLimit: preferences.snapshot.maximumSmallImageScale),
-                        displayMode: viewModel.displayMode
-                    )
+                    let display = displayGeometry(for: image, in: geometry.size)
                     ScreenshotEditorView(
                         document: screenshotDocument,
                         imageRect: display.imageRect,

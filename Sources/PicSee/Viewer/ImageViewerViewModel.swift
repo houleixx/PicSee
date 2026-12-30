@@ -255,6 +255,10 @@ final class ImageViewerViewModel: ObservableObject {
     }
 
     var zoomPercentageText: String {
+        Self.zoomPercentageText(for: displayScale)
+    }
+
+    static func zoomPercentageText(for displayScale: CGFloat) -> String {
         "\(Int((displayScale * 100).rounded()))%"
     }
 

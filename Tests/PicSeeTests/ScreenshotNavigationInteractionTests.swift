@@ -59,14 +59,19 @@ final class ScreenshotNavigationInteractionTests: XCTestCase {
             .deletingLastPathComponent().appendingPathComponent("Fixtures/ocr-test.png")
         let model = ImageViewerViewModel(loadingMode: .immediate, imageURL: fixture,
             ratingStore: PhotoRatings(directory: directory), defaults: defaults)
-        let host = NSHostingView(rootView: ImageViewerView(viewModel: model, updateChecker: nil,
-            onTitleBarVisibilityChanged: { _ in }, onFixedWindowChanged: { _ in }, onRequestDeletion: {}))
+        var closeCount = 0
+        let viewer = ImageViewerView(viewModel: model, updateChecker: nil,
+            onTitleBarVisibilityChanged: { _ in }, onFixedWindowChanged: { _ in }, onRequestDeletion: {},
+            onCloseViewer: { closeCount += 1 })
+        let host = NSHostingView(rootView: viewer.environment(\.colorScheme, .dark))
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 320, height: 260),
             styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = host
         window.orderFront(nil)
         defer { window.orderOut(nil) }
-        for (left, info, stars) in [(false, true, 3), (true, false, 4), (true, true, 5), (false, false, 2)] {
+        for (left, info, stars, theme) in [(false, true, 3, ColorScheme.dark), (true, false, 4, .light),
+                                            (true, true, 5, .dark), (false, false, 2, .light)] {
+            host.rootView = viewer.environment(\.colorScheme, theme)
             prefs.set(\.closeButtonOnLeft, to: left)
             prefs.set(\.fileInfoVisible, to: info)
             RunLoop.current.run(until: Date().addingTimeInterval(0.15))
@@ -75,6 +80,20 @@ final class ScreenshotNavigationInteractionTests: XCTestCase {
             try send([(.leftMouseDown, point), (.leftMouseUp, point)], to: window)
             RunLoop.current.run(until: Date().addingTimeInterval(0.15))
             XCTAssertEqual(model.ratings[model.currentURL], stars)
+            XCTAssertEqual(closeCount, 0)
+            let r = CGRect(x: left ? 0 : host.bounds.width - 200, y: 0, width: 200, height: 60)
+            let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: r))
+            host.cacheDisplay(in: r, to: rep)
+            // Sample the solid fill above the cross, away from its anti-aliased strokes.
+            let scale = CGFloat(rep.pixelsWide) / r.width
+            let fill = try XCTUnwrap(rep.colorAt(x: Int((left ? 28 : 172) * scale),
+                                                 y: Int(18 * scale))?.usingColorSpace(.sRGB))
+            XCTAssertEqual(fill.redComponent < 0.5, theme == .dark)
+            XCTAssertEqual(fill.redComponent, fill.blueComponent, accuracy: 0.05)
+            let close = CGPoint(x: left ? 28 : host.bounds.width - 28, y: host.bounds.height - 28)
+            try send([(.leftMouseDown, close), (.leftMouseUp, close)], to: window)
+            XCTAssertEqual(closeCount, 1)
+            closeCount = 0
         }
     }
 
@@ -650,7 +669,8 @@ final class ScreenshotNavigationInteractionTests: XCTestCase {
         }
     }
 
-    func testAutomaticEditorHidesBrowsingControlsFromFirstFrame() throws {
+    private func withBadgeWindow(automaticEditing: Bool,
+                                 check: (ViewerWindow, NSView, ImageViewerViewModel) throws -> Void) throws {
         let prefs = ViewerPreferences.shared
         let saved = prefs.snapshot
         defer {
@@ -664,7 +684,7 @@ final class ScreenshotNavigationInteractionTests: XCTestCase {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        defaults.set(true, forKey: ViewerPreferencesSnapshot.annotateOnOpenKey)
+        defaults.set(automaticEditing, forKey: ViewerPreferencesSnapshot.annotateOnOpenKey)
         defaults.set(true, forKey: ViewerPreferencesSnapshot.ratingsKey)
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("Fixtures/ocr-test.png")
@@ -676,6 +696,42 @@ final class ScreenshotNavigationInteractionTests: XCTestCase {
             onTitleBarVisibilityChanged: { _ in }, onFixedWindowChanged: { _ in }, onRequestDeletion: {}))
         window.contentView = host
         defer { window.orderOut(nil); model.closeViewer() }
+        try check(window, host, model)
+    }
+
+    func testZoomBadgeStableOnFirstFrame() throws {
+        try withBadgeWindow(automaticEditing: false) { window, host, model in
+            @MainActor func capture(_ rect: CGRect) throws -> Data {
+                host.layoutSubtreeIfNeeded()
+                let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: rect))
+                host.cacheDisplay(in: rect, to: rep)
+                return try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+            }
+            window.orderFront(nil)
+            let zoom = CGRect(x: 20, y: 18, width: 45, height: 18)
+            let filename = CGRect(x: 92, y: 18, width: 80, height: 18)
+            let firstZoom = try capture(zoom)
+            let firstName = try capture(filename)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            XCTAssertLessThan(model.displayScale, 1)
+            XCTAssertEqual(firstZoom, try capture(zoom))
+            XCTAssertEqual(firstName, try capture(filename))
+
+            model.zoomScale = 1.2 / model.displayScale
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            XCTAssertEqual(model.zoomPercentageText, "120%")
+            XCTAssertNotEqual(firstZoom, try capture(zoom))
+            XCTAssertEqual(firstName, try capture(filename))
+        }
+    }
+
+    func testAutomaticEditorHidesBrowsingControlsFromFirstFrame() throws {
+        try withBadgeWindow(automaticEditing: true) { window, host, model in
+            try checkAutomaticEditorBadges(window: window, host: host, model: model)
+        }
+    }
+
+    private func checkAutomaticEditorBadges(window: ViewerWindow, host: NSView, model: ImageViewerViewModel) throws {
         // The fixture leaves solid margins on both sides. Check for the glyphs in each
         // corner before allowing SwiftUI's opening task to run, then after returning to browse.
         func checkBadges(visible: Bool, line: UInt = #line) throws {

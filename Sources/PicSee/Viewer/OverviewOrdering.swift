@@ -3,12 +3,21 @@ import Foundation
 /// A per-browsing-session override. Finder remains the authoritative default
 /// and the original navigation snapshot is never reordered.
 struct OverviewOrdering: Equatable, Sendable {
-    enum Key: String, CaseIterable, Hashable { case finder, name, created, modified, size, rating }
+    enum Key: String, CaseIterable, Hashable { case finder, name, created, modified, added, size, rating }
     var key: Key = .finder
     var descending = false
 
+    func selecting(_ newKey: Key) -> Self {
+        switch newKey {
+        case .finder: return Self()
+        case .rating: return Self(key: .rating, descending: true)
+        case .added where key != .added: return Self(key: .added, descending: true)
+        default: return Self(key: newKey, descending: descending)
+        }
+    }
+
     func needsBackgroundSort(count: Int) -> Bool {
-        key == .created || key == .modified || key == .size || (key == .name && count > 500)
+        key == .created || key == .modified || key == .added || key == .size || (key == .name && count > 500)
     }
 
     func sorted(_ urls: [URL], ratings: [URL: Int]) -> [URL] {
@@ -17,6 +26,7 @@ struct OverviewOrdering: Equatable, Sendable {
         switch key {
         case .created: resourceKey = .creationDateKey
         case .modified: resourceKey = .contentModificationDateKey
+        case .added: resourceKey = .addedToDirectoryDateKey
         case .size: resourceKey = .fileSizeKey
         default: resourceKey = nil
         }
@@ -28,6 +38,7 @@ struct OverviewOrdering: Equatable, Sendable {
                 switch key {
                 case .created: value = metadata.creationDate?.timeIntervalSinceReferenceDate
                 case .modified: value = metadata.contentModificationDate?.timeIntervalSinceReferenceDate
+                case .added: value = metadata.addedToDirectoryDate?.timeIntervalSinceReferenceDate
                 case .size: value = metadata.fileSize.map(Double.init)
                 default: value = nil
                 }

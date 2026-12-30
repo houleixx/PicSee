@@ -125,6 +125,33 @@ final class ImageSortOrderTests: XCTestCase {
         }
     }
 
+    func testUngroupedIconsUseSavedDateAddedWhenLivePositionsAreInvalid() async throws {
+        let a = try file("a.jpg")
+        let z = try file("z.jpg")
+        let options = try PropertyListSerialization.data(fromPropertyList: ["arrangeBy": "dateAdded"],
+                                                         format: .binary, options: 0)
+        let rule = ImageSortOrder(field: .addedDate, ascending: false)
+        let expected = try XCTUnwrap(rule.sorted([a, z]))
+        let first = "\(a.absoluteString)\t20\t40"
+        func read(_ rows: String) async -> FolderOrderingResult {
+            let provider = FinderFolderOrderProvider({ source in
+                !rows.isEmpty && source.contains("return my encodePositions") ? "POSITION\n" + rows : "ICON"
+            }, directoryReader: { _ in [a, z] }, permissionRequester: { true }, settingsReader: { _ in
+                FinderStoredViewSettings(records: ["icvp": options], columnOptions: [:])
+            })
+            return await provider.ordering(for: folder)
+        }
+        for rows in ["", first, "\(first)\n\(z.absoluteString)\t-1\t-1", "\(first)\n\(z.absoluteString)\t20\t40"] {
+            let result = await read(rows)
+            XCTAssertEqual(result.status, L10n.text("按 Finder 保存的排列：") + rule.title)
+            XCTAssertEqual(result.urls, expected)
+            XCTAssertEqual(result.navigationSnapshot, expected)
+        }
+        let live = await read("\(expected[1].absoluteString)\t20\t40\n\(expected[0].absoluteString)\t80\t40")
+        XCTAssertEqual(live.urls, Array(expected.reversed()))
+        XCTAssertEqual(live.navigationSnapshot, live.urls)
+    }
+
     func testGroupedIconsUseSavedItemRuleWhenPositionsAreUnavailable() async throws {
         let z = try file("z.png", date: 10)
         let a = try file("a.png", date: 20)

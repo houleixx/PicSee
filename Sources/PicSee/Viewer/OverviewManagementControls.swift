@@ -77,6 +77,7 @@ extension OverviewOrdering.Key {
         case .name: L10n.text("文件名")
         case .created: L10n.text("创建时间")
         case .modified: L10n.text("修改时间")
+        case .added: L10n.text("添加日期")
         case .size: L10n.text("文件大小")
         case .rating: L10n.text("星级")
         }
@@ -91,8 +92,7 @@ struct OverviewSortMenu: View {
             ForEach(OverviewOrdering.Key.allCases, id: \.self) { key in
                 if key != .rating || model.ratingsEnabled {
                     Button {
-                        model.setOverviewOrdering(OverviewOrdering(key: key,
-                            descending: key == .finder ? false : (key == .rating ? true : model.overviewOrdering.descending)))
+                        model.setOverviewOrdering(model.overviewOrdering.selecting(key))
                     } label: {
                         if model.overviewOrdering.key == key { Label(key.title, systemImage: "checkmark") }
                         else { Text(key.title) }

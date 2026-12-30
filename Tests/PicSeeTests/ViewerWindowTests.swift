@@ -5,6 +5,38 @@ import XCTest
 
 @MainActor
 final class ViewerWindowTests: XCTestCase {
+    func testTemporaryCascadeDoesNotReplaceFixedFrameOnClose() throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main).visibleFrame
+        let defaults = UserDefaults.standard
+        let keys = ["PicSee.FixedWindowFrameEnabled", "PicSee.FixedWindowFrame", WindowFramePreference.defaultsKey]
+        let original = keys.map { defaults.object(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, original) { defaults.set(value, forKey: key) }
+            ViewerPreferences.shared.reload()
+        }
+        let base = NSRect(x: screen.minX + 60, y: screen.minY, width: 480, height: 320)
+        WindowFramePreference.saveFixedFrame(base)
+        WindowFramePreference.setFixedEnabled(true)
+        let suite = "PicSee.Cascade.\(UUID())"
+        let sidebar = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { sidebar.removePersistentDomain(forName: suite) }
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Fixtures/ocr-test.png")
+        let manager = WindowManager(updateChecker: nil, finderOrderProvider: FilenameFolderOrderProvider(),
+                                    loadingMode: .immediate, sidebarDefaults: sidebar)
+        manager.openViewer(for: fixture, presentsWindow: false, cascadingAfter: [base])
+        let copy = try XCTUnwrap(manager.currentWindow)
+        XCTAssertEqual(copy.frame, base.offsetBy(dx: 28, dy: -28))
+        XCTAssertEqual(copy.minSize, base.size)
+        XCTAssertEqual(copy.maxSize, base.size)
+        copy.close()
+        XCTAssertEqual(WindowFramePreference.fixedFrame(fitting: screen, minimumSize: .zero), base)
+        manager.openViewer(for: fixture, presentsWindow: false)
+        defer { manager.currentWindow?.close() }
+        XCTAssertEqual(manager.currentWindow?.frame, base)
+    }
+
     func testOverviewButtonRestoresMinimizedWindowThenClosesIt() async throws {
         _ = NSApplication.shared
         let suite = "PicSee.OverviewToggle.\(UUID())"

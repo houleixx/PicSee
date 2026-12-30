@@ -139,6 +139,34 @@ final class ImageViewerViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testDateAddedMenuOrderDrivesOverviewAndNavigation() async throws {
+        let old = try writePNG(named: "a.png", color: .red)
+        try await Task.sleep(for: .milliseconds(1100))
+        let recent = try writePNG(named: "z.png", color: .blue)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 100)], ofItemAtPath: recent.path)
+        let model = ImageViewerViewModel(imageURL: old, finderOrderProvider: StubFinderOrderProvider(orderedURLs: [old, recent]))
+        defer { model.closeViewer() }
+        try await waitUntil { model.canShowFolderOverview && !model.isImageLoading }
+        let added = model.overviewOrdering.selecting(.added)
+        XCTAssertTrue(added.descending)
+        XCTAssertTrue(added.needsBackgroundSort(count: 2))
+        model.setOverviewOrdering(added)
+        try await waitUntil { model.folderOverviewURLs == [recent, old] }
+        XCTAssertEqual(model.previousURL, recent)
+        model.navigateToPrevious()
+        try await waitUntil { model.currentURL == recent && !model.isImageLoading }
+        let ascending = OverviewOrdering(key: .added, descending: false)
+        XCTAssertEqual(ascending.selecting(.added), ascending)
+        model.setOverviewOrdering(ascending)
+        try await waitUntil { model.folderOverviewURLs == [old, recent] }
+        XCTAssertEqual(model.previousURL, old)
+        model.setOverviewOrdering(added)
+        try await waitUntil { model.folderOverviewURLs == [recent, old] }
+        model.setOverviewOrdering(added.selecting(.finder))
+        XCTAssertEqual(model.folderOverviewURLs, [old, recent])
+    }
+
+    @MainActor
     func testSidebarRenameUsesSortedSelectionAndRechecksMissingSource() async throws {
         let a = try writePNG(named: "one.png", color: .red)
         let b = try writePNG(named: "two.png", color: .blue)

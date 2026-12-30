@@ -119,8 +119,14 @@ struct FinderFolderOrderProvider: FinderFolderOrderProviding {
             instruction = .positions(positions)
         }
         switch instruction {
-        case .icons:
-            if let rule = settings.iconOrder {
+        case .icons, .positions:
+            // Finder may return partial or placeholder coordinates during layout.
+            // Only a complete live order should supersede the saved arrangement.
+            if case .positions(let positioned) = instruction, !settings.hasGrouping,
+               let live = Self.liveIconOrder(positioned, folderURL: folderURL, directoryURLs: directoryURLs) {
+                urls = live
+                status = L10n.text("按 Finder 图标位置")
+            } else if let rule = settings.iconOrder {
                 urls = rule.sorted(directoryURLs, groupedBy: settings.dateGroup)
                 status = L10n.text("按 Finder 保存的排列：") + rule.title
             } else {
@@ -154,26 +160,21 @@ struct FinderFolderOrderProvider: FinderFolderOrderProviding {
             let normalize = Self.folderMapper(folderURL)
             urls = Self.validatedImageOrder(ordered.map(normalize), directoryURLs: directoryURLs)
             status = L10n.text("跟随 Finder")
-        case .positions(let positioned):
-            if settings.hasGrouping {
-                // Finder commonly returns (-1, -1) throughout grouped icon views.
-                guard let rule = settings.iconOrder else { return .unavailable }
-                urls = rule.sorted(directoryURLs, groupedBy: settings.dateGroup)
-                status = L10n.text("按 Finder 保存的排列：") + rule.title
-                break
-            }
-            // Unrelated files must not anchor a row or invalidate the media layout.
-            let media = Set(directoryURLs.map { $0.standardizedFileURL })
-            let normalize = Self.folderMapper(folderURL)
-            let visible = positioned.compactMap { icon -> PositionedURL? in
-                let url = normalize(icon.url)
-                return media.contains(url) ? PositionedURL(url: url, x: icon.x, y: icon.y) : nil
-            }
-            guard let ordered = Self.iconOrder(visible) else { return .unavailable }
-            urls = Self.validatedImageOrder(ordered, directoryURLs: directoryURLs)
-            status = L10n.text("按 Finder 图标位置")
         }
         return urls.map { FolderOrderingResult(urls: $0, status: status) } ?? .unavailable
+    }
+
+    private static func liveIconOrder(_ positioned: [PositionedURL], folderURL: URL,
+                                      directoryURLs: [URL]) -> [URL]? {
+        // Unrelated files must not anchor a row or invalidate the media layout.
+        let media = Set(directoryURLs.map { $0.standardizedFileURL })
+        let normalize = Self.folderMapper(folderURL)
+        let visible = positioned.compactMap { icon -> PositionedURL? in
+            let url = normalize(icon.url)
+            return media.contains(url) ? PositionedURL(url: url, x: icon.x, y: icon.y) : nil
+        }
+        guard let ordered = iconOrder(visible) else { return nil }
+        return validatedImageOrder(ordered, directoryURLs: directoryURLs)
     }
 
     static func parseOutput(_ output: String) -> [URL]? {

@@ -24,6 +24,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return managers.last(where: \.hasOpenViewer)
     }
 
+    private func cascadeFrames() -> [NSRect] {
+        // Automatic sizing can delay presentation of earlier files in the same batch.
+        let pending = viewerManagers.reversed().compactMap { manager -> NSRect? in
+            guard let viewer = manager.currentWindow as? ViewerWindow,
+                  viewer.awaitingPresentation else { return nil }
+            return viewer.frame
+        }
+        return pending + ViewerWindow.visibleFrames()
+    }
+
     private func managerForNewViewer() -> WindowManager {
         if !windowManager.hasOpenViewer { return windowManager }
         let manager = WindowManager(updateChecker: windowManager.updateChecker)
@@ -257,7 +267,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if singleWindow {
                 model.openClipboardImage(image)
             } else {
-                self.managerForNewViewer().openViewer(from: image)
+                self.managerForNewViewer().openViewer(from: image, cascadingAfter: self.cascadeFrames())
             }
         }
         source.pasteTask = task
@@ -298,7 +308,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if singleWindow {
                 (activeViewer ?? windowManager).openInExistingViewer(for: url)
             } else {
-                managerForNewViewer().openViewer(for: url)
+                managerForNewViewer().openViewer(for: url, cascadingAfter: cascadeFrames())
             }
         }
     }

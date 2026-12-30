@@ -112,19 +112,12 @@ final class WindowPlacementTests: XCTestCase {
                        minimumExpanded.minX)
     }
 
-    func testSidebarRestoresItsDisplayOrFitsTheRemainingScreen() throws {
-        let suite = "PicSee.SidebarFrame.\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let preference = SidebarWindowPreference(defaults: defaults)
-        let laptop = NSRect(x: 0, y: 24, width: 1000, height: 700)
-        let external = NSRect(x: -2560, y: 0, width: 2560, height: 1440)
-        let initial = preference.frame(in: external)
-        XCTAssertEqual(initial.size, NSSize(width: 1440, height: 960))
-        XCTAssertEqual(initial.midX, external.midX)
-        preference.save(initial)
-        XCTAssertEqual(preference.frame(in: laptop, otherScreens: [external]), initial)
-        XCTAssertEqual(preference.frame(in: laptop), laptop)
+    func testSidebarWidthIsExcludedFromSharedFixedFrame() {
+        let screen = NSRect(x: 0, y: 0, width: 1200, height: 800)
+        let base = NSRect(x: 50, y: 100, width: 500, height: 360)
+        let expanded = SidebarWindowPreference.toggledFrame(from: base, visible: true, in: screen)
+        XCTAssertEqual(SidebarWindowPreference.viewerFrame(expanded, excluding: 215), base)
+        XCTAssertEqual(SidebarWindowPreference.viewerFrame(base, excluding: 0), base)
     }
 
     func testVideoFitsScreenAndKeepsItsPresentationRatio() {

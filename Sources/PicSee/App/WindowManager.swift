@@ -296,10 +296,6 @@ final class WindowManager {
         currentWindow === window || folderOverview?.window === window
     }
 
-    private func sidebarFrame(on screen: NSRect) -> NSRect {
-        sidebarPreference.frame(in: screen, otherScreens: screenGeometryOverride == nil ? NSScreen.screens.map(\.visibleFrame) : [])
-    }
-
     private func setSidebarVisible(_ visible: Bool) {
         guard let model = currentViewModel, let window = currentWindow as? ViewerWindow else { return }
         sidebarPreference.isSidebarVisible = visible
@@ -308,10 +304,8 @@ final class WindowManager {
             && !window.isTemporaryDesktopFullScreenActive
         let currentFrame = window.frame
         let screen = screenGeometry(for: window)?.visibleFrame
-        if visible {
-            frameBeforeVideo = nil
-        } else if normal && !window.hasTemporaryFixedPosition {
-            sidebarPreference.save(currentFrame)
+        if let previous = frameBeforeVideo, let screen {
+            frameBeforeVideo = SidebarWindowPreference.toggledFrame(from: previous, visible: visible, in: screen)
         }
         // Keep SwiftUI's sidebar layout in sync with the immediate AppKit resize.
         var transaction = Transaction(animation: nil)
@@ -512,27 +506,18 @@ final class WindowManager {
             AutomaticWindowSizePreference.isEnabled() && !WindowFramePreference.isFixedEnabled()
         let titleBarVisible = ViewerTitleBarPreference.isVisible()
         let styleMask = ViewerTitleBarPreference.styleMask(titleBarVisible: titleBarVisible)
-        let initialContentFrame = initialWindowContentFrame(for: viewModel.image, styleMask: styleMask)
-        let suitableWindowFrame = NSWindow.frameRect(forContentRect: initialContentFrame, styleMask: styleMask)
-        let ordinaryFrame = self.initialWindowFrame(
-            contentFrame: initialContentFrame,
-            styleMask: styleMask
-        )
-        let preferredFrame: NSRect
         // Restore each window independently without changing the next normal open.
         let prefersSidebar = layout.map { $0 != .window } ?? sidebarPreference.prefersSidebar
         viewModel.overviewMode = prefersSidebar ? .sidebar : .window
         let expanded = layout.map { $0 == .sidebarExpanded } ??
             (sidebarPreference.isSidebarVisible && url.isFileURL && FolderImageNavigator.isBrowsableMedia(url))
-        if prefersSidebar, expanded,
-           let screen = screenGeometry(for: nil)?.visibleFrame {
-            preferredFrame = sidebarFrame(on: screen)
-            viewModel.isOverviewSidebarVisible = true
-        } else {
-            preferredFrame = ordinaryFrame
-        }
+        viewModel.isOverviewSidebarVisible = prefersSidebar && expanded
+        let initialContentFrame = initialWindowContentFrame(for: viewModel.image, styleMask: styleMask,
+                                                           sidebar: viewModel.isOverviewSidebarVisible)
+        let suitableWindowFrame = NSWindow.frameRect(forContentRect: initialContentFrame, styleMask: styleMask)
+        let preferredFrame = self.initialWindowFrame(contentFrame: initialContentFrame, styleMask: styleMask,
+                                                sidebar: viewModel.isOverviewSidebarVisible)
         let fixed = WindowFramePreference.isFixedEnabled()
-        // The sidebar can restore its own frame on a different display.
         let cascadeScreen = screenGeometryOverride?.visibleFrame ?? NSScreen.screens.first {
             $0.visibleFrame.contains(NSPoint(x: preferredFrame.midX, y: preferredFrame.midY))
         }?.visibleFrame ?? NSScreen.main?.visibleFrame
@@ -721,13 +706,12 @@ final class WindowManager {
                     DispatchQueue.main.async { [weak self, weak window] in
                         guard let self, let window, self.currentWindow === window,
                               self.currentViewModel?.image === image,
-                              self.currentViewModel?.isOverviewSidebarVisible != true,
                               window.frame == initialWindowFrame,
                               !AutomaticWindowSizePreference.isEnabled(),
                               !WindowFramePreference.isFixedEnabled(),
                               !window.styleMask.contains(.fullScreen) else { return }
-                        let frame = self.initialWindowContentFrame(for: image, styleMask: window.styleMask)
-                        let preferred = self.initialWindowFrame(contentFrame: frame, styleMask: window.styleMask)
+                        let frame = self.initialWindowContentFrame(for: image, styleMask: window.styleMask, sidebar: window.viewerSidebarExtent > 0)
+                        let preferred = self.initialWindowFrame(contentFrame: frame, styleMask: window.styleMask, sidebar: window.viewerSidebarExtent > 0)
                         let sized = cascadeScreen.map {
                             WindowPlacement.cascaded(preferred, after: window.updatedCascadeFrames(frames), in: $0)
                         } ?? preferred
@@ -846,12 +830,20 @@ final class WindowManager {
         objc_setAssociatedObject(window, &Self.delegateAssociationKey, delegate, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
 
-    private func initialWindowContentFrame(for image: NSImage?, styleMask: NSWindow.StyleMask) -> NSRect {
+    private func initialWindowContentFrame(for image: NSImage?, styleMask: NSWindow.StyleMask, sidebar: Bool) -> NSRect {
+        let extent = sidebar ? SidebarWindowPreference.sidebarExtent : 0
+        var frame = initialMediaFrame(for: image, styleMask: styleMask, reserving: extent)
+        frame.size.width += extent
+        return frame
+    }
+
+    private func initialMediaFrame(for image: NSImage?, styleMask: NSWindow.StyleMask, reserving extent: CGFloat) -> NSRect {
         guard let screen = screenGeometry(for: nil) else {
             return NSRect(x: 0, y: 0, width: 1000, height: 760)
         }
 
-        let availableContentFrame = NSWindow.contentRect(forFrameRect: screen.visibleFrame, styleMask: styleMask)
+        var availableContentFrame = NSWindow.contentRect(forFrameRect: screen.visibleFrame, styleMask: styleMask)
+        availableContentFrame.size.width = max(1, availableContentFrame.width - extent)
         if AutomaticWindowSizePreference.isEnabled(), !WindowFramePreference.isFixedEnabled(),
            let image, let imageSize = ImageExporter.pixelSize(of: image),
            let frame = WindowPlacement.automaticFrame(for: imageSize, in: availableContentFrame,
@@ -872,8 +864,7 @@ final class WindowManager {
 
     private func resizeWindowToCurrentMedia(_ window: NSWindow, animate: Bool = true,
                                             cascadingAfter frames: [NSRect] = []) {
-        guard currentViewModel?.isOverviewSidebarVisible != true,
-              !WindowFramePreference.isFixedEnabled(), !automaticSizingPausedByUser,
+        guard !WindowFramePreference.isFixedEnabled(), !automaticSizingPausedByUser,
               updateViewerRestoreURL == nil,
               (window as? ViewerWindow)?.isNativeFullScreenTransitionActive != true,
               !window.styleMask.contains(.fullScreen), window.attachedSheet == nil,
@@ -881,7 +872,8 @@ final class WindowManager {
               currentViewModel?.isScreenshotEditing != true,
               let screen = screenGeometry(for: window),
               let model = currentViewModel else { return }
-        let available = window.contentRect(forFrameRect: screen.visibleFrame)
+        var available = window.contentRect(forFrameRect: screen.visibleFrame)
+        available.size.width = max(1, available.width - window.viewerSidebarExtent)
         let targetContent: NSSize
         if let item = model.video?.player.currentItem {
             guard let size = WindowPlacement.videoContentSize(for: item.presentationSize, in: available.size) else { return }
@@ -914,7 +906,8 @@ final class WindowManager {
         } else {
             return
         }
-        let targetSize = window.frameRect(forContentRect: NSRect(origin: .zero, size: targetContent)).size
+        var targetSize = window.frameRect(forContentRect: NSRect(origin: .zero, size: targetContent)).size
+        targetSize.width += window.viewerSidebarExtent
         let centered = NSRect(x: window.frame.midX - targetSize.width / 2,
                               y: window.frame.midY - targetSize.height / 2,
                               width: targetSize.width, height: targetSize.height)
@@ -923,7 +916,7 @@ final class WindowManager {
 
     private func applyAutomaticFrame(_ frame: NSRect, to window: NSWindow, in visibleFrame: NSRect, animate: Bool,
                                      cascadingAfter frames: [NSRect] = []) {
-        let fitted = WindowResizeGeometry.clamped(frame, to: visibleFrame, minimumSize: WindowPlacement.minimumWindowSize)
+        let fitted = WindowResizeGeometry.clamped(frame, to: visibleFrame, minimumSize: window.viewerMinimumSize)
         let target = WindowPlacement.cascaded(fitted, after: frames, in: visibleFrame)
         guard !window.frame.isApproximatelyEqual(to: target) else { return }
         automaticResizeRevision += 1
@@ -951,17 +944,17 @@ final class WindowManager {
     func captureFixedWindowFrame() {
         guard let window = currentWindow as? ViewerWindow,
               let frame = window.persistableFrame else { return }
-        WindowFramePreference.saveFixedFrame(frame)
+        WindowFramePreference.saveFixedFrame(SidebarWindowPreference.viewerFrame(frame, excluding: window.viewerSidebarExtent))
     }
 
-    private func initialWindowFrame(contentFrame: NSRect, styleMask: NSWindow.StyleMask) -> NSRect {
+    private func initialWindowFrame(contentFrame: NSRect, styleMask: NSWindow.StyleMask, sidebar: Bool) -> NSRect {
         let defaultFrame = NSWindow.frameRect(forContentRect: contentFrame, styleMask: styleMask)
-        guard let screen = NSScreen.main else { return defaultFrame }
+        guard let screen = screenGeometry(for: nil) else { return defaultFrame }
         if let fixedFrame = WindowFramePreference.fixedFrame(
             fitting: screen.visibleFrame,
             minimumSize: WindowPlacement.minimumWindowSize
         ) {
-            return fixedFrame
+            return sidebar ? SidebarWindowPreference.toggledFrame(from: fixedFrame, visible: true, in: screen.visibleFrame) : fixedFrame
         }
         return defaultFrame
     }
@@ -977,13 +970,9 @@ final class WindowManager {
     private func saveWindowFrame(_ window: ViewerWindow) {
         pendingZoomSave?.cancel()
         pendingZoomSave = nil
-        guard !window.hasTemporaryFixedPosition, let frame = window.persistableFrame else { return }
-        if window.viewerModel?.isOverviewSidebarVisible == true {
-            if !window.isTemporaryDesktopFullScreenActive && !window.isNativeFullScreenTransitionActive {
-                sidebarPreference.save(frame)
-            }
-            return
-        }
+        guard !window.hasTemporaryFixedPosition, let current = window.persistableFrame else { return }
+        if window.viewerSidebarExtent > 0 && (window.isTemporaryDesktopFullScreenActive || window.isNativeFullScreenTransitionActive) { return }
+        let frame = SidebarWindowPreference.viewerFrame(current, excluding: window.viewerSidebarExtent)
         WindowFramePreference.save(frame)
         if WindowFramePreference.isFixedEnabled() {
             WindowFramePreference.saveFixedFrame(frame)
@@ -1061,7 +1050,7 @@ final class WindowManager {
             window.minSize = window.frame.size
             window.maxSize = window.frame.size
         } else {
-            window.minSize = WindowPlacement.minimumWindowSize
+            window.minSize = window.viewerMinimumSize
             window.maxSize = NSSize(
                 width: CGFloat.greatestFiniteMagnitude,
                 height: CGFloat.greatestFiniteMagnitude

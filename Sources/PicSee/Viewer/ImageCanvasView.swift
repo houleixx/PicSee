@@ -1653,7 +1653,6 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
 
     private var zoomResizeScreen: NSScreen? {
         guard preferences.snapshot.windowFollowsZoomEnabled, !fixedWindowEnabled,
-              (window as? ViewerWindow)?.viewerModel?.isOverviewSidebarVisible != true,
               image != nil, let window,
               !window.styleMask.contains(.fullScreen),
               slideshow?.isFullScreenTransitioning != true,
@@ -1669,10 +1668,10 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         cancelContinuousZoom()
         // AppKit proposes a frame including the title bar. Constrain only the content.
         func content(_ frameSize: NSSize) -> NSSize {
-            window.contentRect(forFrameRect: NSRect(origin: .zero, size: frameSize)).size
+            window.viewerContentSize(for: NSRect(origin: .zero, size: frameSize))
         }
         let requested = content(proposed)
-        let minimum = content(WindowPlacement.minimumWindowSize)
+        let minimum = content(window.viewerMinimumSize)
         let maximum = content(screen.visibleFrame.size)
         let horizontal = abs(proposed.width - start.width) >= abs(proposed.height - start.height)
         let lower = max(minimum.width / size.width, minimum.height / size.height)
@@ -1686,19 +1685,19 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
             let growth = min(factor, maximum.width / initial.width, maximum.height / initial.height)
             let target = NSSize(width: max(minimum.width, (initial.width * growth).rounded()),
                                 height: max(minimum.height, (initial.height * growth).rounded()))
-            return window.frameRect(forContentRect: NSRect(origin: .zero, size: target)).size
+            return window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: target.width + window.viewerSidebarExtent, height: target.height)).size
         }
         let desired = horizontal ? requested.width / size.width : requested.height / size.height
         let scale = min(upper, max(lower, desired))
         // Round outward without adding a point for floating-point noise (e.g. 440.00000000000006).
         let target = NSSize(width: max(minimum.width, ceil((size.width * scale).nextDown)),
                             height: max(minimum.height, ceil((size.height * scale).nextDown)))
-        return window.frameRect(forContentRect: NSRect(origin: .zero, size: target)).size
+        return window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: target.width + window.viewerSidebarExtent, height: target.height)).size
     }
 
     func fitImageToManualResize() {
         guard let window, zoomResizeScreen != nil, windowLongPressEnabled else { return }
-        let viewport = window.contentRect(forFrameRect: window.frame).size
+        let viewport = window.viewerContentSize(for: window.frame)
         let geometry = currentGeometry(viewportSize: viewport)
         let size = geometry.rotatedImageSize
         guard size.width > 0, size.height > 0 else { return }
@@ -1725,7 +1724,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         panOffset = .zero
         let size = currentGeometry().rotatedImageSize
         guard size.width > 0, size.height > 0 else { return }
-        let available = window.contentRect(forFrameRect: screen.visibleFrame).size
+        let available = window.viewerContentSize(for: screen.visibleFrame)
         let scale = min(requestedScale, available.width / size.width, available.height / size.height)
         scaleBeforeRotationLimit = scale < requestedScale ? requestedScale : nil
         let content = CGSize(width: size.width * scale, height: size.height * scale)
@@ -1761,7 +1760,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         let frame = window.frame
         let desiredWidth = ceil(content.width.nextDown) + (frame.width - bounds.width)
         let desiredHeight = ceil(content.height.nextDown) + (frame.height - bounds.height)
-        let minimum = WindowPlacement.minimumWindowSize
+        let minimum = window.viewerMinimumSize
         let width = min(available.width, max(minimum.width, desiredWidth))
         let height = min(available.height, max(minimum.height, desiredHeight))
         guard width != frame.width || height != frame.height else { return false }
@@ -2261,7 +2260,8 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         fixedWindowEnabled = !WindowFramePreference.isFixedEnabled(in: defaults)
         WindowFramePreference.setFixedEnabled(fixedWindowEnabled, in: defaults)
         if fixedWindowEnabled, let window {
-            WindowFramePreference.saveFixedFrame(window.frame, in: defaults)
+            let base = SidebarWindowPreference.viewerFrame(window.frame, excluding: window.viewerSidebarExtent)
+            WindowFramePreference.saveFixedFrame(base, in: defaults)
         }
         onFixedWindowChanged?(fixedWindowEnabled)
         window?.invalidateCursorRects(for: self)

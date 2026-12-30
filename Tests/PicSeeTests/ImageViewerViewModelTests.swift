@@ -50,6 +50,121 @@ final class ImageViewerViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testSharedThumbnailSelectionUsesFilterAndSurvivesOverviewModeChange() async throws {
+        let first = try writePNG(named: "01.png", color: .red)
+        let second = try writePNG(named: "02.png", color: .blue)
+        let third = try writePNG(named: "03.png", color: .green)
+        let suite = "PicSee.OverviewSelection.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = PhotoRatings(directory: temporaryDirectory.appendingPathComponent("db"))
+        try await store.save(5, for: first)
+        try await store.save(4, for: third)
+        let prefs = ViewerPreferences(defaults: defaults)
+        prefs.set(\.ratingsEnabled, to: true)
+        let model = ImageViewerViewModel(imageURL: first, ratingStore: store, defaults: defaults)
+        defer { model.closeViewer() }
+        model.isOverviewWindowVisible = true
+        try await waitUntil { model.canShowFolderOverview && !model.readingRatings && model.ratings[third] == 4 }
+        model.setRatingFilter(.rated)
+        model.selectAllThumbnails()
+        XCTAssertEqual(model.overviewSelection.explicit, Set([first, third]))
+        XCTAssertFalse(model.overviewSelection.explicit?.contains(second) ?? true)
+        model.isOverviewWindowVisible = false
+        model.isOverviewSidebarVisible = true
+        try await waitUntil { !model.readingRatings }
+        XCTAssertEqual(model.overviewSelection.explicit, Set([first, third]))
+        model.setRatingFilter(.exact(5))
+        XCTAssertEqual(model.overviewSelection.explicit, Set([first]))
+        model.setRatingFilter(.all)
+        XCTAssertEqual(model.overviewSelection.explicit, Set([first]))
+    }
+
+    @MainActor
+    func testMoveRefreshKeepsUnmovedFilesAndRecoversCurrentImage() async throws {
+        let first = try writePNG(named: "01.png", color: .red)
+        let second = try writePNG(named: "02.png", color: .blue)
+        let third = try writePNG(named: "03.png", color: .green)
+        let model = ImageViewerViewModel(imageURL: first)
+        defer { model.closeViewer() }
+        try await waitUntil { model.canShowFolderOverview && model.image != nil && !model.readingRatings }
+        model.selectAllThumbnails()
+        let destination = temporaryDirectory.appendingPathComponent("destination")
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: second, to: destination.appendingPathComponent(second.lastPathComponent))
+        model.removeMovedOverviewFiles([second])
+        XCTAssertEqual(model.currentURL, first)
+        XCTAssertEqual(model.folderOverviewURLs, [first, third])
+        XCTAssertEqual(model.overviewSelection.explicit, Set([first, third]))
+        try FileManager.default.moveItem(at: first, to: destination.appendingPathComponent(first.lastPathComponent))
+        model.removeMovedOverviewFiles([first, second])
+        try await waitUntil { model.currentURL == third && !model.isImageLoading }
+        XCTAssertEqual(model.folderOverviewURLs, [third])
+        XCTAssertEqual(model.overviewSelection.explicit, Set([third]))
+        try FileManager.default.moveItem(at: third, to: destination.appendingPathComponent(third.lastPathComponent))
+        model.removeMovedOverviewFiles([third])
+        try await waitUntil { model.isFolderEmpty }
+        XCTAssertTrue(model.folderOverviewURLs.isEmpty)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: destination.appendingPathComponent(first.lastPathComponent).path))
+    }
+
+    @MainActor
+    func testManagedSortSearchAndNavigationShareVisibleOrder() async throws {
+        let a = try writePNG(named: "IMG_01.png", color: .red)
+        let b = try writePNG(named: "IMG_02.png", color: .blue)
+        let c = try writePNG(named: "Photo.png", color: .green)
+        let model = ImageViewerViewModel(imageURL: b, finderOrderProvider: StubFinderOrderProvider(orderedURLs: [b, c, a]))
+        defer { model.closeViewer() }
+        try await waitUntil { model.canShowFolderOverview && !model.isImageLoading }
+        XCTAssertEqual(model.folderOverviewURLs, [b, c, a])
+        model.setOverviewOrdering(OverviewOrdering(key: .name))
+        XCTAssertEqual(model.folderOverviewURLs, [a, b, c])
+        XCTAssertEqual(model.nextURL, c)
+        XCTAssertEqual(model.previousURL, a)
+        model.navigateToNext()
+        try await waitUntil { model.currentURL == c && !model.isImageLoading }
+        model.setOverviewSearch("IMG")
+        XCTAssertEqual(model.folderOverviewURLs, [a, b])
+        XCTAssertEqual(model.currentURL, c) // typing a search does not change preview
+        XCTAssertEqual(model.nextURL, a)
+        model.navigateToNext()
+        try await waitUntil { model.currentURL == a && !model.isImageLoading }
+        model.selectAllThumbnails()
+        XCTAssertEqual(model.overviewSelection.explicit, Set([a, b]))
+        model.setOverviewSearch("")
+        model.setOverviewOrdering(OverviewOrdering())
+        XCTAssertEqual(model.folderOverviewURLs, [b, c, a])
+        XCTAssertEqual(model.nextURL, b)
+        XCTAssertEqual(model.overviewSelection.explicit, Set([a, b]))
+    }
+
+    @MainActor
+    func testSidebarRenameUsesSortedSelectionAndRechecksMissingSource() async throws {
+        let a = try writePNG(named: "one.png", color: .red)
+        let b = try writePNG(named: "two.png", color: .blue)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 100)], ofItemAtPath: b.path)
+        let model = ImageViewerViewModel(imageURL: a, finderOrderProvider: StubFinderOrderProvider(orderedURLs: [a, b]))
+        defer { model.closeViewer() }
+        try await waitUntil { model.canShowFolderOverview && !model.isImageLoading }
+        model.isOverviewSidebarVisible = true
+        model.setOverviewOrdering(.init(key: .modified))
+        try await waitUntil { model.folderOverviewURLs == [b, a] }
+        model.selectAllThumbnails()
+        model.renameOverviewFiles(model.overviewActionURLs())
+        let request = try XCTUnwrap(model.batchRenameRequest)
+        XCTAssertEqual(request.urls, [b, a])
+        try FileManager.default.removeItem(at: a)
+        model.confirmBatchRename(request, prefix: "Trip")
+        try await waitUntil { !model.isManagingOverviewFiles }
+        XCTAssertNotNil(model.fileOperationError)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: b.path))
+        model.setOverviewOrdering(.init(key: .size))
+        model.setOverviewOrdering(.init())
+        await Task.yield()
+        XCTAssertEqual(model.folderOverviewURLs, [a, b])
+    }
+
+    @MainActor
     func testRepeatedOverviewClickDoesNotRestartPendingImage() async throws {
         let first = try writePNG(named: "01.png", color: .red)
         let second = try writePNG(named: "02.png", color: .blue)
@@ -173,6 +288,50 @@ final class ImageViewerViewModelTests: XCTestCase {
         XCTAssertNil(model.errorMessage)
     }
 
+    func testRatingTagsCanBeRemovedIndividually() {
+        let filter = RatingFilter.selected([3, 0, 1])
+        XCTAssertEqual(filter.tags, [.unrated, .exact(1), .exact(3)])
+        let pair = filter.removingTag(.unrated)
+        XCTAssertEqual(pair.tags, [.exact(1), .exact(3)])
+        XCTAssertEqual(pair.removingTag(.exact(1)), .exact(3))
+        XCTAssertEqual(pair.removingTag(.exact(3)), .exact(1))
+        for single in [RatingFilter.unrated, .exact(3), .rated, .minimum(2)] {
+            XCTAssertEqual(single.tags, [single])
+            XCTAssertEqual(single.removingTag(single), .all)
+        }
+        XCTAssertTrue(RatingFilter.all.tags.isEmpty)
+    }
+
+    @MainActor
+    func testRatingTagWrappingAndAlignment() {
+        let sizes = [70, 58, 58].map { CGSize(width: $0, height: 22) }
+        let sidebar = RatingTagLayout().frames(sizes, width: 182)
+        XCTAssertEqual(sidebar.map(\.minX), [0, 76, 0])
+        XCTAssertEqual(sidebar.map(\.minY), [0, 0, 28])
+        let overlay = RatingTagLayout(trailing: true).frames(sizes, width: 182)
+        XCTAssertEqual(overlay.map(\.maxX), [118, 182, 182])
+        XCTAssertEqual(RatingTagLayout().frames(sizes, width: 400).map(\.minY), [0, 0, 0])
+    }
+
+    func testRatingFilterSelections() {
+        for mask in 0..<64 {
+            let values = (0...5).filter { mask & (1 << $0) != 0 }
+            let filter = values.reversed().reduce(RatingFilter.all) { $0.setting($1, selected: true) }
+            let cleared = values.isEmpty || values.count == 6
+            XCTAssertEqual(filter == .all, cleared)
+            XCTAssertEqual((0...5).filter(filter.matches), cleared ? Array(0...5) : values)
+            XCTAssertEqual((0...5).filter(filter.isSelected), cleared ? [] : values)
+            XCTAssertEqual(values.reduce(filter) { $0.setting($1, selected: false) }, .all)
+        }
+        XCTAssertEqual(RatingFilter.minimum(3).setting(4, selected: false), .selected([3, 5]))
+        XCTAssertEqual(RatingFilter.unrated.setting(2, selected: true), .selected([0, 2]))
+        XCTAssertEqual(RatingFilter.selected([0, 2]).setting(2, selected: false), .unrated)
+        XCTAssertEqual(RatingFilter.selected([0, 2]).setting(0, selected: false), .exact(2))
+        let separator = L10n.languageCode == "zh-Hans" ? "、" : ", "
+        XCTAssertEqual(RatingFilter.selected([4, 0, 2]).title,
+                       [RatingFilter.unrated, .exact(2), .exact(4)].map(\.title).joined(separator: separator))
+    }
+
     @MainActor
     func testRatingFilterMatrixAcrossOverviewModes() async throws {
         let suite = UUID().uuidString
@@ -199,6 +358,8 @@ final class ImageViewerViewModelTests: XCTestCase {
         let cases: [(RatingFilter, [Int])] = [
             (.all, Array(0...7)), (.unrated, [2, 5]), (.rated, [0, 1, 3, 4, 6, 7]),
             (.minimum(2), [0, 1, 4, 6, 7]), (.minimum(3), [0, 1, 4, 6]), (.minimum(4), [0, 4]),
+            (.selected([0, 2, 4]), [0, 2, 5, 7]), (.selected([3, 5]), [1, 4, 6]),
+            (.selected([0, 1]), [2, 3, 5]), (.selected([1, 2]), [3, 7]),
             (.exact(1), [3]), (.exact(2), [7]), (.exact(3), [1, 6]), (.exact(4), [0]), (.exact(5), [4])
         ]
         for sidebar in [true, false] {

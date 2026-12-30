@@ -12,6 +12,9 @@ extension RatingFilter {
         case .rated: L10n.text("已评分")
         case .minimum(let n): L10n.text("%1$@ 星及以上", String(n))
         case .exact(let n): L10n.text("%1$@ 星", String(n))
+        case .selected:
+            tags.map(\.title)
+                .joined(separator: L10n.languageCode == "zh-Hans" ? "、" : ", ")
         }
     }
 }
@@ -49,30 +52,6 @@ struct PhotoStarBar: View {
     }
 }
 
-/// Rounded rim and stem, matched to the adjacent regular-weight 15 pt symbols.
-private struct RatingFilterIcon: View {
-    var body: some View {
-        Path { path in
-            path.move(to: CGPoint(x: 2, y: 2))
-            path.addLine(to: CGPoint(x: 15, y: 2))
-            path.addQuadCurve(to: CGPoint(x: 15.75, y: 3.6), control: CGPoint(x: 17, y: 2))
-            path.addLine(to: CGPoint(x: 10.75, y: 9))
-            path.addQuadCurve(to: CGPoint(x: 10.5, y: 9.7), control: CGPoint(x: 10.5, y: 9.3))
-            path.addLine(to: CGPoint(x: 10.5, y: 14.4))
-            path.addQuadCurve(to: CGPoint(x: 9.4, y: 15.1), control: CGPoint(x: 10.5, y: 15.65))
-            path.addLine(to: CGPoint(x: 7, y: 13.9))
-            path.addQuadCurve(to: CGPoint(x: 6.5, y: 13.1), control: CGPoint(x: 6.5, y: 13.65))
-            path.addLine(to: CGPoint(x: 6.5, y: 9.7))
-            path.addQuadCurve(to: CGPoint(x: 6.25, y: 9), control: CGPoint(x: 6.5, y: 9.3))
-            path.addLine(to: CGPoint(x: 1.25, y: 3.6))
-            path.addQuadCurve(to: CGPoint(x: 2, y: 2), control: CGPoint(x: 0, y: 2))
-            path.closeSubpath()
-        }
-        .stroke(style: StrokeStyle(lineWidth: 1.2, lineJoin: .round))
-        .frame(width: 17, height: 17)
-    }
-}
-
 struct RatingFilterMenu: View {
     @ObservedObject var model: ImageViewerViewModel
 
@@ -87,12 +66,16 @@ struct RatingFilterMenu: View {
                 option(.exact(5))
                 Divider()
                 Menu(L10n.text("指定星级")) {
-                    ForEach(1...5, id: \.self) { option(.exact($0)) }
+                    ForEach(0...5, id: \.self) { stars in
+                        Toggle(stars == 0 ? RatingFilter.unrated.title : RatingFilter.exact(stars).title,
+                               isOn: Binding(
+                                   get: { model.ratingFilter.isSelected(stars) },
+                                   set: { model.setRatingFilter(model.ratingFilter.setting(stars, selected: $0)) }
+                               ))
+                    }
                 }
             } label: {
-                RatingFilterIcon()
-                .frame(width: ViewerToolbarMetrics.viewerButtonSize, height: ViewerToolbarMetrics.viewerButtonSize)
-                .contentShape(Rectangle())
+                OverviewHeaderIcon.ratingFilter
             }
             .menuStyle(.button)
             .menuIndicator(.hidden)
@@ -112,24 +95,80 @@ struct RatingFilterMenu: View {
     }
 }
 
+struct RatingTagLayout: Layout {
+    var trailing = false
+
+    func frames(_ sizes: [CGSize], width: CGFloat) -> [CGRect] {
+        let gap: CGFloat = 6
+        var frames: [CGRect] = []
+        var row: [CGSize] = []
+        var rowWidth: CGFloat = 0
+        var y: CGFloat = 0
+
+        func finishRow() {
+            var x = trailing && width.isFinite ? max(0, width - rowWidth) : 0
+            for size in row {
+                frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
+                x += size.width + gap
+            }
+            y += (row.map(\.height).max() ?? 0) + gap
+            row.removeAll(keepingCapacity: true)
+            rowWidth = 0
+        }
+
+        for size in sizes {
+            if !row.isEmpty && rowWidth + gap + size.width > width { finishRow() }
+            rowWidth += (row.isEmpty ? 0 : gap) + size.width
+            row.append(size)
+        }
+        finishRow()
+        return frames
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let rows = RatingTagLayout().frames(sizes, width: proposal.width ?? .infinity)
+        return CGSize(width: rows.map(\.maxX).max() ?? 0, height: rows.map(\.maxY).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let positions = frames(subviews.map { $0.sizeThatFits(.unspecified) }, width: bounds.width)
+        for (view, rect) in zip(subviews, positions) {
+            view.place(at: CGPoint(x: bounds.minX + rect.minX, y: bounds.minY + rect.minY), proposal: .unspecified)
+        }
+    }
+}
+
 struct ActiveRatingFilter: View {
     @ObservedObject var model: ImageViewerViewModel
+    var trailing = false
 
     var body: some View {
         if model.hasActiveFilter {
-            Button { model.setRatingFilter(.all) } label: {
-                HStack(spacing: 6) {
-                    Text(model.ratingFilter.title)
-                    Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
+            RatingTagLayout(trailing: trailing) {
+                ForEach(model.ratingFilter.tags, id: \.self) { tag in
+                    tagButton(tag)
                 }
-                .font(.system(size: 12, weight: .medium))
-                .padding(.horizontal, 9).padding(.vertical, 4)
-                .foregroundStyle(.white)
-                .background(Color.accentColor, in: Capsule())
             }
-            .buttonStyle(.plain)
-            .help(L10n.text("清除筛选"))
         }
+    }
+
+    private func tagButton(_ tag: RatingFilter) -> some View {
+        Button { model.setRatingFilter(model.ratingFilter.removingTag(tag)) } label: {
+            HStack(spacing: 6) {
+                Text(tag.title)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
+            }
+            .font(.system(size: 12, weight: .medium))
+            .padding(.horizontal, 9).padding(.vertical, 4)
+            .foregroundStyle(.white)
+            .background(Color.accentColor, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(L10n.text("清除筛选") + " · " + tag.title)
+        .help(L10n.text("清除筛选") + " · " + tag.title)
     }
 }
 
@@ -153,9 +192,12 @@ struct ThumbnailRating: ViewModifier {
     @ObservedObject var model: ImageViewerViewModel
     let url: URL
 
-    @ViewBuilder func body(content: Content) -> some View {
-        if model.ratingsEnabled {
-            content.contextMenu { MediaRatingOptions(model: model, url: url) }
-        } else { content }
+    func body(content: Content) -> some View {
+        // Keep the cell mounted: disappearing releases its decoded thumbnail.
+        content.contextMenu {
+            if model.ratingsEnabled {
+                MediaRatingOptions(model: model, url: url)
+            }
+        }
     }
 }

@@ -19,15 +19,41 @@ final class ImageViewerViewModel: ObservableObject {
 
     enum OverviewMode { case window, sidebar }
     var overviewMode: OverviewMode = .window
-    @Published var isOverviewSidebarVisible = false { didSet { if isOverviewSidebarVisible { refreshRatings() } } }
-    @Published var isOverviewWindowVisible = false { didSet { if isOverviewWindowVisible { refreshRatings() } } }
+    @Published var isOverviewSidebarVisible = false {
+        didSet {
+            if isOverviewSidebarVisible { refreshRatings() }
+            else if !isOverviewWindowVisible { batchRenameRequest = nil }
+        }
+    }
+    @Published var isOverviewWindowVisible = false {
+        didSet {
+            if isOverviewWindowVisible { refreshRatings() }
+            else if !isOverviewSidebarVisible { batchRenameRequest = nil }
+        }
+    }
     var visibleOverviewMode: OverviewMode? {
         if isOverviewSidebarVisible { return .sidebar }
         return isOverviewWindowVisible ? .window : nil
     }
     @Published var toast: Toast?
     @Published private(set) var sessionID = UUID()
-    @Published private(set) var currentURL: URL
+    @Published private(set) var currentURL: URL {
+        didSet {
+            if oldValue != currentURL { overviewSelection.followCurrent(currentURL) }
+        }
+    }
+    @Published private(set) var overviewSelection = OverviewSelection()
+    @Published private(set) var overviewOrdering = OverviewOrdering()
+    @Published private(set) var overviewSearch = ""
+    struct BatchRenameRequest: Identifiable {
+        let id = UUID()
+        let sessionID: UUID
+        let urls: [URL]
+    }
+    @Published var batchRenameRequest: BatchRenameRequest?
+    @Published private(set) var isManagingOverviewFiles = false
+    private let overviewFileDrag = OverviewFileDrag()
+    var overviewSidebarHasKeyboardFocus = false
     @Published private(set) var isImageLoading = false
     @Published private(set) var image: NSImage?
     private var loadedMetadata: ImageParameterMetadata?
@@ -56,6 +82,7 @@ final class ImageViewerViewModel: ObservableObject {
     }
 
     func closeViewer() {
+        metadataSort?.cancel()
         ratingRead?.cancel()
         imageLoadTask?.cancel()
         finderOrderTask?.cancel()
@@ -74,7 +101,7 @@ final class ImageViewerViewModel: ObservableObject {
         get { fileOperationMessage?() }
         set { fileOperationMessage = newValue.map { value in { value } } }
     }
-    @Published private var deletions: [DeletedImage] = []
+    @Published private var deletions: [TrashBatch] = []
     @Published var isScreenshotEditing = false {
         didSet { if isScreenshotEditing { slideshow.pause() } }
     }
@@ -96,15 +123,13 @@ final class ImageViewerViewModel: ObservableObject {
     private let finderOrderProvider: any FinderFolderOrderProviding
 
     @Published private var navigator: FolderImageNavigator? {
-        didSet { if navigator != nil { refreshRatings() } }
+        didSet {
+            prepareMetadataOrder()
+            if navigator != nil { refreshRatings() }
+        }
     }
     private let fileManager: FileManager
     private let imageTrash: any ImageTrashing
-    private struct DeletedImage {
-        let originalURL: URL
-        let trashedURL: URL
-        let order: [URL]
-    }
     private var finderOrderTask: Task<Void, Never>?
     private var pendingNavigationDirections: [NavigationDirection] = []
     private var navigationRevision = 0
@@ -260,19 +285,19 @@ final class ImageViewerViewModel: ObservableObject {
 
     var previousURL: URL? {
         guard isNavigationOrderReady else { return nil }
-        return hasActiveFilter ? filteredNeighbor(-1) : navigator?.previousURL()
+        return usesManagedNavigation ? filteredNeighbor(-1) : navigator?.previousURL()
     }
 
     var nextURL: URL? {
         guard isNavigationOrderReady else { return nil }
-        return hasActiveFilter ? filteredNeighbor(1) : navigator?.nextURL()
+        return usesManagedNavigation ? filteredNeighbor(1) : navigator?.nextURL()
     }
 
     var canTrashCurrentImage: Bool {
-        currentURL.isFileURL && (image != nil || video != nil) && isNavigationOrderReady && !isImageLoading && !isScreenshotEditing && !isFolderEmpty
+        currentURL.isFileURL && (image != nil || video != nil) && isNavigationOrderReady && !isImageLoading && !isManagingOverviewFiles && !isScreenshotEditing && !isFolderEmpty
     }
 
-    var canUndoDeletion: Bool { !deletions.isEmpty && !isScreenshotEditing && !isImageLoading }
+    var canUndoDeletion: Bool { !deletions.isEmpty && !isManagingOverviewFiles && !isScreenshotEditing && !isImageLoading }
 
     func trashCurrentImage() {
         guard canTrashCurrentImage else { return }
@@ -280,12 +305,12 @@ final class ImageViewerViewModel: ObservableObject {
         slideshow.pause()
         let originalURL = currentURL
         let order = navigator?.images ?? [originalURL]
-        let index = order.firstIndex(of: originalURL) ?? 0
+        let visible = usesManagedNavigation ? folderOverviewURLs : order
         do {
             let trashedURL = try imageTrash.trash(originalURL)
             stopVideo()
             if let trashedURL {
-                deletions.append(DeletedImage(originalURL: originalURL, trashedURL: trashedURL, order: order))
+                deletions.append(TrashBatch(items: [.init(originalURL: originalURL, trashedURL: trashedURL)], order: order))
             }
             navigationRevision += 1
             finderOrderTask?.cancel()
@@ -293,13 +318,13 @@ final class ImageViewerViewModel: ObservableObject {
             deletionNoticeID = UUID()
             fileOperationError = nil
 
-            continueAfterDeletion(originalURL: originalURL, order: order, index: index)
+            continueAfterDeletion(originalURL: originalURL, order: order, visible: visible)
         } catch {
             fileOperationMessage = { L10n.text("无法将“%1$@”移到废纸篓。\n%2$@", String(describing: originalURL.lastPathComponent), String(describing: L10n.errorDescription(error))) }
         }
     }
 
-    private func continueAfterDeletion(originalURL: URL, order: [URL], index: Int) {
+    private func continueAfterDeletion(originalURL: URL, order: [URL], visible: [URL]) {
         let folder = originalURL.deletingLastPathComponent()
         let files = fileManager
         let readAdded: @Sendable (FileManager) -> [URL] = { files in
@@ -312,7 +337,7 @@ final class ImageViewerViewModel: ObservableObject {
             }.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
         }
         if loadingMode == .immediate {
-            completeDeletion(originalURL: originalURL, order: order, index: index, added: readAdded(files))
+            completeDeletion(originalURL: originalURL, order: order, visible: visible, added: readAdded(files))
         } else {
             imageLoadRevision += 1
             let revision = imageLoadRevision
@@ -322,24 +347,36 @@ final class ImageViewerViewModel: ObservableObject {
                 let added = await Task.detached(priority: .userInitiated) { readAdded(FileManager()) }.value
                 guard !Task.isCancelled, let self, self.imageLoadRevision == revision else { return }
                 self.isImageLoading = false
-                self.completeDeletion(originalURL: originalURL, order: order, index: index, added: added)
+                self.completeDeletion(originalURL: originalURL, order: order, visible: visible, added: added)
             }
         }
     }
 
-    private func completeDeletion(originalURL: URL, order: [URL], index: Int, added: [URL]) {
-        var candidates = Array(order.dropFirst(index + 1)) + Array(order.prefix(index).reversed()) + added
-        if hasActiveFilter {
-            let matches = candidates.filter(matchesRating)
-            if matches.isEmpty {
+    private func completeDeletion(originalURL: URL, order: [URL], visible: [URL], added: [URL]) {
+        // Navigate in the displayed order, but retain the Finder snapshot for clearing filters.
+        let candidates: [URL]
+        if let index = visible.firstIndex(of: originalURL) {
+            candidates = Array(visible.dropFirst(index + 1)) + visible.prefix(index).reversed()
+        } else {
+            candidates = visible
+        }
+        let matches = added.filter { matchesRating($0) && OverviewOrdering.matches($0, search: overviewSearch) }
+        var next = candidates + matches
+        if next.isEmpty {
+            // No visible item remains. Relax the search before dropping the rating filter.
+            overviewSearch = ""
+            let remaining = order.filter { $0 != originalURL } + added
+            next = remaining.filter(matchesRating)
+            if next.isEmpty {
                 ratingFilter = .all
-            } else { candidates = matches }
+                next = remaining
+            }
         }
         if loadingMode == .background {
-            loadAfterDeletion(candidates, order: order + added, originalURL: originalURL)
+            loadAfterDeletion(next, order: order + added, originalURL: originalURL)
             return
         }
-        for candidate in candidates where fileManager.fileExists(atPath: candidate.path) {
+        for candidate in next where fileManager.fileExists(atPath: candidate.path) {
             if load(imageURL: candidate) {
                 establishNavigator(for: candidate, preferredOrder: order + added)
                 return
@@ -366,6 +403,7 @@ final class ImageViewerViewModel: ObservableObject {
     private func showEmptyFolder(originalURL: URL) {
         slideshow.stop()
         navigator = nil
+        overviewSelection = OverviewSelection()
         resetRatings()
         currentURL = originalURL
         isFolderEmpty = true
@@ -383,42 +421,118 @@ final class ImageViewerViewModel: ObservableObject {
         guard canUndoDeletion, let deletion = deletions.last else { return }
         prefetchCache.clear()
         slideshow.pause()
-        do {
-            try imageTrash.restore(deletion.trashedURL, to: deletion.originalURL)
+        if loadingMode == .immediate {
+            finishUndo(deletion.restore(using: imageTrash), order: deletion.order)
+            return
+        }
+        isManagingOverviewFiles = true
+        isImageLoading = true
+        let session = sessionID
+        let revision = imageLoadRevision
+        Task { [weak self, imageTrash] in
+            let (result, order) = await Task.detached(priority: .userInitiated) {
+                let result = deletion.restore(using: imageTrash)
+                let order = deletion.order.filter { FileManager.default.fileExists(atPath: $0.path) }
+                return (result, order)
+            }.value
+            guard let self else { return }
+            self.isManagingOverviewFiles = false
+            guard self.sessionID == session else { return }
+            if self.imageLoadRevision == revision { self.isImageLoading = false }
+            self.finishUndo(result, order: order, displayRestored: self.imageLoadRevision == revision)
+        }
+    }
+
+    private func finishUndo(_ result: (pending: [TrashBatch.Item], restored: URL?, error: String?), order: [URL], displayRestored: Bool = true) {
+        if let failed = result.pending.first, let message = result.error {
+            deletions[deletions.count - 1].items = result.pending
+            fileOperationMessage = { L10n.text("无法恢复“%1$@”。\n%2$@", failed.originalURL.lastPathComponent, message) }
+        } else {
             deletions.removeLast()
-            navigationRevision += 1
-            finderOrderTask?.cancel()
-            pendingNavigationDirections.removeAll()
-            isNavigationOrderReady = true
-            if loadingMode == .immediate {
-                establishNavigator(for: deletion.originalURL, preferredOrder: deletion.order)
-                _ = load(imageURL: deletion.originalURL)
-            } else {
-                navigator = FolderImageNavigator(currentImageURL: deletion.originalURL, snapshot: deletion.order, fileManager: fileManager)
-                requestMedia(deletion.originalURL) { model, loaded in
-                    _ = model.applyLoad(imageURL: deletion.originalURL, loaded: loaded)
-                }
-            }
             deletionNoticeID = nil
             fileOperationError = nil
-        } catch {
-            fileOperationMessage = { L10n.text("无法恢复“%1$@”。\n%2$@", String(describing: deletion.originalURL.lastPathComponent), String(describing: L10n.errorDescription(error))) }
+        }
+        guard displayRestored, let url = result.restored else { return }
+        navigationRevision += 1
+        finderOrderTask?.cancel()
+        pendingNavigationDirections.removeAll()
+        isNavigationOrderReady = true
+        if loadingMode == .immediate {
+            establishNavigator(for: url, preferredOrder: order)
+            _ = load(imageURL: url)
+        } else {
+            navigator = FolderImageNavigator(currentImageURL: url, snapshot: order, fileManager: fileManager)
+            requestMedia(url) { model, loaded in
+                _ = model.applyLoad(imageURL: url, loaded: loaded)
+            }
         }
     }
 
     var hasActiveFilter: Bool { ratingFilter != .all }
+    private var usesManagedNavigation: Bool {
+        hasActiveFilter || overviewOrdering.key != .finder || !overviewSearch.isEmpty
+    }
+
+    private var metadataSort: Task<Void, Never>?
+    @Published private var preparedOrder: [URL]?
+
+    private func prepareMetadataOrder() {
+        metadataSort?.cancel()
+        if preparedOrder != nil { preparedOrder = nil }
+        let order = overviewOrdering
+        guard let navigator, order.needsBackgroundSort(count: navigator.images.count) else { return }
+        let urls = navigator.images
+        metadataSort = Task { [weak self, weak navigator] in
+            guard !Task.isCancelled else { return }
+            let worker = Task.detached(priority: .userInitiated) { order.sorted(urls, ratings: [:]) }
+            let sorted = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+            guard !Task.isCancelled, let self, let navigator, self.navigator === navigator,
+                  self.overviewOrdering == order else { return }
+            navigator.invalidateRatings()
+            self.preparedOrder = sorted
+            self.reconcileOverviewSelection()
+        }
+    }
+
+    func setOverviewOrdering(_ ordering: OverviewOrdering) {
+        guard !isScreenshotEditing, ordering != overviewOrdering else { return }
+        slideshow.stop()
+        if requested?.index != nil { cancelPendingSelection() }
+        overviewOrdering = ordering
+        prepareMetadataOrder()
+        navigator?.invalidateRatings()
+        if ordering.key == .rating { refreshRatings() }
+        reconcileOverviewSelection()
+    }
+
+    func setOverviewSearch(_ query: String) {
+        guard !isScreenshotEditing, query != overviewSearch else { return }
+        slideshow.stop()
+        if requested?.index != nil { cancelPendingSelection() }
+        overviewSearch = query
+        navigator?.invalidateRatings()
+        reconcileOverviewSelection()
+    }
+
+    private func resetOverviewManagement() {
+        batchRenameRequest = nil
+        overviewOrdering = OverviewOrdering()
+        prepareMetadataOrder()
+        overviewSearch = ""
+        navigator?.invalidateRatings()
+    }
 
     @Published private(set) var ratingsEnabled = false
     @Published private(set) var ratingFilter = RatingFilter.all {
-        didSet { navigator?.invalidateRatings() }
+        didSet { navigator?.invalidateRatings(); reconcileOverviewSelection() }
     }
     @Published private(set) var ratings: [URL: Int] = [:] {
-        didSet { navigator?.invalidateRatings() }
+        didSet { navigator?.invalidateRatings(); reconcileOverviewSelection() }
     }
     @Published private(set) var readingRatings = false
     private var ratingRead: Task<Void, Never>?
     private var ratingObservations = Set<AnyCancellable>()
-    private static let ratingUpdates = PassthroughSubject<(URL, Int), Never>()
+    private static let ratingUpdates = PassthroughSubject<[(URL, Int)], Never>()
     private let ratingStore: PhotoRatings
     private var ratingRevision = 0
 
@@ -430,33 +544,37 @@ final class ImageViewerViewModel: ObservableObject {
         preferences.$snapshot.map(\.ratingsEnabled).removeDuplicates().sink { [weak self] enabled in
             guard let self else { return }
             ratingsEnabled = enabled
-            resetRatings()
-            refreshRatings()
+            if !enabled && overviewOrdering.key == .rating { setOverviewOrdering(OverviewOrdering()) }
+            if enabled { refreshRatings() } else { resetRatings() }
         }.store(in: &ratingObservations)
         NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
             .sink { [weak self] _ in self?.refreshRatings() }
             .store(in: &ratingObservations)
-        Self.ratingUpdates.sink { [weak self] url, stars in
-            guard let self, ratingsEnabled,
-                  url.deletingLastPathComponent() == currentURL.deletingLastPathComponent() else { return }
+        Self.ratingUpdates.sink { [weak self] updates in
+            guard let self, ratingsEnabled else { return }
+            let folder = currentURL.deletingLastPathComponent()
+            let matching = updates.filter { $0.0.deletingLastPathComponent() == folder }
+            guard !matching.isEmpty else { return }
             ratingRevision += 1
-            ratings[url] = stars
+            var values = ratings
+            for (url, stars) in matching { values[url] = stars }
+            ratings = values
             if readingRatings { refreshRatings() }
-            if hasActiveFilter && currentURL == url { selectMatchingImage() }
+            if hasActiveFilter && matching.contains(where: { $0.0 == currentURL }) { selectMatchingImage() }
         }.store(in: &ratingObservations)
     }
 
     private func resetRatings() {
         ratingRead?.cancel()
-        readingRatings = false
-        ratingFilter = .all
-        ratings = [:]
+        if readingRatings { readingRatings = false }
+        if hasActiveFilter { ratingFilter = .all }
+        if !ratings.isEmpty { ratings = [:] }
     }
 
     func refreshRatings() {
         guard ratingsEnabled, currentURL.isFileURL, !isFolderEmpty else { return }
         ratingRead?.cancel()
-        let full = visibleOverviewMode != nil || hasActiveFilter
+        let full = visibleOverviewMode != nil || hasActiveFilter || overviewOrdering.key == .rating
         let folder = currentURL.deletingLastPathComponent()
         let urls = full ? navigator?.overview(in: folder).urls ?? [currentURL] : [currentURL]
         let revision = ratingRevision
@@ -489,7 +607,7 @@ final class ImageViewerViewModel: ObservableObject {
         Task { [weak self, ratingStore] in
             do {
                 try await ratingStore.save(stars, for: url)
-                Self.ratingUpdates.send((url, stars))
+                Self.ratingUpdates.send([(url, stars)])
             } catch {
                 self?.fileOperationError = L10n.text("无法保存评分。")
             }
@@ -537,7 +655,7 @@ final class ImageViewerViewModel: ObservableObject {
 
     private func filteredNeighbor(_ step: Int) -> URL? {
         guard let overview = folderOverview, !overview.urls.isEmpty else { return nil }
-        guard let index = overview.indices[currentURL] else { return overview.urls.first }
+        guard let index = overview.indices[currentURL] else { return step > 0 ? overview.urls.first : overview.urls.last }
         let count = overview.urls.count
         return count > 1 ? overview.urls[(index + step + count) % count] : nil
     }
@@ -546,6 +664,9 @@ final class ImageViewerViewModel: ObservableObject {
     var folderOverview: FolderImageNavigator.Overview? {
         guard currentURL.isFileURL, !isFolderEmpty else { return nil }
         let folder = currentURL.deletingLastPathComponent()
+        if overviewOrdering.key != .finder || !overviewSearch.isEmpty {
+            return navigator?.managed(in: folder, order: overviewOrdering, search: overviewSearch, ratings: ratings, preparedOrder: preparedOrder, matching: matchesRating)
+        }
         if hasActiveFilter { return navigator?.filtered(in: folder, matching: matchesRating) }
         return navigator?.overview(in: folder)
     }
@@ -558,13 +679,302 @@ final class ImageViewerViewModel: ObservableObject {
             && (FolderImageNavigator.isBrowsableMedia(currentURL) || unfilteredCount > 0)
     }
 
+    func selectThumbnail(_ url: URL, gesture: OverviewSelection.Gesture = .single) {
+        guard canShowFolderOverview, !isManagingOverviewFiles, let overview = folderOverview, overview.indices[url] != nil else { return }
+        overviewSelection.click(url, gesture: gesture, visible: overview.urls, current: currentURL)
+        if gesture == .single {
+            selectOverviewImage(url)
+            if !isImageLoading && currentURL != url { finishOverviewSelectionLoad() }
+        }
+    }
+
+    func setMarqueeSelection(_ selected: Set<URL>) {
+        guard canShowFolderOverview, !isManagingOverviewFiles else { return }
+        overviewSelection.replace(with: selected, visible: folderOverviewURLs)
+    }
+
+    func clearThumbnailSelection() {
+        setMarqueeSelection([])
+    }
+
+    func overviewActionURLs(at url: URL? = nil) -> [URL] {
+        let visible = folderOverviewURLs
+        if let url { return overviewSelection.dragURLs(from: url, visible: visible, current: currentURL) }
+        let selected = overviewSelection.selected(in: visible, current: currentURL)
+        return visible.filter { selected.contains($0) }
+    }
+
+    func rateOverviewFiles(_ stars: Int, at url: URL? = nil) {
+        let targets = overviewActionURLs(at: url)
+        guard ratingsEnabled, !isScreenshotEditing, !isManagingOverviewFiles, !targets.isEmpty, (0...5).contains(stars) else { return }
+        Task { [weak self, ratingStore] in
+            var updated: [URL] = []
+            do {
+                for target in targets {
+                    try await ratingStore.save(stars, for: target)
+                    updated.append(target)
+                }
+            } catch {
+                self?.fileOperationError = L10n.text("无法保存评分。")
+            }
+            if !updated.isEmpty { Self.ratingUpdates.send(updated.map { ($0, stars) }) }
+        }
+    }
+
+    func revealOverviewFiles(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        NSWorkspace.shared.activateFileViewerSelecting(urls)
+    }
+
+    func copyOverviewPaths(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        let board = NSPasteboard.general
+        board.clearContents()
+        board.setString(urls.map(\.path).joined(separator: "\n"), forType: .string)
+    }
+
+    func transferOverviewFiles(_ urls: [URL], move: Bool) {
+        guard !isManagingOverviewFiles, !urls.isEmpty, !isScreenshotEditing, !isImageLoading else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.prompt = move ? L10n.text("移动到…") : L10n.text("复制到…")
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        executeOverviewPlan(OverviewFileManagement.transfer(urls, to: folder), operation: move ? .move : .copy)
+    }
+
+    func renameOverviewFiles(_ urls: [URL]) {
+        guard !isManagingOverviewFiles, batchRenameRequest == nil, !urls.isEmpty,
+              !isScreenshotEditing, !isImageLoading else { return }
+        if urls.count > 1 {
+            guard visibleOverviewMode != nil else { return }
+            slideshow.pause()
+            batchRenameRequest = BatchRenameRequest(sessionID: sessionID, urls: urls)
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = L10n.text("重命名…")
+        alert.informativeText = L10n.text("输入新名称，保留原扩展名。")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
+        field.stringValue = urls.first?.deletingPathExtension().lastPathComponent ?? ""
+        alert.accessoryView = field
+        alert.addButton(withTitle: L10n.text("重命名"))
+        alert.addButton(withTitle: L10n.text("取消"))
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        do {
+            let plan = try OverviewFileManagement.rename(urls, base: field.stringValue)
+            executeOverviewPlan(OverviewFileManagement.changedEntries(plan), operation: .rename)
+        } catch { fileOperationError = L10n.text("文件名无效或目标已存在。") }
+    }
+
+    func confirmBatchRename(_ request: BatchRenameRequest, prefix: String) {
+        guard batchRenameRequest?.id == request.id, request.sessionID == sessionID,
+              !isScreenshotEditing, !isImageLoading, !isManagingOverviewFiles else { return }
+        batchRenameRequest = nil
+        do {
+            let plan = try OverviewFileManagement.rename(request.urls, base: prefix)
+            // Rebuild from the frozen selection and revalidate before any I/O,
+            // even if the preview was valid when confirmation was enabled.
+            executeOverviewPlan(OverviewFileManagement.changedEntries(plan), operation: .rename)
+        } catch { fileOperationError = L10n.text("文件名无效或目标已存在。") }
+    }
+
+    private func executeOverviewPlan(_ plan: [OverviewFileManagement.Entry], operation: OverviewFileManagement.Operation) {
+        guard !plan.isEmpty, !isManagingOverviewFiles, !isImageLoading else { return }
+        isManagingOverviewFiles = true
+        slideshow.pause()
+        let session = sessionID
+        let targets = plan.map(\.source)
+        Task { [weak self, ratingStore] in
+            // Read before moving or copying; same-volume moves retain the key,
+            // cross-volume moves and copies receive a new file identity.
+            var stars: [URL: Int] = [:]
+            do { stars = try await ratingStore.read(targets) }
+            catch {
+                self?.isManagingOverviewFiles = false
+                self?.fileOperationError = L10n.text("无法读取评分。")
+                return
+            }
+            let result = await Task.detached(priority: .userInitiated) {
+                OverviewFileManagement.execute(plan, operation: operation)
+            }.value
+            var ratingFailure = false
+            for entry in result.completed where (stars[entry.source] ?? 0) > 0 {
+                do { try await ratingStore.save(stars[entry.source] ?? 0, for: entry.destination) }
+                catch { ratingFailure = true }
+            }
+            guard let self else { return }
+            self.isManagingOverviewFiles = false
+            if self.sessionID == session {
+                switch operation {
+                case .copy: self.refreshRatings()
+                case .move: self.removeMovedOverviewFiles(Set(result.completed.map(\.source)))
+                case .rename: self.reconcileOverviewRenames(result.completed)
+                }
+            }
+            if let problem = result.validationError {
+                self.fileOperationError = problem == .invalidSource
+                    ? L10n.text("源文件已不存在或不可用。") : L10n.text("文件名无效或目标已存在。")
+            } else if result.failure != nil || ratingFailure {
+                self.fileOperationError = L10n.text("部分文件操作或评分同步失败，已完成 %1$@/%2$@ 项。",
+                    String(result.completed.count), String(plan.count))
+            }
+        }
+    }
+
+    private func reconcileOverviewRenames(_ entries: [OverviewFileManagement.Entry]) {
+        guard let navigator, !entries.isEmpty else { return }
+        let map = Dictionary(uniqueKeysWithValues: entries.map { ($0.source, $0.destination) })
+        let original = currentURL
+        let order = navigator.images.map { map[$0] ?? $0 }
+        overviewSelection.remap(map)
+        var updated = ratings
+        for entry in entries {
+            if let value = updated.removeValue(forKey: entry.source) { updated[entry.destination] = value }
+        }
+        let next = map[original] ?? original
+        self.navigator = FolderImageNavigator(currentImageURL: next, snapshot: order, fileManager: fileManager)
+        ratings = updated
+        if next != original {
+            prefetchCache.clear()
+            if loadingMode == .immediate { _ = load(imageURL: next) }
+            else {
+                requestMedia(next) { model, loaded in
+                    _ = model.applyLoad(imageURL: next, loaded: loaded)
+                    model.reconcileOverviewSelection()
+                }
+            }
+        }
+        refreshRatings()
+    }
+
+    func trashOverviewFiles(_ urls: [URL]) {
+        guard !isManagingOverviewFiles, !urls.isEmpty, !isScreenshotEditing, !isImageLoading else { return }
+        let alert = NSAlert()
+        alert.messageText = L10n.text("移到废纸篓")
+        alert.informativeText = L10n.text("将所选 %1$@ 个文件移到废纸篓？", String(urls.count))
+        alert.addButton(withTitle: L10n.text("移到废纸篓"))
+        alert.addButton(withTitle: L10n.text("取消"))
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        trashConfirmedOverviewFiles(urls)
+    }
+
+    func trashConfirmedOverviewFiles(_ urls: [URL]) {
+        guard !isManagingOverviewFiles, !urls.isEmpty, !isScreenshotEditing, !isImageLoading,
+              let order = navigator?.images, Set(urls).isSubset(of: Set(order)) else { return }
+        isManagingOverviewFiles = true
+        slideshow.pause()
+        let session = sessionID
+        Task { [weak self, imageTrash] in
+            let result = await Task.detached(priority: .userInitiated) {
+                TrashBatch.perform(urls, using: imageTrash)
+            }.value
+            guard let self else { return }
+            self.isManagingOverviewFiles = false
+            guard self.sessionID == session else { return }
+            if !result.items.isEmpty {
+                self.deletions.append(TrashBatch(items: result.items, order: order))
+                self.deletionNoticeID = UUID()
+            }
+            self.removeMovedOverviewFiles(result.removed)
+            if result.removed.count != urls.count {
+                self.fileOperationError = L10n.text("部分文件操作或评分同步失败，已完成 %1$@/%2$@ 项。",
+                    String(result.removed.count), String(urls.count))
+            }
+        }
+    }
+
+    func selectAllThumbnails() {
+        guard canShowFolderOverview, !readingRatings, !isManagingOverviewFiles else { return }
+        overviewSelection.selectAll(folderOverviewURLs, current: currentURL)
+    }
+
+    func reconcileOverviewSelection() {
+        let visible = folderOverviewURLs
+        var selection = overviewSelection
+        selection.prune(visible)
+        if selection != overviewSelection { overviewSelection = selection }
+    }
+
+    func finishOverviewSelectionLoad() {
+        if overviewSelection.explicit == nil && overviewSelection.lead != currentURL {
+            overviewSelection.followCurrent(currentURL)
+        }
+    }
+
+    func dragThumbnails(from url: URL, view: NSView, event: NSEvent) {
+        guard canShowFolderOverview, !readingRatings, !isManagingOverviewFiles else { return }
+        let visible = folderOverviewURLs
+        let urls = overviewSelection.dragURLs(from: url, visible: visible, current: currentURL)
+        guard !urls.isEmpty else { return }
+        let session = sessionID
+        if !overviewSelection.selected(in: visible, current: currentURL).contains(url) {
+            selectThumbnail(url)
+        }
+        if !overviewFileDrag.begin(from: view, event: event, urls: urls, completion: { [weak self] operation in
+            guard operation == .move else { return }
+            self?.refreshAfterOverviewMove(urls, session: session)
+        }) {
+            fileOperationError = L10n.text("无法拖拽所选文件。")
+        }
+    }
+
+    private func refreshAfterOverviewMove(_ urls: [URL], session: UUID) {
+        // Finder may finish the file operation after the drag ends. Recheck the
+        // actual original paths instead of assuming every selected item moved.
+        Task { [weak self] in
+            for delay in [100, 500, 1500, 5000, 15000, 30000] {
+                try? await Task.sleep(for: .milliseconds(delay))
+                guard let self, self.sessionID == session,
+                      self.currentURL.deletingLastPathComponent() == urls.first?.deletingLastPathComponent() else { return }
+                let removed = await Task.detached {
+                    Set(urls.filter { !FileManager.default.fileExists(atPath: $0.path) })
+                }.value
+                guard self.sessionID == session,
+                      self.currentURL.deletingLastPathComponent() == urls.first?.deletingLastPathComponent() else { return }
+                self.removeMovedOverviewFiles(removed)
+                if removed.count == urls.count { return }
+            }
+        }
+    }
+
+    func removeMovedOverviewFiles(_ removed: Set<URL>) {
+        guard let navigator, !removed.isEmpty,
+              navigator.images.contains(where: { removed.contains($0) }) else { return }
+        let original = currentURL
+        let order = navigator.images.filter { !removed.contains($0) || $0 == original }
+        if let requested, removed.contains(requested.url) { cancelPendingSelection() }
+        if removed.contains(original) {
+            // Recovery is already choosing another image; don't restart it on
+            // a delayed Finder completion check.
+            guard navigator.images.contains(original) else { return }
+            let visible = (usesManagedNavigation ? folderOverviewURLs : order).filter { !removed.contains($0) || $0 == original }
+            navigator.removeFromSnapshot(removed)
+            reconcileOverviewSelection()
+            cancelPendingSelection()
+            navigationRevision += 1
+            finderOrderTask?.cancel()
+            pendingNavigationDirections.removeAll()
+            prefetchCache.clear()
+            slideshow.pause()
+            stopVideo()
+            continueAfterDeletion(originalURL: original, order: order, visible: visible)
+        } else {
+            self.navigator = FolderImageNavigator(currentImageURL: original, snapshot: order, fileManager: fileManager)
+            reconcileOverviewSelection()
+        }
+    }
+
     /// Selecting a file in the overview retains the navigation snapshot and session.
     /// Repeated selections use the standard request revision to discard stale decodes.
     func selectOverviewImage(_ url: URL) {
         guard canShowFolderOverview, let navigator,
               FolderImageNavigator.isBrowsableMedia(url),
               url.deletingLastPathComponent() == currentURL.deletingLastPathComponent(),
-              matchesRating(url), let index = navigator.index(of: url) else { return }
+              folderOverview?.indices[url] != nil, let index = navigator.index(of: url) else { return }
         slideshow.stop()
         pendingNavigationDirections.removeAll()
         // A second click on a thumbnail must not cancel and restart its pending decode.
@@ -697,6 +1107,8 @@ final class ImageViewerViewModel: ObservableObject {
     }
 
     private func beginNewSession() {
+        resetOverviewManagement()
+        overviewSelection = OverviewSelection()
         toast = nil
         isScreenshotEditing = false
         deletions.removeAll()
@@ -783,7 +1195,7 @@ final class ImageViewerViewModel: ObservableObject {
             if !advanceSlideshow(forward: direction == .next, wrapping: true) { slideshow.stop() }
             return
         }
-        if hasActiveFilter {
+        if usesManagedNavigation {
             if let url = filteredNeighbor(direction == .next ? 1 : -1) { selectOverviewImage(url) }
             return
         }
@@ -816,14 +1228,15 @@ final class ImageViewerViewModel: ObservableObject {
         if loadingMode == .background {
             return requestNavigation(direction: forward ? .next : .previous, wrapping: wrapping, skipsInvalid: true)
         }
-        guard isNavigationOrderReady, !isScreenshotEditing, let navigator else { return false }
-        let images = navigator.images
-        guard let index = images.firstIndex(of: currentURL) else { return false }
+        guard isNavigationOrderReady, !isScreenshotEditing, !isManagingOverviewFiles, let navigator else { return false }
+        let images = usesManagedNavigation ? folderOverviewURLs : navigator.images
+        let index = images.firstIndex(of: currentURL) ?? (forward ? -1 : images.count)
+        guard !images.isEmpty else { return false }
         let candidates: [URL]
         if forward {
-            candidates = Array(images.dropFirst(index + 1)) + (wrapping ? Array(images.prefix(index)) : [])
+            candidates = Array(images.dropFirst(index + 1)) + (wrapping ? Array(images.prefix(max(0, index))) : [])
         } else {
-            candidates = Array(images.prefix(index).reversed()) + (wrapping ? Array(images.dropFirst(index + 1).reversed()) : [])
+            candidates = Array(images.prefix(max(0, index)).reversed()) + (wrapping ? Array(images.dropFirst(index + 1).reversed()) : [])
         }
         for candidate in candidates where matchesRating(candidate) && !FolderImageNavigator.isSupportedVideo(candidate) {
             if load(imageURL: candidate, preservesCurrentImageOnFailure: true, direction: forward ? 1 : -1) {
@@ -876,7 +1289,11 @@ final class ImageViewerViewModel: ObservableObject {
         }
         isFolderEmpty = false
         let changedFolder = currentURL.deletingLastPathComponent() != standardizedURL.deletingLastPathComponent()
-        if changedFolder && ratingsEnabled { resetRatings() }
+        if changedFolder {
+            resetOverviewManagement()
+            overviewSelection = OverviewSelection()
+            if ratingsEnabled { resetRatings() }
+        }
         currentURL = standardizedURL
         if ratingsEnabled && (changedFolder || ratings[currentURL] == nil) && !readingRatings { refreshRatings() }
         if let photo {
@@ -971,11 +1388,18 @@ final class ImageViewerViewModel: ObservableObject {
 
     @discardableResult
     private func requestNavigation(direction: NavigationDirection, wrapping: Bool, skipsInvalid: Bool) -> Bool {
-        guard isNavigationOrderReady, !isScreenshotEditing, let navigator else { return false }
-        let images = navigator.images
-        guard images.count > 1,
-              let index = navigator.index(of: requested?.url ?? currentURL, hint: requested?.index) else { return false }
-        let remaining = wrapping ? images.count : (direction == .next ? images.count - index - 1 : index)
+        guard isNavigationOrderReady, !isScreenshotEditing, !isManagingOverviewFiles, let navigator else { return false }
+        let images = usesManagedNavigation ? folderOverviewURLs : navigator.images
+        guard !images.isEmpty else { return false }
+        let current = requested?.url ?? currentURL
+        let position = usesManagedNavigation ? images.firstIndex(of: current) :
+            navigator.index(of: current, hint: requested?.index)
+        // If the current preview is excluded by search/filter, the next key
+        // starts at the nearest end of the visible result without reordering Finder.
+        if !usesManagedNavigation && position == nil { return false }
+        let index = position ?? (direction == .next ? images.count - 1 : 0)
+        guard position == nil || images.count > 1 else { return false }
+        let remaining = position == nil || wrapping ? images.count : (direction == .next ? images.count - index - 1 : index)
         return loadNavigationCandidate(in: images, from: index, remaining: remaining,
                                        direction: direction, skipsInvalid: skipsInvalid)
     }
@@ -988,7 +1412,7 @@ final class ImageViewerViewModel: ObservableObject {
         for left in (0..<remaining).reversed() {
             index = (index + step + images.count) % images.count
             let candidate = images[index]
-            if !matchesRating(candidate) || (hasActiveFilter && candidate == currentURL && requested == nil) { continue }
+            if !matchesRating(candidate) || (usesManagedNavigation && candidate == currentURL && requested == nil) { continue }
             if skipsInvalid && (candidate == currentURL || FolderImageNavigator.isSupportedVideo(candidate)) { continue }
             stopVideo()
             requestMedia(candidate, index: index) { [index] model, loaded in

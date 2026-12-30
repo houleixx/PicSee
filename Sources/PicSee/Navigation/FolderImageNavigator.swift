@@ -4,7 +4,7 @@ final class FolderImageNavigator {
     static let supportedExtensions = Set(ImageFormatCatalog.formats.flatMap(\.suffixes))
 
     private(set) var images: [URL] {
-        didSet { cachedOverview = nil; filteredOverview = nil }
+        didSet { cachedOverview = nil; filteredOverview = nil; managedOverview = nil }
     }
 
     struct Overview {
@@ -16,7 +16,24 @@ final class FolderImageNavigator {
     private var cachedOverview: Overview?
     private var filteredOverview: Overview?
 
-    func invalidateRatings() { filteredOverview = nil }
+    private var managedOverview: (folder: URL, order: OverviewOrdering, search: String, result: Overview)?
+
+    func invalidateRatings() { filteredOverview = nil; managedOverview = nil }
+
+    func managed(in folder: URL, order: OverviewOrdering, search: String, ratings: [URL: Int],
+                 preparedOrder: [URL]?, matching: (URL) -> Bool) -> Overview {
+        if let cached = managedOverview, cached.folder == folder, cached.order == order, cached.search == search {
+            return cached.result
+        }
+        let snapshot = overview(in: folder)
+        let source = preparedOrder?.filter { snapshot.indices[$0] != nil } ?? snapshot.urls
+        let visible = source.filter { matching($0) && OverviewOrdering.matches($0, search: search) }
+        let sorted = order.needsBackgroundSort(count: images.count) ? visible : order.sorted(visible, ratings: ratings)
+        let result = Overview(folder: folder, urls: sorted,
+                              indices: Dictionary(uniqueKeysWithValues: sorted.enumerated().map { ($0.element, $0.offset) }))
+        managedOverview = (folder, order, search, result)
+        return result
+    }
 
     func filtered(in folder: URL, matching matches: (URL) -> Bool) -> Overview {
         if let filteredOverview, filteredOverview.folder == folder { return filteredOverview }
@@ -180,6 +197,17 @@ final class FolderImageNavigator {
         } else if currentIndex >= images.count {
             currentIndex = images.count - 1
         }
+    }
+
+    /// Prune an entire batch in one pass, rather than shifting the array once
+    /// for every item moved out of a large folder.
+    func removeFromSnapshot(_ urls: Set<URL>) {
+        guard !urls.isEmpty, !images.isEmpty else { return }
+        let preceding = images.prefix(currentIndex).filter { urls.contains($0) }.count
+        let remaining = images.filter { !urls.contains($0) }
+        guard remaining.count != images.count else { return }
+        images = remaining
+        currentIndex = images.isEmpty ? 0 : min(currentIndex - preceding, images.count - 1)
     }
 
     private static func normalizedPreferredOrder(_ order: [URL]?, in folderURL: URL) -> [URL] {

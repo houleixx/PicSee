@@ -32,8 +32,11 @@ struct ScreenshotShortcutTests {
                 windowNumber: window.windowNumber, context: nil, characters: "",
                 charactersIgnoringModifiers: "", isARepeat: false, keyCode: keyCode))
             canvas.keyDown(with: event)
-            let deadline = Date().addingTimeInterval(1)
-            while abs(model.zoomScale - expectedZoom) > 0.0001 && Date() < deadline {
+            // SwiftUI can update the model and canvas on different main-loop turns.
+            // Parallel AppKit suites can keep that loop busy for several seconds.
+            let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+            while ContinuousClock.now < deadline &&
+                    (abs(model.zoomScale - expectedZoom) >= 0.0001 || abs(canvas.zoomScale - expectedZoom) >= 0.0001) {
                 try await Task.sleep(for: .milliseconds(10))
             }
             #expect(abs(model.zoomScale - expectedZoom) < 0.0001)

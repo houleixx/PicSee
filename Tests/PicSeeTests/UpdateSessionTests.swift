@@ -93,6 +93,70 @@ final class UpdateSessionTests: XCTestCase {
         XCTAssertEqual(window.frame.width, state.frame.width - 215, accuracy: 1)
     }
 
+    func testToolbarSlidesBelowViewportWithoutFadingOrMovingLayout() throws {
+        func pixels(visible: Bool, reduced: Bool) throws -> NSBitmapImageRep {
+            let view = Color.white.frame(width: 100, height: 40)
+                .modifier(ViewerToolbarVisibility(mode: .autoHide, isVisible: visible, bottomInset: 12, reduceMotion: reduced))
+                .padding(.bottom, 12)
+                .frame(width: 100, height: 120, alignment: .top)
+            return NSBitmapImageRep(cgImage: try XCTUnwrap(ImageRenderer(content: view).cgImage))
+        }
+        let shown = try pixels(visible: true, reduced: false)
+        let hidden = try pixels(visible: false, reduced: false)
+        let reduced = try pixels(visible: false, reduced: true)
+        XCTAssertEqual(shown.colorAt(x: 50, y: 20)?.alphaComponent, 1)
+        // Inspect beyond the viewer clip to distinguish a slide from a fade.
+        for y in 0..<52 {
+            XCTAssertEqual(hidden.colorAt(x: 50, y: y)?.alphaComponent, 0)
+        }
+        XCTAssertEqual(hidden.colorAt(x: 50, y: 80)?.alphaComponent, 1)
+        XCTAssertEqual(reduced.colorAt(x: 50, y: 20)?.alphaComponent, 0)
+        XCTAssertEqual(reduced.colorAt(x: 50, y: 80)?.alphaComponent, 0)
+    }
+
+    func testToolbarExitBufferDoesNotExpandRevealZone() {
+        for (fullScreen, depth) in [(false, CGFloat(80)), (true, CGFloat(120))] {
+            func visible(_ distance: CGFloat, revealed: Bool) -> Bool {
+                ToolbarMode.autoHide.isVisible(isFullScreen: fullScreen, pointerY: 600 - distance,
+                                               viewerHeight: 600, alreadyRevealed: revealed)
+            }
+            XCTAssertTrue(visible(depth, revealed: false))
+            XCTAssertFalse(visible(depth + 1, revealed: false))
+            XCTAssertTrue(visible(depth + 10, revealed: true))
+            XCTAssertFalse(visible(depth + 11, revealed: true))
+            XCTAssertFalse(visible(-1, revealed: true))
+        }
+    }
+
+    func testToolbarDwellCancelsOnExitAndReversesWithoutWaiting() async throws {
+        let hover = ViewerHover()
+        let size = CGSize(width: 600, height: 480)
+        hover.resize(size, fullScreen: false)
+        hover.update(CGPoint(x: 20, y: 400))
+        XCTAssertTrue(hover.edges.previous)
+        XCTAssertFalse(hover.toolbarRevealed)
+        hover.update(nil)
+        try await Task.sleep(for: ViewerHover.dwell + .milliseconds(100))
+        XCTAssertFalse(hover.toolbarRevealed)
+
+        hover.update(CGPoint(x: 300, y: 410))
+        XCTAssertEqual(ViewerHover.dwell, .milliseconds(100))
+        try await Task.sleep(for: ViewerHover.dwell + .milliseconds(100))
+        XCTAssertTrue(hover.toolbarRevealed)
+        hover.update(CGPoint(x: 590, y: 395))
+        XCTAssertTrue(hover.edges.next)
+        XCTAssertTrue(hover.toolbarRevealed)
+        hover.update(CGPoint(x: 300, y: 380))
+        XCTAssertFalse(hover.toolbarRevealed)
+        hover.update(CGPoint(x: 300, y: 410))
+        XCTAssertTrue(hover.toolbarRevealed)
+        hover.reset()
+        XCTAssertFalse(hover.toolbarRevealed)
+        hover.update(CGPoint(x: 300, y: 410))
+        XCTAssertFalse(hover.toolbarRevealed)
+        hover.reset()
+    }
+
     func testAutoHiddenToolbarReservesItsFullSizeForUpdateCard() {
         _ = NSApplication.shared
         let size = CGSize(width: 320, height: 40)
@@ -100,13 +164,13 @@ final class UpdateSessionTests: XCTestCase {
             let visible = mode.isVisible(isFullScreen: false, pointerY: pointerY, viewerHeight: 220)
             return NSHostingView(rootView: ZStack {
                 Color.clear.frame(width: size.width, height: size.height)
-                    .modifier(ViewerToolbarVisibility(mode: mode, isVisible: visible))
+                    .modifier(ViewerToolbarVisibility(mode: mode, isVisible: visible, bottomInset: 12, reduceMotion: false))
             }).fittingSize
         }
 
-        XCTAssertEqual(measuredSize(.autoHide, pointerY: 155), size)
-        XCTAssertEqual(measuredSize(.autoHide, pointerY: 156), size)
-        XCTAssertEqual(measuredSize(.hidden, pointerY: 156), .zero)
+        XCTAssertEqual(measuredSize(.autoHide, pointerY: 139), size)
+        XCTAssertEqual(measuredSize(.autoHide, pointerY: 140), size)
+        XCTAssertEqual(measuredSize(.hidden, pointerY: 140), .zero)
     }
 
     func testFailedUpdateCardStaysAboveOverlappingToolbar() async throws {

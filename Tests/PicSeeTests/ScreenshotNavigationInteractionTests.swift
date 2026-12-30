@@ -5,6 +5,39 @@ import XCTest
 
 @MainActor
 final class ScreenshotNavigationInteractionTests: XCTestCase {
+    func testRatingToggleKeepsThumbnailMounted() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let prefs = ViewerPreferences(defaults: defaults)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Fixtures/ocr-test.png")
+        let model = ImageViewerViewModel(loadingMode: .immediate, imageURL: fixture,
+            ratingStore: PhotoRatings(directory: directory), defaults: defaults)
+        defer { model.closeViewer() }
+        var appearances = 0
+        var disappearances = 0
+        let probe = Color.clear
+            .onAppear { appearances += 1 }
+            .onDisappear { disappearances += 1 }
+            .modifier(ThumbnailRating(model: model, url: fixture))
+            .id(fixture)
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 100, height: 100),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = NSHostingView(rootView: probe)
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        for enabled in [false, true, false, true, false] {
+            prefs.set(\.ratingsEnabled, to: enabled)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+            XCTAssertEqual(model.ratingsEnabled, enabled)
+        }
+        XCTAssertEqual(appearances, 1)
+        XCTAssertEqual(disappearances, 0)
+    }
+
     func testPhotoRatingRemainsClickableWithHiddenToolbarAndEitherClosePosition() throws {
         let prefs = ViewerPreferences.shared
         let saved = prefs.snapshot

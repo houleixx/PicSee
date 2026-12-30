@@ -57,6 +57,9 @@ enum KeyboardNavigation {
             return isRepeat ? .none : .screenshot
         }
         if commandModifiers == .command {
+            if (charactersIgnoringModifiers?.lowercased() ?? (keyCode == 13 ? "w" : "")) == "w" {
+                return isRepeat ? .none : .quit
+            }
             if !videoActive, (charactersIgnoringModifiers?.lowercased() ?? (keyCode == 14 ? "e" : "")) == "e" {
                 return isRepeat ? .none : .annotate
             }

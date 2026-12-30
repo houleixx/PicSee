@@ -3,6 +3,20 @@ import XCTest
 @testable import PicSee
 
 final class KeyboardNavigationTests: XCTestCase {
+    func testCommandWClosesViewerWithoutRepeating() {
+        XCTAssertEqual(KeyboardNavigation.action(for: 13, modifiers: .command), .quit)
+        XCTAssertEqual(KeyboardNavigation.action(for: 13, modifiers: .command, charactersIgnoringModifiers: "w",
+                                                 slideshowActive: true, isFullScreen: true), .quit)
+        XCTAssertEqual(KeyboardNavigation.action(for: 6, modifiers: [.command, .capsLock],
+                                                 charactersIgnoringModifiers: "W", videoActive: true), .quit)
+        XCTAssertEqual(KeyboardNavigation.action(for: 13, modifiers: .command, charactersIgnoringModifiers: "z"), .none)
+        XCTAssertEqual(KeyboardNavigation.action(for: 13, modifiers: .command, isRepeat: true), .none)
+        XCTAssertEqual(KeyboardNavigation.action(for: 13), .none)
+        for extra: NSEvent.ModifierFlags in [.control, .option, .shift] {
+            XCTAssertEqual(KeyboardNavigation.action(for: 13, modifiers: [.command, extra]), .none)
+        }
+    }
+
     func testVideoUsesSpaceForPlaybackAndPreservesNavigationAndEscape() {
         XCTAssertEqual(KeyboardNavigation.action(for: 49), .quit)
         XCTAssertEqual(KeyboardNavigation.action(for: 49, videoActive: true), .toggleVideoPause)

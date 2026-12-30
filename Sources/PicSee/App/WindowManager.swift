@@ -23,6 +23,27 @@ final class ViewerWindow: NSWindow {
         annotationCanvas?.endSpacePan()
         super.resignKey()
     }
+
+    var awaitingPresentation = false
+    // Closing or resizing a temporary copy must never redefine the shared fixed frame.
+    var hasTemporaryFixedPosition = false
+
+    static func visibleFrames(excluding current: ViewerWindow? = nil) -> [NSRect] {
+        NSApp.orderedWindows.compactMap { window in
+            guard let viewer = window as? ViewerWindow, viewer !== current,
+                  viewer.isVisible, viewer.isOnActiveSpace, !viewer.isMiniaturized,
+                  !viewer.isTemporaryDesktopFullScreenActive, !viewer.isNativeFullScreenTransitionActive,
+                  !viewer.styleMask.contains(.fullScreen) else { return nil }
+            return viewer.frame
+        }
+    }
+
+    // Other files in a batch may have finished loading and changed size since opening.
+    func updatedCascadeFrames(_ frames: [NSRect]) -> [NSRect] {
+        guard !frames.isEmpty else { return frames }
+        return frames + Self.visibleFrames(excluding: self)
+    }
+
     var automaticImageResizeTarget: NSRect?
     private struct NativeFullScreenSnapshot {
         let styleMask: NSWindow.StyleMask
@@ -225,7 +246,7 @@ final class WindowManager {
     private let finderOrderProvider: (any FinderFolderOrderProviding)?
     private let deletionConfirmation = ImageDeletionConfirmation()
     private var automaticSizingPausedByUser = false
-    private var hasPresentedInitialImage = false
+    private var hasPresentedInitialMedia = false
     private var automaticResizeRevision = 0
     private var isApplyingAutomaticFrame = false
     private var authorizationRestoreRevision = 0
@@ -289,7 +310,7 @@ final class WindowManager {
         let screen = screenGeometry(for: window)?.visibleFrame
         if visible {
             frameBeforeVideo = nil
-        } else if normal {
+        } else if normal && !window.hasTemporaryFixedPosition {
             sidebarPreference.save(currentFrame)
         }
         // Keep SwiftUI's sidebar layout in sync with the immediate AppKit resize.
@@ -374,6 +395,9 @@ final class WindowManager {
         let restoreURL = state.url.standardizedFileURL
         updateViewerRestoreURL = restoreURL
         initialImageObserver = nil
+        if let viewer = window as? ViewerWindow, WindowFramePreference.isFixedEnabled() {
+            viewer.hasTemporaryFixedPosition = !state.frame.isApproximatelyEqual(to: viewer.frame)
+        }
         window.setFrame(state.frame, display: true)
         let restore: @MainActor @Sendable () -> Void = { [weak self, weak window, weak model] in
             guard let self, let window, let model, self.currentWindow === window,
@@ -457,16 +481,17 @@ final class WindowManager {
         }
     }
 
-    func openViewer(for url: URL, presentsWindow: Bool = true) {
-        openViewer(url: url, initialImage: nil, presentsWindow: presentsWindow)
+    func openViewer(for url: URL, presentsWindow: Bool = true, cascadingAfter frames: [NSRect] = []) {
+        openViewer(url: url, initialImage: nil, presentsWindow: presentsWindow, cascadingAfter: frames)
     }
 
-    func openViewer(from clipboard: ClipboardImage) {
-        openViewer(url: clipboard.url, initialImage: clipboard.photo, presentsWindow: true)
+    func openViewer(from clipboard: ClipboardImage, cascadingAfter frames: [NSRect] = []) {
+        openViewer(url: clipboard.url, initialImage: clipboard.photo, presentsWindow: true, cascadingAfter: frames)
     }
 
     private func openViewer(url: URL, initialImage: LoadedImage?, presentsWindow: Bool,
-                            restoring layout: UpdateSession.Viewer.OverviewLayout? = nil) {
+                            restoring layout: UpdateSession.Viewer.OverviewLayout? = nil,
+                            cascadingAfter frames: [NSRect] = []) {
         guard currentWindow == nil else { return }
 
         let viewModel = ImageViewerViewModel(
@@ -493,7 +518,7 @@ final class WindowManager {
             contentFrame: initialContentFrame,
             styleMask: styleMask
         )
-        let initialWindowFrame: NSRect
+        let preferredFrame: NSRect
         // Restore each window independently without changing the next normal open.
         let prefersSidebar = layout.map { $0 != .window } ?? sidebarPreference.prefersSidebar
         viewModel.overviewMode = prefersSidebar ? .sidebar : .window
@@ -501,11 +526,19 @@ final class WindowManager {
             (sidebarPreference.isSidebarVisible && url.isFileURL && FolderImageNavigator.isBrowsableMedia(url))
         if prefersSidebar, expanded,
            let screen = screenGeometry(for: nil)?.visibleFrame {
-            initialWindowFrame = sidebarFrame(on: screen)
+            preferredFrame = sidebarFrame(on: screen)
             viewModel.isOverviewSidebarVisible = true
         } else {
-            initialWindowFrame = ordinaryFrame
+            preferredFrame = ordinaryFrame
         }
+        let fixed = WindowFramePreference.isFixedEnabled()
+        // The sidebar can restore its own frame on a different display.
+        let cascadeScreen = screenGeometryOverride?.visibleFrame ?? NSScreen.screens.first {
+            $0.visibleFrame.contains(NSPoint(x: preferredFrame.midX, y: preferredFrame.midY))
+        }?.visibleFrame ?? NSScreen.main?.visibleFrame
+        let initialWindowFrame = cascadeScreen.map {
+            WindowPlacement.cascaded(preferredFrame, after: frames, in: $0, fixed: fixed)
+        } ?? preferredFrame
         let fixedRestoreFrame = temporaryDesktopFullScreenRestoreFrame(fitting: initialWindowFrame)
         let initialContentRect = NSWindow.contentRect(forFrameRect: initialWindowFrame, styleMask: styleMask)
         let window = ViewerWindow(
@@ -535,6 +568,7 @@ final class WindowManager {
                 if fixed { self.frameBeforeVideo = nil }
                 self.applyFixedWindowState(fixed, to: window)
                 if !fixed {
+                    window.hasTemporaryFixedPosition = false
                     self.automaticSizingPausedByUser = false
                     self.resizeWindowToCurrentMedia(window)
                 }
@@ -564,7 +598,7 @@ final class WindowManager {
             canvas.resizeWindowForRotation(to: rotation)
         }
         automaticSizingPausedByUser = false
-        hasPresentedInitialImage = false
+        hasPresentedInitialMedia = false
         sheetObserver = NotificationCenter.default.publisher(for: NSWindow.didEndSheetNotification, object: window)
             .sink { [weak self] _ in self?.resumePendingOpen() }
         appearanceObserver = ViewerPreferences.shared.$snapshot.map(\.theme).removeDuplicates()
@@ -588,8 +622,9 @@ final class WindowManager {
             suitableFrame: suitableWindowFrame,
             fixedRestoreFrame: fixedRestoreFrame
         )
-        window.onWillEnterTemporaryDesktopFullScreen = { frame in
-            if WindowFramePreference.isFixedEnabled() {
+        window.hasTemporaryFixedPosition = fixed && initialWindowFrame != preferredFrame
+        window.onWillEnterTemporaryDesktopFullScreen = { [weak window] frame in
+            if WindowFramePreference.isFixedEnabled(), window?.hasTemporaryFixedPosition == false {
                 WindowFramePreference.saveTemporaryDesktopFullScreenRestoreFrame(frame)
             }
         }
@@ -635,24 +670,29 @@ final class WindowManager {
             .sink { [weak self, weak window] _ in
                 guard let self, let window, self.currentWindow === window,
                       self.currentViewModel?.video != nil else { return }
-                self.resizeWindowToCurrentMedia(window)
+                let opening = !self.hasPresentedInitialMedia && window.frame == initialWindowFrame
+                self.hasPresentedInitialMedia = true
+                self.resizeWindowToCurrentMedia(window, cascadingAfter: opening ? window.updatedCascadeFrames(frames) : [])
             }
         automaticImageObserver = viewModel.$image.compactMap { $0 }
             .sink { [weak self, weak window, weak viewModel] image in
-                let shouldAnimate = self?.hasPresentedInitialImage == true
-                self?.hasPresentedInitialImage = true
+                let shouldAnimate = self?.hasPresentedInitialMedia == true
+                self?.hasPresentedInitialMedia = true
                 // The queued restore can finish before the background image's resize runs.
                 if let restoreURL = self?.updateViewerRestoreURL, viewModel?.currentURL == restoreURL { return }
                 DispatchQueue.main.async { [weak self, weak window] in
                     guard let self, let window, self.currentWindow === window else { return }
                     if self.currentViewModel?.image === image {
-                        self.resizeWindowToCurrentMedia(window, animate: shouldAnimate)
+                        let opening = !shouldAnimate && window.frame == initialWindowFrame
+                        self.resizeWindowToCurrentMedia(window, animate: shouldAnimate,
+                                                        cascadingAfter: opening ? window.updatedCascadeFrames(frames) : [])
                     }
                     if deferInitialPresentation && !window.isVisible {
                         if presentsWindow { self.bringViewerToFront(window) }
                     }
                 }
             }
+        window.awaitingPresentation = deferInitialPresentation && presentsWindow
         if deferInitialPresentation {
             initialImageFailureObserver = viewModel.$image.dropFirst()
                 .filter { $0 == nil }.first()
@@ -687,7 +727,10 @@ final class WindowManager {
                               !WindowFramePreference.isFixedEnabled(),
                               !window.styleMask.contains(.fullScreen) else { return }
                         let frame = self.initialWindowContentFrame(for: image, styleMask: window.styleMask)
-                        let sized = self.initialWindowFrame(contentFrame: frame, styleMask: window.styleMask)
+                        let preferred = self.initialWindowFrame(contentFrame: frame, styleMask: window.styleMask)
+                        let sized = cascadeScreen.map {
+                            WindowPlacement.cascaded(preferred, after: window.updatedCascadeFrames(frames), in: $0)
+                        } ?? preferred
                         window.setFrame(sized, display: true)
                         window.fallbackFrameForTemporaryDesktopFullScreen = sized
                     }
@@ -780,7 +823,7 @@ final class WindowManager {
                 self?.pendingOpenURL = nil
                 self?.isConfirmingReplacement = false
                 self?.automaticSizingPausedByUser = false
-                self?.hasPresentedInitialImage = false
+                self?.hasPresentedInitialMedia = false
                 self?.automaticResizeRevision += 1
                 self?.isApplyingAutomaticFrame = false
                 self?.finishUpdateRestore()
@@ -827,7 +870,8 @@ final class WindowManager {
         return (screen.visibleFrame, screen.backingScaleFactor)
     }
 
-    private func resizeWindowToCurrentMedia(_ window: NSWindow, animate: Bool = true) {
+    private func resizeWindowToCurrentMedia(_ window: NSWindow, animate: Bool = true,
+                                            cascadingAfter frames: [NSRect] = []) {
         guard currentViewModel?.isOverviewSidebarVisible != true,
               !WindowFramePreference.isFixedEnabled(), !automaticSizingPausedByUser,
               updateViewerRestoreURL == nil,
@@ -874,11 +918,13 @@ final class WindowManager {
         let centered = NSRect(x: window.frame.midX - targetSize.width / 2,
                               y: window.frame.midY - targetSize.height / 2,
                               width: targetSize.width, height: targetSize.height)
-        applyAutomaticFrame(centered, to: window, in: screen.visibleFrame, animate: animate)
+        applyAutomaticFrame(centered, to: window, in: screen.visibleFrame, animate: animate, cascadingAfter: frames)
     }
 
-    private func applyAutomaticFrame(_ frame: NSRect, to window: NSWindow, in visibleFrame: NSRect, animate: Bool) {
-        let target = WindowResizeGeometry.clamped(frame, to: visibleFrame, minimumSize: WindowPlacement.minimumWindowSize)
+    private func applyAutomaticFrame(_ frame: NSRect, to window: NSWindow, in visibleFrame: NSRect, animate: Bool,
+                                     cascadingAfter frames: [NSRect] = []) {
+        let fitted = WindowResizeGeometry.clamped(frame, to: visibleFrame, minimumSize: WindowPlacement.minimumWindowSize)
+        let target = WindowPlacement.cascaded(fitted, after: frames, in: visibleFrame)
         guard !window.frame.isApproximatelyEqual(to: target) else { return }
         automaticResizeRevision += 1
         let revision = automaticResizeRevision
@@ -931,7 +977,7 @@ final class WindowManager {
     private func saveWindowFrame(_ window: ViewerWindow) {
         pendingZoomSave?.cancel()
         pendingZoomSave = nil
-        guard let frame = window.persistableFrame else { return }
+        guard !window.hasTemporaryFixedPosition, let frame = window.persistableFrame else { return }
         if window.viewerModel?.isOverviewSidebarVisible == true {
             if !window.isTemporaryDesktopFullScreenActive && !window.isNativeFullScreenTransitionActive {
                 sidebarPreference.save(frame)
@@ -964,6 +1010,7 @@ final class WindowManager {
     }
 
     private func bringViewerToFront(_ window: NSWindow) {
+        (window as? ViewerWindow)?.awaitingPresentation = false
         NSRunningApplication.current.activate(options: [.activateAllWindows])
         window.orderFrontRegardless()
         window.makeKey()

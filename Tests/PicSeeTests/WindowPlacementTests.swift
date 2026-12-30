@@ -3,6 +3,65 @@ import XCTest
 @testable import PicSee
 
 final class WindowPlacementTests: XCTestCase {
+    func testCascadeUsesTopLeftAndKeepsNewImageSize() {
+        let screen = NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let anchor = NSRect(x: 100, y: 400, width: 800, height: 400)
+        let preferred = NSRect(x: 480, y: 150, width: 480, height: 600)
+        XCTAssertEqual(WindowPlacement.cascaded(preferred, after: [], in: screen), preferred)
+        let next = WindowPlacement.cascaded(preferred, after: [anchor], in: screen)
+        XCTAssertEqual(next, NSRect(x: 128, y: 172, width: 480, height: 600))
+        let third = WindowPlacement.cascaded(preferred, after: [anchor, next], in: screen)
+        XCTAssertEqual(third, next.offsetBy(dx: 28, dy: -28))
+    }
+
+    func testFixedCascadeReusesVacanciesWithoutDependingOnFrontWindow() {
+        let screen = NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let base = NSRect(x: 100, y: 200, width: 800, height: 600)
+        let second = base.offsetBy(dx: 28, dy: -28)
+        let third = base.offsetBy(dx: 56, dy: -56)
+        func next(_ frames: [NSRect]) -> NSRect {
+            WindowPlacement.cascaded(base, after: frames, in: screen, fixed: true)
+        }
+        XCTAssertEqual(next([]), base)
+        XCTAssertEqual(next([base, second]), third)
+        XCTAssertEqual(next([third, base]), second)
+        XCTAssertEqual(next([third, second]), base)
+        XCTAssertEqual(WindowPlacement.cascaded(screen, after: [screen], in: screen, fixed: true), screen)
+    }
+
+    func testCascadeAllows35PercentBelowVisibleFrameUpTo300Points() {
+        let screen = NSRect(x: 0, y: 50, width: 1920, height: 1200)
+        for fixed in [false, true] {
+            for (height, allowance) in [(400, 140), (800, 280), (1000, 300)] {
+                let base = NSRect(x: 100, y: screen.minY, width: 640, height: CGFloat(height))
+                var frames = [base]
+                for index in 1...(allowance / 28 + 1) {
+                    let next = WindowPlacement.cascaded(base, after: frames, in: screen, fixed: fixed)
+                    let offset = CGFloat(index * 28)
+                    if offset <= CGFloat(allowance) {
+                        XCTAssertEqual(next, base.offsetBy(dx: offset, dy: -offset))
+                    } else {
+                        XCTAssertEqual(next.maxY, screen.maxY)
+                        XCTAssertTrue(screen.contains(next))
+                    }
+                    frames.insert(next, at: 0)
+                }
+            }
+        }
+    }
+
+    func testCascadeWrapsOnSecondaryDisplayAndSkipsOccupiedCorner() {
+        let screen = NSRect(x: -1440, y: 50, width: 1440, height: 900)
+        let anchor = NSRect(x: -800, y: 50, width: 800, height: 600)
+        let corner = NSRect(x: -1440, y: 350, width: 800, height: 600)
+        let otherDisplay = anchor.offsetBy(dx: 1440, dy: 0)
+        XCTAssertEqual(WindowPlacement.cascaded(anchor, after: [otherDisplay], in: screen), anchor)
+        XCTAssertEqual(WindowPlacement.cascaded(anchor, after: [anchor], in: screen), corner)
+        XCTAssertEqual(WindowPlacement.cascaded(anchor, after: [anchor, corner], in: screen),
+                       corner.offsetBy(dx: 28, dy: 0))
+        XCTAssertEqual(WindowPlacement.cascaded(screen, after: [screen], in: screen), screen)
+    }
+
     func testSidebarVisibilityDefaultsToHiddenAndRemembersExplicitChanges() throws {
         let suite = "PicSee.SidebarVisibility.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

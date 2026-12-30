@@ -4,6 +4,44 @@ enum WindowPlacement {
     static let minimumWindowSize = NSSize(width: 320, height: 220)
     static let minimumAutomaticContentSize = NSSize(width: 480, height: 320)
 
+    static func cascaded(_ frame: NSRect, after frames: [NSRect], in screen: NSRect,
+                         fixed: Bool = false) -> NSRect {
+        let viewers = frames.filter { screen.contains(NSPoint(x: $0.midX, y: $0.midY)) }
+        guard let front = viewers.first else { return frame }
+        // Fixed windows reuse the earliest vacant slot, independent of focus order.
+        let anchor = fixed ? frame : front
+        let step: CGFloat = 28
+        // Extend only the bottom edge, keeping the title bar and both sides accessible.
+        let overflow = min(300, floor(frame.height * 0.35))
+        let bounds = NSRect(x: screen.minX, y: screen.minY - overflow,
+                            width: screen.width, height: screen.height + overflow)
+        func available(_ x: CGFloat, _ top: CGFloat) -> NSRect? {
+            let candidate = NSRect(x: x, y: top - frame.height, width: frame.width, height: frame.height)
+            guard bounds.contains(candidate), !viewers.contains(where: {
+                abs($0.minX - x) < step && abs($0.maxY - top) < step
+            }) else { return nil }
+            return candidate
+        }
+
+        if fixed, available(frame.minX, frame.maxY) != nil { return frame }
+
+        // AppKit's y axis points up. Align title bars even when image sizes differ.
+        var x = anchor.minX + step
+        var top = anchor.maxY - step
+        while x + frame.width <= screen.maxX && top - frame.height >= bounds.minY {
+            if let candidate = available(x, top) { return candidate }
+            x += step
+            top -= step
+        }
+        // Only diagonal steps may overflow. Start each new stack fully on screen.
+        for y in stride(from: screen.maxY, through: screen.minY + frame.height, by: -step) {
+            for left in stride(from: screen.minX, through: screen.maxX - frame.width, by: step) {
+                if let candidate = available(left, y) { return candidate }
+            }
+        }
+        return frame
+    }
+
     static func videoContentSize(for size: NSSize, in available: NSSize) -> NSSize? {
         guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
               available.width > 0, available.height > 0 else { return nil }

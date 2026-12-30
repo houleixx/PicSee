@@ -57,9 +57,13 @@ struct ImageViewerView: View {
         toolbarMode != .hidden && ((!isFullScreen && toolbarMode == .always) || hover.toolbarRevealed)
     }
 
+    private var showsBrowsingControls: Bool {
+        screenshotDocument == nil && !viewModel.isPreparingAutomaticAnnotation
+    }
+
     private var visibleToolbarFrame: CGRect {
         let visible = viewModel.slideshow.isActive ? slideshowChromeVisible : toolbarEffectivelyVisible
-        return visible && screenshotDocument == nil ? toolbarFrame : .zero
+        return visible && showsBrowsingControls ? toolbarFrame : .zero
     }
 
     private var sourceFileURL: URL? {
@@ -81,6 +85,48 @@ struct ImageViewerView: View {
                     .disabled(viewModel.isScreenshotEditing)
             }
         }
+    }
+
+    private func displayGeometry(for image: NSImage, in viewportSize: CGSize) -> ImageDisplayGeometry {
+        ImageDisplayGeometry(
+            imageSize: viewModel.imagePixelSize ?? image.size, viewportSize: viewportSize,
+            zoomScale: viewModel.zoomScale, panOffset: viewModel.panOffset,
+            rotationDegrees: viewModel.rotationDegrees,
+            backingScaleFactor: backingScaleFactor,
+            maximumAutomaticPixelScale: preferences.snapshot.fullScreenSmallImageMode.maximumPixelScale(
+                isFullScreen: isFullScreen, smartLimit: preferences.snapshot.maximumSmallImageScale),
+            displayMode: viewModel.displayMode
+        )
+    }
+
+    private func imageBadges(scale: CGFloat) -> some View {
+        HStack(spacing: 8) {
+            ZStack {
+                // Reserve three digits without clipping larger percentages.
+                Text("100%").hidden().accessibilityHidden(true)
+                Text(ImageViewerViewModel.zoomPercentageText(for: scale))
+            }
+            .font(.system(size: 13, weight: .semibold).monospacedDigit())
+            .fixedSize()
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 11)
+            .frame(height: ViewerToolbarMetrics.badgeHeight)
+            .background(ViewerSurface(.badge))
+
+            if fileInfoVisible, let imageMetadataText = viewModel.imageMetadataText {
+                Text(imageMetadataText)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.primary.opacity(0.88))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .padding(.horizontal, 11)
+                    .frame(height: ViewerToolbarMetrics.badgeHeight)
+                    .background(ViewerSurface(.badge))
+            }
+        }
+        .padding(.top, hudPadding)
+        .padding(.leading, closeButtonOnLeft ? 56 : hudPadding)
+        .padding(.trailing, (closeButtonOnLeft ? hudPadding : 56) + (viewModel.canRate ? 148 : 0))
     }
 
     @ViewBuilder private var viewerPane: some View {
@@ -155,7 +201,7 @@ struct ImageViewerView: View {
                         }
                     },
                     annotating: screenshotDocument != nil,
-                    windowLongPressEnabled: screenshotDocument == nil,
+                    windowLongPressEnabled: showsBrowsingControls,
                     canTrashImage: viewModel.canTrashCurrentImage,
                     canUndoDeletion: viewModel.canUndoDeletion,
                     photoRating: viewModel.canRate ? viewModel.ratings[viewModel.currentURL] ?? 0 : nil,
@@ -166,31 +212,15 @@ struct ImageViewerView: View {
                     onStartSlideshow: startSlideshowAction
                 )
                 .id(viewModel.sessionID)
-                .overlay(alignment: closeButtonOnLeft ? .topTrailing : .topLeading) {
-                    if !titleBarVisible && screenshotDocument == nil && slideshowChromeVisible {
-                        HStack(spacing: 8) {
-                            Text(viewModel.zoomPercentageText)
-                                .font(.system(size: 13, weight: .semibold))
-                                .fixedSize()
-                                .foregroundStyle(.primary)
-                                .padding(.horizontal, 11)
-                                .frame(height: ViewerToolbarMetrics.badgeHeight)
-                                .background(ViewerSurface(.badge))
-
-                            if fileInfoVisible, let imageMetadataText = viewModel.imageMetadataText {
-                                Text(imageMetadataText)
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(.primary.opacity(0.88))
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                    .padding(.horizontal, 11)
-                                    .frame(height: ViewerToolbarMetrics.badgeHeight)
-                                    .background(ViewerSurface(.badge))
-                            }
+                .overlay {
+                    if !titleBarVisible && showsBrowsingControls && slideshowChromeVisible {
+                        GeometryReader { geometry in
+                            // The canvas reports its scale asynchronously, after the first frame.
+                            let display = displayGeometry(for: image, in: geometry.size)
+                            imageBadges(scale: display.pixelDisplayScale)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity,
+                                       alignment: closeButtonOnLeft ? .topTrailing : .topLeading)
                         }
-                        .padding(.top, hudPadding)
-                        .padding(.leading, closeButtonOnLeft ? 56 : hudPadding)
-                        .padding(.trailing, (closeButtonOnLeft ? hudPadding : 56) + (viewModel.canRate ? 148 : 0))
                         .allowsHitTesting(false)
                     }
                 }
@@ -206,7 +236,7 @@ struct ImageViewerView: View {
                         }
 
                         ZStack {
-                            if screenshotDocument == nil {
+                            if showsBrowsingControls {
                                 viewerControls
                                     .onGeometryChange(for: CGRect.self) { proxy in
                                         proxy.frame(in: .named("viewerCanvas"))
@@ -221,7 +251,7 @@ struct ImageViewerView: View {
                     .clipped()
                 }
                 .overlay(alignment: .trailing) {
-                    if screenshotDocument == nil, slideshowChromeVisible, imageParametersVisible {
+                    if showsBrowsingControls, slideshowChromeVisible, imageParametersVisible {
                         imageInfoPanel
                             .frame(maxHeight: max(0, viewerHeight / 2 - hudPadding))
                             .padding(.trailing, ImageParametersPanelLayout.trailingPadding)
@@ -285,8 +315,8 @@ struct ImageViewerView: View {
             if viewModel.image != nil || viewModel.isVideo {
                 GeometryReader { geometry in
                     imageNavigationControls
-                        .opacity(screenshotDocument == nil && slideshowChromeVisible ? 1 : 0)
-                        .allowsHitTesting(screenshotDocument == nil && slideshowChromeVisible)
+                        .opacity(showsBrowsingControls && slideshowChromeVisible ? 1 : 0)
+                        .allowsHitTesting(showsBrowsingControls && slideshowChromeVisible)
                         .onChange(of: geometry.size, initial: true) { _, size in
                             viewerHeight = size.height
                             hover.resize(size, fullScreen: isFullScreen)
@@ -308,7 +338,7 @@ struct ImageViewerView: View {
             }
         }
         .overlay(alignment: .topTrailing) {
-            if (viewModel.canRate || viewModel.video != nil) && screenshotDocument == nil {
+            if (viewModel.canRate || viewModel.video != nil) && showsBrowsingControls {
                 VStack(alignment: .trailing, spacing: 6) {
                     HStack(spacing: 8) {
                         if viewModel.isVideo {
@@ -337,15 +367,14 @@ struct ImageViewerView: View {
             }
         }
         .overlay(alignment: closeButtonOnLeft ? .topLeading : .topTrailing) {
-            if !titleBarVisible && screenshotDocument == nil && slideshowChromeVisible {
+            if !titleBarVisible && showsBrowsingControls && slideshowChromeVisible {
                 Button(action: onCloseViewer) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(.white)
+                        .font(.system(size: 13, weight: .bold))
                         .frame(width: 32, height: 32)
-                        .background(.black.opacity(0.42), in: Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ViewerToolbarButtonStyle(cornerRadius: 16))
+                .background(ViewerSurface(.badge))
                 .accessibilityLabel(viewModel.isVideo ? L10n.text("关闭视频") : L10n.text("关闭图片"))
                 .padding(.top, hudPadding)
                 .padding(closeButtonOnLeft ? .leading : .trailing, hudPadding)
@@ -354,15 +383,7 @@ struct ImageViewerView: View {
         .overlay {
             if let screenshotDocument, let image = viewModel.image {
                 GeometryReader { geometry in
-                    let display = ImageDisplayGeometry(
-                        imageSize: viewModel.imagePixelSize ?? image.size, viewportSize: geometry.size,
-                        zoomScale: viewModel.zoomScale, panOffset: viewModel.panOffset,
-                        rotationDegrees: viewModel.rotationDegrees,
-                        backingScaleFactor: backingScaleFactor,
-                        maximumAutomaticPixelScale: preferences.snapshot.fullScreenSmallImageMode.maximumPixelScale(
-                            isFullScreen: isFullScreen, smartLimit: preferences.snapshot.maximumSmallImageScale),
-                        displayMode: viewModel.displayMode
-                    )
+                    let display = displayGeometry(for: image, in: geometry.size)
                     ScreenshotEditorView(
                         document: screenshotDocument,
                         imageRect: display.imageRect,

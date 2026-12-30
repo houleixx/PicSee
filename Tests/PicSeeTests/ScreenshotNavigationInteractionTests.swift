@@ -59,14 +59,19 @@ final class ScreenshotNavigationInteractionTests: XCTestCase {
             .deletingLastPathComponent().appendingPathComponent("Fixtures/ocr-test.png")
         let model = ImageViewerViewModel(loadingMode: .immediate, imageURL: fixture,
             ratingStore: PhotoRatings(directory: directory), defaults: defaults)
-        let host = NSHostingView(rootView: ImageViewerView(viewModel: model, updateChecker: nil,
-            onTitleBarVisibilityChanged: { _ in }, onFixedWindowChanged: { _ in }, onRequestDeletion: {}))
+        var closeCount = 0
+        let viewer = ImageViewerView(viewModel: model, updateChecker: nil,
+            onTitleBarVisibilityChanged: { _ in }, onFixedWindowChanged: { _ in }, onRequestDeletion: {},
+            onCloseViewer: { closeCount += 1 })
+        let host = NSHostingView(rootView: viewer.environment(\.colorScheme, .dark))
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 320, height: 260),
             styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = host
         window.orderFront(nil)
         defer { window.orderOut(nil) }
-        for (left, info, stars) in [(false, true, 3), (true, false, 4), (true, true, 5), (false, false, 2)] {
+        for (left, info, stars, theme) in [(false, true, 3, ColorScheme.dark), (true, false, 4, .light),
+                                            (true, true, 5, .dark), (false, false, 2, .light)] {
+            host.rootView = viewer.environment(\.colorScheme, theme)
             prefs.set(\.closeButtonOnLeft, to: left)
             prefs.set(\.fileInfoVisible, to: info)
             RunLoop.current.run(until: Date().addingTimeInterval(0.15))
@@ -75,6 +80,20 @@ final class ScreenshotNavigationInteractionTests: XCTestCase {
             try send([(.leftMouseDown, point), (.leftMouseUp, point)], to: window)
             RunLoop.current.run(until: Date().addingTimeInterval(0.15))
             XCTAssertEqual(model.ratings[model.currentURL], stars)
+            XCTAssertEqual(closeCount, 0)
+            let r = CGRect(x: left ? 0 : host.bounds.width - 200, y: 0, width: 200, height: 60)
+            let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: r))
+            host.cacheDisplay(in: r, to: rep)
+            // Sample the solid fill above the cross, away from its anti-aliased strokes.
+            let scale = CGFloat(rep.pixelsWide) / r.width
+            let fill = try XCTUnwrap(rep.colorAt(x: Int((left ? 28 : 172) * scale),
+                                                 y: Int(18 * scale))?.usingColorSpace(.sRGB))
+            XCTAssertEqual(fill.redComponent < 0.5, theme == .dark)
+            XCTAssertEqual(fill.redComponent, fill.blueComponent, accuracy: 0.05)
+            let close = CGPoint(x: left ? 28 : host.bounds.width - 28, y: host.bounds.height - 28)
+            try send([(.leftMouseDown, close), (.leftMouseUp, close)], to: window)
+            XCTAssertEqual(closeCount, 1)
+            closeCount = 0
         }
     }
 
@@ -582,6 +601,168 @@ final class ScreenshotNavigationInteractionTests: XCTestCase {
             manual.cancelOperation(nil)
             RunLoop.current.run(until: Date().addingTimeInterval(0.3))
         }
+    }
+
+    func testEscapeReturnsRightMouseCloseGestureToViewerDuringEditorFade() throws {
+        let key = ImageCloseGesturePreference.defaultsKey
+        let prior = UserDefaults.standard.object(forKey: key)
+        UserDefaults.standard.set(true, forKey: key)
+        ViewerPreferences.shared.reload()
+        defer {
+            UserDefaults.standard.set(prior, forKey: key)
+            ViewerPreferences.shared.reload()
+        }
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: ViewerPreferencesSnapshot.annotateOnOpenKey)
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Fixtures/ocr-test.png")
+        func settle(_ seconds: Double) {
+            if seconds > 0 { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }
+        }
+        for delay in [0.0, 0.01, 0.05, 0.1, 0.2, 0.4] {
+            let model = ImageViewerViewModel(loadingMode: .immediate, imageURL: url, defaults: defaults)
+            let window = ViewerWindow(contentRect: CGRect(x: 100, y: 100, width: 800, height: 600), styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.viewerModel = model
+            let host = NSHostingView(rootView: ImageViewerView(viewModel: model, updateChecker: nil,
+                onTitleBarVisibilityChanged: { _ in }, onFixedWindowChanged: { _ in }, onRequestDeletion: {}))
+            window.contentView = host
+            window.makeKeyAndOrderFront(nil)
+            defer { window.orderOut(nil); model.closeViewer() }
+            let deadline = Date().addingTimeInterval(3)
+            while window.annotationCanvas == nil && Date() < deadline { settle(0.02) }
+            let editor = try XCTUnwrap(window.annotationCanvas)
+            let canvas: CanvasNSView = try XCTUnwrap(find(in: host))
+            canvas.debugReloadGesturePreferences()
+            canvas.debugCloseGestureMenuPresenter = { _, _, _ in XCTFail("Unexpected context menu") }
+            XCTAssertTrue(model.isScreenshotEditing)
+            let start = CGPoint(x: 360, y: 350)
+            XCTAssertTrue(host.hitTest(host.convert(start, from: nil)) === editor)
+            let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
+                charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+            window.sendEvent(escape)
+            settle(delay)
+            XCTAssertFalse(model.isScreenshotEditing)
+            XCTAssertTrue(window.isVisible)
+            let hit = host.hitTest(host.convert(start, from: nil))
+            guard hit !== editor else { return XCTFail("Editor intercepted gesture after \(delay)s") }
+            let turn = CGPoint(x: 360, y: 290)
+            let end = CGPoint(x: 420, y: 290)
+            let events: [(NSEvent.EventType, CGPoint)] = [
+                (.rightMouseDown, start), (.rightMouseDragged, turn),
+                (.rightMouseDragged, end), (.rightMouseUp, end)
+            ]
+            for (type, point) in events {
+                let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point,
+                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+                NSApp.sendEvent(event)
+                settle(0.02)
+            }
+            settle(0.3)
+            XCTAssertFalse(window.isVisible, "Gesture failed after \(delay)s")
+            XCTAssertFalse(model.isScreenshotEditing)
+        }
+    }
+
+    private func withBadgeWindow(automaticEditing: Bool,
+                                 check: (ViewerWindow, NSView, ImageViewerViewModel) throws -> Void) throws {
+        let prefs = ViewerPreferences.shared
+        let saved = prefs.snapshot
+        defer {
+            prefs.set(\.titleBarVisible, to: saved.titleBarVisible)
+            prefs.set(\.fileInfoVisible, to: saved.fileInfoVisible)
+            prefs.set(\.closeButtonOnLeft, to: saved.closeButtonOnLeft)
+        }
+        prefs.set(\.titleBarVisible, to: false)
+        prefs.set(\.fileInfoVisible, to: true)
+        prefs.set(\.closeButtonOnLeft, to: false)
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(automaticEditing, forKey: ViewerPreferencesSnapshot.annotateOnOpenKey)
+        defaults.set(true, forKey: ViewerPreferencesSnapshot.ratingsKey)
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Fixtures/ocr-test.png")
+        let model = ImageViewerViewModel(loadingMode: .immediate, imageURL: url, defaults: defaults)
+        let window = ViewerWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 600),
+                                  styleMask: .borderless, backing: .buffered, defer: false)
+        window.viewerModel = model
+        let host = NSHostingView(rootView: ImageViewerView(viewModel: model, updateChecker: nil,
+            onTitleBarVisibilityChanged: { _ in }, onFixedWindowChanged: { _ in }, onRequestDeletion: {}))
+        window.contentView = host
+        defer { window.orderOut(nil); model.closeViewer() }
+        try check(window, host, model)
+    }
+
+    func testZoomBadgeStableOnFirstFrame() throws {
+        try withBadgeWindow(automaticEditing: false) { window, host, model in
+            @MainActor func capture(_ rect: CGRect) throws -> Data {
+                host.layoutSubtreeIfNeeded()
+                let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: rect))
+                host.cacheDisplay(in: rect, to: rep)
+                return try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+            }
+            window.orderFront(nil)
+            let zoom = CGRect(x: 20, y: 18, width: 45, height: 18)
+            let filename = CGRect(x: 92, y: 18, width: 80, height: 18)
+            let firstZoom = try capture(zoom)
+            let firstName = try capture(filename)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            XCTAssertLessThan(model.displayScale, 1)
+            XCTAssertEqual(firstZoom, try capture(zoom))
+            XCTAssertEqual(firstName, try capture(filename))
+
+            model.zoomScale = 1.2 / model.displayScale
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            XCTAssertEqual(model.zoomPercentageText, "120%")
+            XCTAssertNotEqual(firstZoom, try capture(zoom))
+            XCTAssertEqual(firstName, try capture(filename))
+        }
+    }
+
+    func testAutomaticEditorHidesBrowsingControlsFromFirstFrame() throws {
+        try withBadgeWindow(automaticEditing: true) { window, host, model in
+            try checkAutomaticEditorBadges(window: window, host: host, model: model)
+        }
+    }
+
+    private func checkAutomaticEditorBadges(window: ViewerWindow, host: NSView, model: ImageViewerViewModel) throws {
+        // The fixture leaves solid margins on both sides. Check for the glyphs in each
+        // corner before allowing SwiftUI's opening task to run, then after returning to browse.
+        func checkBadges(visible: Bool, line: UInt = #line) throws {
+            host.layoutSubtreeIfNeeded()
+            let width = host.bounds.width
+            let rect = CGRect(x: 0, y: 0, width: width, height: 60)
+            let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: rect))
+            host.cacheDisplay(in: rect, to: rep)
+            let scale = CGFloat(rep.pixelsWide) / width
+            for (label, start) in [("zoom", 16.0), ("file", 91.0), ("rating", width - 120), ("close", width - 42)] {
+                var low: CGFloat = 1
+                var high: CGFloat = 0
+                for x in Int(start * scale)..<Int((start + 28) * scale) {
+                    for y in Int(19 * scale)..<Int(36 * scale) {
+                        let value = try XCTUnwrap(rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)).redComponent
+                        low = min(low, value)
+                        high = max(high, value)
+                    }
+                }
+                XCTAssertEqual(high - low > 0.10, visible, label, line: line)
+            }
+        }
+        window.orderFront(nil)
+        try checkBadges(visible: false)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        XCTAssertTrue(model.isScreenshotEditing)
+        try checkBadges(visible: false)
+        try XCTUnwrap(window.annotationCanvas).cancelOperation(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        XCTAssertFalse(model.isScreenshotEditing)
+        try checkBadges(visible: true)
     }
 
     func testAutomaticAnnotationOnlyOncePerSession() async throws {

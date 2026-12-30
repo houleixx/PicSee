@@ -26,7 +26,8 @@ struct TrashBatch: Sendable {
     }
 
     var items: [Item]
-    let order: [URL]
+    // A global selection can span folders and cannot supply a local navigation snapshot.
+    let folderOrder: [URL]?
 
     static func perform(_ urls: [URL], using trash: any ImageTrashing) -> (removed: Set<URL>, items: [Item]) {
         var removed = Set<URL>()

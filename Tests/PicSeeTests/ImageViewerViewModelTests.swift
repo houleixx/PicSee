@@ -1186,6 +1186,39 @@ final class ImageViewerViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testLargeGlobalRatingSortKeepsOrderAcrossSearchAndRefresh() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: ViewerPreferencesSnapshot.ratingsKey)
+        let first = try writePNG(named: "000.png", color: .red)
+        let store = PhotoRatings(directory: temporaryDirectory.appendingPathComponent("db"))
+        try await store.save(1, for: first)
+        var urls = [first]
+        for index in 1...500 {
+            let url = temporaryDirectory.appendingPathComponent(String(format: "%03d.png", index)).standardizedFileURL
+            try FileManager.default.copyItem(at: first, to: url)
+            try await store.save(index == 500 ? 5 : 1, for: url)
+            urls.append(url)
+        }
+        let model = ImageViewerViewModel(imageURL: first, ratingStore: store, defaults: defaults)
+        defer { model.closeViewer() }
+        try await waitUntil { model.isNavigationOrderReady && !model.isImageLoading && !model.readingRatings }
+        model.setRatingScope(.allRated)
+        try await waitUntil { !model.readingRatings && model.folderOverviewURLs.count == urls.count }
+        model.setOverviewOrdering(.init(key: .rating, descending: true))
+        let expected = [urls[500]] + urls.dropLast()
+        try await waitUntil { !model.readingRatings && model.folderOverviewURLs == expected }
+        model.setOverviewSearch("00.png")
+        XCTAssertEqual(model.folderOverviewURLs, [urls[500], first, urls[100], urls[200], urls[300], urls[400]])
+        model.setOverviewSearch("")
+        XCTAssertEqual(model.folderOverviewURLs, expected)
+        try await store.save(5, for: urls[200])
+        model.refreshRatings()
+        try await waitUntil { !model.readingRatings && model.folderOverviewURLs.prefix(2) == [urls[200], urls[500]] }
+    }
+
+    @MainActor
     func testGlobalRatingScopeCrossesFoldersAndRestoresCurrentFolder() async throws {
         let suite = "PicSee.GlobalRatingScope.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

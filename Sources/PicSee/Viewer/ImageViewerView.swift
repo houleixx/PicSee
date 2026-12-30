@@ -2,7 +2,6 @@ import AppKit
 import SwiftUI
 
 struct ImageViewerView: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var backingScaleFactor
     @ObservedObject private var language = LanguageSettings.shared
     @ObservedObject private var preferences = ViewerPreferences.shared
@@ -587,7 +586,7 @@ struct ImageViewerView: View {
                 onChooseOverviewMode: onChooseOverviewMode
             )
             .modifier(ViewerToolbarVisibility(mode: toolbarMode, isVisible: toolbarEffectivelyVisible,
-                                              bottomInset: hudPadding, reduceMotion: reduceMotion))
+                                              reversingFade: hover.reversingToolbarFade))
         }
     }
 
@@ -928,47 +927,26 @@ enum PicSeeResourceBundle {
     }
 }
 
-// Retarget the same slide when the pointer returns during dismissal.
-private struct ToolbarSlide: AnimatableModifier {
-    nonisolated var distance: CGFloat
-    nonisolated var animatableData: CGFloat {
-        get { distance }
-        set { distance = newValue }
-    }
-
-    func body(content: Content) -> some View {
-        content.offset(y: distance)
-    }
-}
-
 struct ViewerToolbarVisibility: ViewModifier {
     let mode: ToolbarMode
     let isVisible: Bool
-    let bottomInset: CGFloat
-    let reduceMotion: Bool
+    var reversingFade = false
 
-    private var travel: CGFloat {
-        let height = ViewerToolbarMetrics.viewerButtonSize + 2 * ViewerToolbarMetrics.viewerVerticalPadding
-        return height + bottomInset + 4
+    // A second ease-in starts at zero velocity while the outgoing fade is
+    // still running. Start the return quickly enough to counter that fade.
+    private var fade: Animation {
+        isVisible && reversingFade
+            ? .timingCurve(0.1, 0.7, 0.4, 1, duration: 0.12)
+            : .easeInOut(duration: ViewerHover.fadeDuration)
     }
 
     func body(content: Content) -> some View {
-        // Keep the layout slot fixed. Only the rendered toolbar slides past the bottom edge.
+        // Fade in place so the update card keeps its layout slot.
         if mode != .hidden {
-            // Fit the visible edge, including the four points of shadow travel.
-            let motion: Animation = if reduceMotion {
-                .linear(duration: 0.1)
-            } else if isVisible {
-                .timingCurve(0.33, 0.05, 0.63, 1, duration: 0.24)
-            } else {
-                .timingCurve(0.23, 0.07, 0.63, 0.99, duration: ViewerHover.retractDuration)
-            }
             content
                 .compositingGroup()
-                .animation(motion) { toolbar in
-                    toolbar
-                        .modifier(ToolbarSlide(distance: isVisible || reduceMotion ? 0 : travel))
-                        .opacity(reduceMotion && !isVisible ? 0 : 1)
+                .animation(fade) { toolbar in
+                    toolbar.opacity(isVisible ? 1 : 0)
                 }
                 .allowsHitTesting(isVisible)
                 .accessibilityHidden(!isVisible)

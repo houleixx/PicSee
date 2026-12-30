@@ -36,13 +36,15 @@ final class ScreenshotExportAccessoryView: NSView {
         didSet { updateControls() }
     }
 
-    init(sourceSize: CGSize, displayScale: CGFloat, screenScale: CGFloat = 1) {
+    init(sourceSize: CGSize, displayScale: CGFloat,
+         initialMode: ScreenshotExportSizeMode = .selectedSize) {
+        self.selectedMode = initialMode
         self.sourceSize = sourceSize
         self.displayScale = displayScale
         super.init(frame: CGRect(x: 0, y: 0, width: 460, height: 80))
         autoresizingMask = [.width]
+        // The editor already includes the display backing scale in this percentage.
         let imageDisplayScale = ScreenshotExportSizeMode.validDisplayScale(displayScale)
-            / ScreenshotExportSizeMode.validDisplayScale(screenScale)
         let scaleText = L10n.text("（当前显示比例 %1$@%）", String(describing: Int((imageDisplayScale * 100).rounded())))
         modeButtons = ScreenshotExportSizeMode.allCases.map { mode in
             let size = mode.pixelSize(sourceSize: sourceSize, displayScale: displayScale)
@@ -96,6 +98,14 @@ final class ScreenshotExportAccessoryView: NSView {
     var exportOptions: ImageExportOptions {
         ImageExportOptions(format: .png, pixelSize: selectedMode.pixelSize(
             sourceSize: sourceSize, displayScale: displayScale))
+    }
+
+    func save(_ document: ScreenshotDocument, to url: URL, defaults: UserDefaults = .standard,
+              afterSaving: () -> Void) throws {
+        let output = try document.exportImage(mode: selectedMode, displayPixelScale: displayScale)
+        try ImageExporter.export(output, to: url, options: exportOptions)
+        SavePreferences.recordSave(to: url, in: defaults)
+        afterSaving()
     }
 
     @objc private func optionsChanged(_ sender: NSButton) {

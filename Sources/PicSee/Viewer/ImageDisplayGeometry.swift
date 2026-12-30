@@ -22,7 +22,8 @@ struct ImageZoomAdjustment {
     static func adjustment(
         from geometry: ImageDisplayGeometry,
         multiplier: CGFloat,
-        anchorPoint: CGPoint? = nil
+        anchorPoint: CGPoint? = nil,
+        annotating: Bool = false
     ) -> ImageZoomAdjustment {
         let nextZoom = clampedZoom(currentZoom: geometry.zoomScale, multiplier: multiplier,
                                   automaticPixelScale: geometry.fitScale * geometry.backingScaleFactor)
@@ -38,7 +39,7 @@ struct ImageZoomAdjustment {
         )
         let allowsPanAfterZoom = abs(nextGeometry.zoomScale - 1) > 0.001 || nextGeometry.canPan
 
-        guard allowsPanAfterZoom else {
+        guard annotating || allowsPanAfterZoom else {
             return ImageZoomAdjustment(zoomScale: nextZoom, panOffset: .zero)
         }
 
@@ -47,7 +48,7 @@ struct ImageZoomAdjustment {
             panOffset: geometry.constrainedPan(
                 preservingViewportPoint: anchorPoint ?? CGPoint(x: geometry.viewportSize.width / 2, y: geometry.viewportSize.height / 2),
                 whenZoomingTo: nextZoom,
-                allowSlackWhenFitted: true
+                allowSlackWhenFitted: true, annotating: annotating
             )
         )
     }
@@ -135,6 +136,16 @@ struct ImageDisplayGeometry {
             width: unrotatedDisplaySize.width,
             height: unrotatedDisplaySize.height
         )
+    }
+
+    /// The hand tool can move even a fitted image out from behind the editing controls.
+    func annotationPan(_ proposed: CGSize) -> CGSize {
+        func offset(_ value: CGFloat, image: CGFloat, viewport: CGFloat) -> CGFloat {
+            let limit = max(0, (viewport + image) / 2 - min(48, image / 2, viewport / 2))
+            return min(max(value, -limit), limit)
+        }
+        return CGSize(width: offset(proposed.width, image: displaySize.width, viewport: viewportSize.width),
+                      height: offset(proposed.height, image: displaySize.height, viewport: viewportSize.height))
     }
 
     /// - Parameter allowSlackWhenFitted: When true and the scaled image is smaller than the viewport in an axis,
@@ -229,7 +240,8 @@ struct ImageDisplayGeometry {
     func constrainedPan(
         preservingViewportPoint anchor: CGPoint,
         whenZoomingTo nextZoomScale: CGFloat,
-        allowSlackWhenFitted: Bool = false
+        allowSlackWhenFitted: Bool = false,
+        annotating: Bool = false
     ) -> CGSize {
         guard displayScale > 0 else {
             return panOffset
@@ -255,6 +267,7 @@ struct ImageDisplayGeometry {
             height: anchor.y - viewportCenter.y + nextGeometry.displaySize.height / 2 - imagePoint.y * nextGeometry.displayScale
         )
 
+        if annotating { return nextGeometry.annotationPan(proposed) }
         return nextGeometry.constrainedPan(proposed, allowSlackWhenFitted: allowSlackWhenFitted)
     }
 }

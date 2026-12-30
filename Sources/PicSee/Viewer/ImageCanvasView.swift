@@ -40,6 +40,7 @@ struct ImageCanvasView: NSViewRepresentable {
     let fixedWindowEnabled: Bool
     let onFixedWindowChanged: (Bool) -> Void
     let onCheckForUpdates: (() -> Void)?
+    var annotating = false
     var windowLongPressEnabled = true
     var canTrashImage = false
     var canUndoDeletion = false
@@ -95,6 +96,7 @@ struct ImageCanvasView: NSViewRepresentable {
 
     func updateNSView(_ nsView: CanvasNSView, context: Context) {
         nsView.windowLongPressEnabled = windowLongPressEnabled
+        nsView.annotating = annotating
         nsView.navigationDirection = navigationDirection
         let imageChanged = nsView.image !== image
         nsView.setImage(image, url: imageURL)
@@ -740,12 +742,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
     private var smallImageMode: FullScreenSmallImageMode = .original
     private var maximumSmallImageScale: Double = 2
     var navigationTime: () -> CFTimeInterval = { CACurrentMediaTime() }
-    var scrollSourcePath: (pid_t) -> String? = { pid in
-        var path = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
-        let length = proc_pidpath(pid, &path, UInt32(path.count))
-        guard length > 0 else { return nil }
-        return String(decoding: path.prefix(Int(length)), as: UTF8.self)
-    }
+    var scrollSourcePath: (pid_t) -> String? = MouseWheelInput.sourcePath
     var navigationDirection: Int?
     var motionPreference: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     private var reduceMotion: Bool { motionPreference() }
@@ -780,6 +777,12 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
     private var imagePixelSize: CGSize = .zero
     // A screen-constrained quarter turn must not replace the user's chosen scale.
     private var scaleBeforeRotationLimit: CGFloat?
+    var annotating = false {
+        didSet {
+            if oldValue && !annotating { restoreBrowsingBounds = true }
+        }
+    }
+    private var restoreBrowsingBounds = false
     private var alignsImageToTop = false
     // A fresh request restores top alignment even if the mode itself is unchanged.
     var defaultDisplayRequestID = 0 {
@@ -1453,11 +1456,14 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
     }
 
     private func prepareDefaultDisplayLayout() {
-        guard displayMode != .fitWindow, image != nil, bounds.width > 0, bounds.height > 0 else { return }
+        guard displayMode != .fitWindow || annotating || restoreBrowsingBounds,
+              image != nil, bounds.width > 0, bounds.height > 0 else { return }
+        restoreBrowsingBounds = false
         let geometry = currentGeometry()
         let nextPan = alignsImageToTop
             ? CGSize(width: 0, height: -max(0, (geometry.displaySize.height - bounds.height) / 2))
-            : geometry.constrainedPan(panOffset, allowSlackWhenFitted: panImageMode(geometry))
+            : (annotating ? geometry.annotationPan(panOffset)
+               : geometry.constrainedPan(panOffset, allowSlackWhenFitted: panImageMode(geometry)))
         guard nextPan != panOffset else { return }
         panOffset = nextPan
         let requestedImage = image
@@ -1518,30 +1524,11 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         cursorForPoint(convert(event.locationInWindow, from: nil)).set()
     }
 
-    private func isKnownSmoothWheelScroll(_ event: NSEvent) -> Bool {
-        // Check the sender of this event only. A trackpad can be in use alongside the mouse.
-        guard event.type == .scrollWheel,
-              abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX),
-              let scroll = event.cgEvent else { return false }
-
-        // Mos marks its synthetic smooth scrolls even when the source PID is unavailable.
-        let mosSmoothMarker: Int64 = 0x4D4F53534D4F4F54 // "MOSSMOOT" in Mos/ScrollCore/ScrollUtils.swift
-        if scroll.getIntegerValueField(.eventSourceUserData) == mosSmoothMarker { return true }
-
-        let source = scroll.getIntegerValueField(.eventSourceUnixProcessID)
-        guard let pid = pid_t(exactly: source), pid > 0,
-              let path = scrollSourcePath(pid) else { return false }
-        return path.hasSuffix("/logioptionsplus_agent.app/Contents/MacOS/logioptionsplus_agent")
-            || path.hasSuffix("/Mac Mouse Fix Helper.app/Contents/MacOS/Mac Mouse Fix Helper")
-    }
-
     override func scrollWheel(with event: NSEvent) {
         slideshow?.pause()
         interruptMotion()
         let settings = preferences.snapshot
-        // Smooth wheel input can carry the same phases as a two-finger swipe.
-        let phasedScroll = event.hasPreciseScrollingDeltas && (event.phase != [] || event.momentumPhase != [])
-        if phasedScroll && !isKnownSmoothWheelScroll(event) {
+        if MouseWheelInput.isPan(event, scrollSourcePath: scrollSourcePath) {
             let geometry = currentGeometry()
             guard geometry.canPan else { return }
             let constrained = geometry.constrainedPan(
@@ -1573,9 +1560,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         }
         let delta = event.scrollingDeltaY == 0 ? -event.scrollingDeltaX : event.scrollingDeltaY
         guard delta != 0 else { return }
-        let step: CGFloat = event.hasPreciseScrollingDeltas ? 0.0018 : 0.018
-        let multiplier = exp(abs(delta) * step)
-        let factor = delta > 0 ? multiplier : 1 / multiplier
+        let factor = MouseWheelInput.zoomFactor(delta: delta, precise: event.hasPreciseScrollingDeltas)
         enqueueZoom(factor, event: event, isWheel: true)
     }
 
@@ -2037,6 +2022,8 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
             openClipboardForMenu(nil)
         case .printImage:
             printImageForMenu(nil)
+        case .annotate:
+            NotificationCenter.default.post(name: ViewerOverlayPreference.beginAnnotationNotification, object: window)
         case .screenshot:
             NotificationCenter.default.post(name: ViewerOverlayPreference.beginScreenshotNotification, object: window)
         case .saveClipboard, .none:
@@ -2045,7 +2032,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.command],
+        if !annotating, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.command],
            event.charactersIgnoringModifiers?.lowercased() == "c",
            copySelectedTextToPasteboard() {
             return true
@@ -2201,11 +2188,11 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         }
     }
 
-    static func presentExport(_ request: ImageSaveRequest, sourceURL: URL?) {
+    static func presentExport(_ request: ImageSaveRequest, sourceURL: URL?, annotation: Bool = false) {
         let image = request.image
         let panel = NSSavePanel()
         panel.directoryURL = SavePreferences.initialDirectory(sourceURL: sourceURL)
-        let format = SavePreferences.initialFormat()
+        let format: ImageExportFormat = annotation ? .png : SavePreferences.initialFormat()
         let accessoryView = ImageExportAccessoryView(
             defaultPixelSize: ImageExporter.pixelSize(of: image), image: image, initialFormat: format
         )
@@ -2230,6 +2217,10 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
             let options = accessoryView.exportOptions
             let destinationURL = Self.destinationURL(url, for: options.format)
             do {
+                if annotation, let sourceURL,
+                   AnnotationOriginal.sameFile(sourceURL, destinationURL) {
+                    throw AnnotationOriginal.Failure.sameDestination
+                }
                 try request.save(to: destinationURL, options: options)
             } catch {
                 Self.presentExportError(error)
@@ -2809,7 +2800,10 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
             transformMotion = nil
             cancelNavigationAnimation()
         }
-        if shouldAnimate && !hasNewDisplayRequest { alignsImageToTop = false }
+        // Editor gestures originate in the overlay, bypassing the canvas pan and zoom handlers.
+        if !hasNewDisplayRequest && (shouldAnimate || (annotating && (zoom != zoomScale || pan != panOffset))) {
+            alignsImageToTop = false
+        }
         handledTransformAnimationID = animationID
         zoomScale = zoom
         panOffset = pan

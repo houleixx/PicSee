@@ -45,12 +45,12 @@ final class ScreenshotExportSizeTests: XCTestCase {
     @MainActor
     func testSaveRadioButtonsShowBothSizesAndSelectExactlyOneMode() throws {
         _ = NSApplication.shared
-        let accessory = ScreenshotExportAccessoryView(sourceSize: CGSize(width: 600, height: 400), displayScale: 0.5, screenScale: 2)
+        let accessory = ScreenshotExportAccessoryView(sourceSize: CGSize(width: 600, height: 400), displayScale: ScreenshotExportSizeMode.displayPixelScale(imageDisplayScale: 0.25, screenScale: 2))
         let grid = try XCTUnwrap(accessory.subviews.compactMap { $0 as? NSGridView }.first)
         let selected = try XCTUnwrap(grid.cell(atColumnIndex: 1, rowIndex: 0).contentView as? NSButton)
         let original = try XCTUnwrap(grid.cell(atColumnIndex: 1, rowIndex: 1).contentView as? NSButton)
         XCTAssertEqual(selected.title, L10n.text("按选择尺寸保存") + " · 300 × 200 px")
-        XCTAssertEqual(original.title, L10n.text("按原图尺寸保存") + " · 600 × 400 px" + L10n.text("（当前显示比例 %1$@%）", "25"))
+        XCTAssertEqual(original.title, L10n.text("按原图尺寸保存") + " · 600 × 400 px" + L10n.text("（当前显示比例 %1$@%）", "50"))
         XCTAssertEqual(selected.state, .on)
         XCTAssertEqual(original.state, .off)
         XCTAssertEqual(accessory.exportOptions.pixelSize, CGSize(width: 300, height: 200))

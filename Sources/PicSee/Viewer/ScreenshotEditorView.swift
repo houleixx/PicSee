@@ -8,10 +8,16 @@ struct ScreenshotEditorView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var screenScale
     let imageRect: CGRect
+    var onViewport: (ImageViewerViewModel.AnnotationViewportAction) -> Void = { _ in }
     let onClose: () -> Void
     var onCopy: () -> Void = {}
+    var onNavigate: ((ImageViewerViewModel.NavigationDirection) -> Void)?
+    var onOverwrite: (() throws -> Void)?
     @State private var operationError: Error?
+    @State private var isPointerOverViewport = false
     @State private var isPointerOverControls = false
+
+    private var dimensionScale: CGFloat { document.defaultExportMode == .imageScale ? 1 : displayPixelScale }
 
     private var displayPixelScale: CGFloat {
         ScreenshotExportSizeMode.displayPixelScale(
@@ -21,13 +27,80 @@ struct ScreenshotEditorView: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             ScreenshotCanvas(document: document, imageRect: imageRect,
-                             isPointerOverControls: isPointerOverControls, screenScale: screenScale, onCancel: onClose)
+                             isPointerOverControls: isPointerOverViewport || isPointerOverControls,
+                             screenScale: screenScale, onCancel: onClose,
+                             onViewport: onViewport, onCopy: copy, onSave: save, onSaveAs: saveAs,
+                             onNavigate: requestNavigation)
             VStack(spacing: 8) {
-                Text(hint)
-                    .font(.caption)
-                    .padding(.horizontal, 12).padding(.vertical, 7)
-                    .background(ViewerSurface(.notice))
-                    .allowsHitTesting(false)
+                HStack(spacing: 2) {
+                    if onNavigate != nil {
+                        topBarButton("chevron.left", L10n.text("上一张图片")) {
+                            requestNavigation(.previous, editorWindow)
+                        }
+                        topBarButton("chevron.right", L10n.text("下一张图片")) {
+                            requestNavigation(.next, editorWindow)
+                        }
+                        ViewerToolbarDivider().padding(.leading, 1)
+                    }
+                    topBarButton("viewfinder", L10n.text("适合窗口"), iconSize: 13) {
+                        changeViewport(.fit)
+                    }
+                    .padding(.leading, onNavigate == nil ? 3 : 4)
+                    .padding(.trailing, 4)
+                    ViewerToolbarDivider()
+                    viewportButton("minus", L10n.text("缩小图片"), .zoom(0.8, nil))
+                        .padding(.leading, 2)
+                    Button { changeViewport(.actualSize) } label: {
+                        Text("\(Int((displayPixelScale * 100).rounded()))%")
+                            .font(.system(size: 13, weight: .medium).monospacedDigit())
+                            .frame(minWidth: 42, minHeight: ViewerToolbarMetrics.viewerButtonSize)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(ViewerToolbarButtonStyle())
+                    .help(L10n.text("100% 显示图片（1:1）"))
+                    viewportButton("plus", L10n.text("放大图片"), .zoom(1.25, nil))
+                        .padding(.trailing, 2)
+                    ViewerToolbarDivider()
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 5) {
+                            Text(L10n.text("按住"))
+                            Text(L10n.text("空格"))
+                                .font(.system(size: 11))
+                                .padding(.horizontal, 5)
+                                .frame(height: 18)
+                                .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 4).strokeBorder(.primary.opacity(0.23))
+                                }
+                            Text(L10n.text("拖动平移"))
+                        }
+                        .fixedSize()
+                        Text(L10n.text("空格平移")).fixedSize()
+                        Image(systemName: "hand.draw")
+                    }
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundStyle(.primary.opacity(0.8))
+                    .frame(minHeight: ViewerToolbarMetrics.viewerButtonSize)
+                    .padding(.leading, 9)
+                    .padding(.trailing, 9)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(L10n.text("按住空格拖动平移"))
+                    .help(L10n.text("按住空格拖动平移"))
+                }
+                .padding(5)
+                .background(ViewerSurface(.toolbar))
+                .contentShape(Rectangle())
+                .onHover { hovering in
+                    isPointerOverViewport = hovering
+                    if hovering { NSCursor.arrow.set() }
+                }
+                if let hint {
+                    Text(hint)
+                        .font(.caption)
+                        .padding(.horizontal, 12).padding(.vertical, 7)
+                        .background(ViewerSurface(.notice))
+                        .allowsHitTesting(false)
+                }
                 Spacer(minLength: 0)
                 if document.canExport {
                     controls.transition(.opacity)
@@ -37,9 +110,68 @@ struct ScreenshotEditorView: View {
             .padding(12)
         }
         .onExitCommand(perform: onClose)
-        .alert(L10n.text("截图操作失败"), isPresented: Binding(get: { operationError != nil }, set: { if !$0 { operationError = nil } })) {
+        .alert(L10n.text("编辑操作失败"), isPresented: Binding(get: { operationError != nil }, set: { if !$0 { operationError = nil } })) {
             Button(L10n.text("好")) { operationError = nil }
         } message: { Text(operationError.map(L10n.errorDescription) ?? "") }
+    }
+
+    // Sheets must belong to the editor that received the click, even during a focus change.
+    private var editorWindow: NSWindow? {
+        NSApp.windows.first { ($0 as? ViewerWindow)?.annotationCanvas?.document === document }
+    }
+
+    private func requestNavigation(_ direction: ImageViewerViewModel.NavigationDirection, _ owner: NSWindow?) {
+        guard let onNavigate, let window = owner, window.attachedSheet == nil else { return }
+        document.commitPendingText()
+        guard document.hasAnnotationChanges else {
+            onNavigate(direction)
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = L10n.text("切图前保存当前修改？")
+        if let original = document.original {
+            alert.informativeText = overwriteMessage(original) + "\n" + L10n.text("选择“另存为”可保留原图。")
+            alert.addButton(withTitle: L10n.text("覆盖原图"))
+            alert.addButton(withTitle: L10n.text("另存为"))
+        } else {
+            alert.informativeText = L10n.text("保存会另存为 PNG。放弃修改后，当前裁剪和标注将丢失。")
+            alert.addButton(withTitle: L10n.text("另存为"))
+        }
+        alert.addButton(withTitle: L10n.text("放弃修改")).hasDestructiveAction = true
+        alert.addButton(withTitle: L10n.text("取消")).keyEquivalent = "\u{1b}"
+        let canOverwrite = document.original != nil
+        alert.beginSheetModal(for: window) { response in
+            let proceed = { onNavigate(direction) }
+            switch (canOverwrite, response) {
+            case (true, .alertFirstButtonReturn): overwrite(afterSaving: proceed)
+            case (true, .alertSecondButtonReturn): saveAs(afterSaving: proceed)
+            case (false, .alertFirstButtonReturn): savePNG(afterSaving: proceed)
+            case (true, .alertThirdButtonReturn), (false, .alertSecondButtonReturn): proceed()
+            default: break
+            }
+        }
+    }
+
+    private func changeViewport(_ action: ImageViewerViewModel.AnnotationViewportAction) {
+        document.commitPendingText()
+        onViewport(action)
+    }
+
+    private func viewportButton(_ symbol: String, _ title: String,
+                                _ action: ImageViewerViewModel.AnnotationViewportAction) -> some View {
+        topBarButton(symbol, title) { changeViewport(action) }
+    }
+
+    private func topBarButton(_ symbol: String, _ title: String, iconSize: CGFloat = 14,
+                              action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: iconSize, weight: .medium))
+                .frame(width: ViewerToolbarMetrics.viewerButtonSize, height: ViewerToolbarMetrics.viewerButtonSize)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(ViewerToolbarButtonStyle())
+        .help(title).accessibilityLabel(title)
     }
 
     private var controls: some View {
@@ -58,45 +190,53 @@ struct ScreenshotEditorView: View {
                                 .accessibilityAddTraits(document.tool == tool ? .isSelected : [])
                             }
                             .id(language.revision)
-                            ViewerToolbarDivider()
-                                .padding(.horizontal, ViewerToolbarMetrics.editorGroupSpacing - ViewerToolbarMetrics.editorSpacing)
-                            Button { document.undo() } label: { actionIcon(.undo) }
-                            .buttonStyle(ViewerToolbarButtonStyle())
-                                .disabled(document.undoStates.isEmpty).help(L10n.text("撤销（⌘Z）")).accessibilityLabel(L10n.text("撤销"))
-                                .keyboardShortcut("z", modifiers: .command)
-                            Button { document.redo() } label: { actionIcon(.redo) }
-                            .buttonStyle(ViewerToolbarButtonStyle())
-                                .disabled(document.redoStates.isEmpty).help(L10n.text("重做（⇧⌘Z）")).accessibilityLabel(L10n.text("重做"))
-                                .keyboardShortcut("z", modifiers: [.command, .shift])
                         }
                     }
                     .frame(height: ViewerToolbarMetrics.viewerButtonSize)
                     ViewerToolbarDivider()
                     HStack(spacing: ViewerToolbarMetrics.editorSpacing) {
+                        Button { document.undo() } label: { actionIcon(.undo) }
+                            .buttonStyle(ViewerToolbarButtonStyle())
+                            .disabled(document.undoStates.isEmpty).help(L10n.text("撤销（⌘Z）")).accessibilityLabel(L10n.text("撤销"))
+                            .keyboardShortcut("z", modifiers: .command)
+                        Button { document.redo() } label: { actionIcon(.redo) }
+                            .buttonStyle(ViewerToolbarButtonStyle())
+                            .disabled(document.redoStates.isEmpty).help(L10n.text("重做（⇧⌘Z）")).accessibilityLabel(L10n.text("重做"))
+                            .keyboardShortcut("z", modifiers: [.command, .shift])
+                    }
+                    .fixedSize()
+                    ViewerToolbarDivider()
+                    HStack(spacing: ViewerToolbarMetrics.editorSpacing) {
                         Button(action: copy) { actionIcon(.copy) }
                             .buttonStyle(ViewerToolbarButtonStyle())
-                            .help(L10n.text("复制截图")).accessibilityLabel(L10n.text("复制截图"))
+                            .help(document.defaultExportMode == .imageScale ? L10n.text("复制标注图片") : L10n.text("复制截图"))
+                            .accessibilityLabel(document.defaultExportMode == .imageScale ? L10n.text("复制标注图片") : L10n.text("复制截图"))
                         Button(action: onClose) { actionIcon(.cancel) }
                             .buttonStyle(ViewerToolbarButtonStyle(tint: colorScheme == .dark ? .red : Color(red: 0.78, green: 0.12, blue: 0.12)))
                             .keyboardShortcut(.cancelAction)
-                            .help(L10n.text("取消截图（Esc）")).accessibilityLabel(L10n.text("取消截图"))
-                        Button(action: save) { actionIcon(.confirm) }
+                            .help(L10n.text("退出编辑（Esc）"))
+                            .accessibilityLabel(L10n.text("退出编辑"))
+                        Button(action: { save(editorWindow) }) { actionIcon(.confirm) }
                             .buttonStyle(ViewerToolbarButtonStyle(tint: colorScheme == .dark ? .green : Color(red: 0.05, green: 0.45, blue: 0.2)))
-                            .help(L10n.text("保存截图…")).accessibilityLabel(L10n.text("保存截图"))
+                            .help(saveTitle)
+                            .accessibilityLabel(saveTitle)
+                            .contextMenu {
+                                Button(L10n.text("另存为（⌘⇧S）"), action: saveAs)
+                            }
                     }
                     .fixedSize()
                 }
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) {
                         settingsScroll.frame(minWidth: 180)
-                        ScreenshotSizeFields(document: document, displayScale: displayPixelScale)
+                        ScreenshotSizeFields(document: document, displayScale: dimensionScale)
                             .fixedSize()
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         settingsScroll
                         HStack {
                             Spacer(minLength: 0)
-                            ScreenshotSizeFields(document: document, displayScale: displayPixelScale)
+                            ScreenshotSizeFields(document: document, displayScale: dimensionScale)
                                 .fixedSize()
                         }
                     }
@@ -128,7 +268,7 @@ struct ScreenshotEditorView: View {
     private var toolSettings: some View {
         switch document.tool {
         case .crop:
-            Text(L10n.text("拖动边角调整选区"))
+            Text(document.isCroppingFullImage ? L10n.text("拖动框选裁剪区域") : L10n.text("拖动边角调整选区"))
                 .font(.system(size: 12, weight: .light)).foregroundStyle(.primary.opacity(0.64)).fixedSize()
         case .eraser:
             Text(L10n.text("点击或拖动删除标注"))
@@ -225,37 +365,116 @@ struct ScreenshotEditorView: View {
             .contentShape(Rectangle())
     }
 
-    private var hint: String {
-        if !document.canExport { return L10n.text("拖动选择截图区域（可从图片外开始），按 Esc 退出") }
+    private var hint: String? {
+        guard document.canExport else { return nil }
         switch document.tool {
-        case .crop: return L10n.text("拖动选区内部移动；拖动边角调整大小；在外部拖动重新选择")
         case .text: return L10n.text("点击框外确认；拖动文字移动，双击编辑，回车换行")
         case .eraser: return L10n.text("点击或拖动删除标注；不会擦除原图像素")
         case .mosaic: return L10n.text("按住鼠标用圆形画刷涂抹马赛克；在下方调整画刷直径")
-        default: return L10n.text("在选区内拖动添加标注；可随时切换“调整选区”修改裁剪范围")
+        default: return nil
         }
     }
     private func copy() {
         do {
-            let image = try document.exportImage(mode: .selectedSize, displayPixelScale: displayPixelScale)
+            let image = try document.exportImage(mode: document.defaultExportMode, displayPixelScale: displayPixelScale)
             NSPasteboard.general.clearContents()
             guard NSPasteboard.general.writeObjects([image]) else { throw ImageExporterError.failedToRender }
             onCopy()
             onClose()
         } catch { operationError = error }
     }
-    private func save() {
+
+    private var saveTitle: String {
+        if document.defaultExportMode == .selectedSize { return L10n.text("保存截图…") }
+        return document.original == nil ? L10n.text("另存为（⌘S）") : L10n.text("保存并覆盖原图（⌘S）")
+    }
+
+    private func overwriteMessage(_ original: AnnotationOriginal) -> String {
+        var message = L10n.text("覆盖将替换“%1$@”的内容，无法撤销。", original.url.lastPathComponent)
+        if case .jpeg = original.format { message += "\n" + L10n.text("JPEG 会重新编码，画质可能略有变化。") }
+        return message
+    }
+
+    private func save(_ window: NSWindow?) {
+        document.commitPendingText()
+        guard let original = document.original else { savePNG(); return }
+        let quickCapture = document.defaultExportMode == .selectedSize
+        guard document.hasAnnotationChanges else {
+            if quickCapture { savePNG() } else { onClose() }
+            return
+        }
+        let cropped = document.state.selection != document.bounds
+        if !cropped && !quickCapture && UserDefaults.standard.bool(forKey: AnnotationOriginal.suppressConfirmationKey) {
+            overwrite(afterSaving: onClose)
+            return
+        }
+        guard let window, window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.informativeText = overwriteMessage(original)
+        if quickCapture {
+            alert.messageText = L10n.text("如何保存截图？")
+            alert.addButton(withTitle: L10n.text("另存为 PNG…"))
+            alert.addButton(withTitle: L10n.text("覆盖原图")).hasDestructiveAction = true
+            alert.addButton(withTitle: L10n.text("取消")).keyEquivalent = "\u{1b}"
+            alert.beginSheetModal(for: window) { response in
+                if response == .alertFirstButtonReturn { savePNG() }
+                if response == .alertSecondButtonReturn { overwrite(afterSaving: onClose) }
+            }
+            return
+        }
+        alert.messageText = L10n.text("保存并覆盖原图？")
+        alert.addButton(withTitle: L10n.text("覆盖原图"))
+        alert.addButton(withTitle: L10n.text("另存为"))
+        alert.addButton(withTitle: L10n.text("取消")).keyEquivalent = "\u{1b}"
+        alert.showsSuppressionButton = !cropped
+        alert.suppressionButton?.title = L10n.text("以后不再询问")
+        alert.beginSheetModal(for: window) { response in
+            if response == .alertFirstButtonReturn {
+                overwrite {
+                    if alert.suppressionButton?.state == .on {
+                        UserDefaults.standard.set(true, forKey: AnnotationOriginal.suppressConfirmationKey)
+                    }
+                    onClose()
+                }
+            } else if response == .alertSecondButtonReturn {
+                saveAs()
+            }
+        }
+    }
+
+    private func overwrite(afterSaving: () -> Void) {
+        do {
+            guard let onOverwrite else { throw AnnotationOriginal.Failure.changed }
+            try onOverwrite()
+            afterSaving()
+        } catch { operationError = error }
+    }
+
+    private func saveAs() {
+        saveAs(afterSaving: onClose)
+    }
+
+    private func saveAs(afterSaving: @escaping () -> Void) {
+        document.commitPendingText()
+        do {
+            let image = try document.renderedImage()
+            CanvasNSView.presentExport(ImageSaveRequest(image: image, onSaved: afterSaving),
+                                       sourceURL: document.sourceURL, annotation: true)
+        } catch { operationError = error }
+    }
+
+    private func savePNG(afterSaving: (() -> Void)? = nil) {
         document.commitPendingText()
         guard let selection = document.state.selection else { return }
         let accessory = ScreenshotExportAccessoryView(
             sourceSize: selection.integral.intersection(document.bounds).size,
-            displayScale: displayPixelScale, screenScale: screenScale
+            displayScale: displayPixelScale, initialMode: document.defaultExportMode
         )
-        let exportScale = displayPixelScale
+        let isAnnotation = document.defaultExportMode == .imageScale
         let panel = NSSavePanel()
         panel.directoryURL = SavePreferences.initialDirectory(sourceURL: nil)
         LanguageSettings.bind(panel) {
-            $0.title = L10n.text("保存截图")
+            $0.title = isAnnotation ? L10n.text("图片另存为") : L10n.text("保存截图")
             $0.prompt = L10n.text("保存")
             $0.nameFieldLabel = L10n.text("文件名：")
         }
@@ -265,14 +484,16 @@ struct ScreenshotEditorView: View {
         let timestampFormatter = DateFormatter()
         timestampFormatter.locale = Locale(identifier: "en_US_POSIX")
         timestampFormatter.dateFormat = "yyyyMMdd-HHmmss-SSS"
-        panel.nameFieldStringValue = L10n.text("PicSee_截图_%1$@.png", String(describing: timestampFormatter.string(from: Date())))
+        let timestamp = timestampFormatter.string(from: Date())
+        panel.nameFieldStringValue = isAnnotation ? L10n.text("PicSee_标注_%1$@.png", timestamp)
+            : L10n.text("PicSee_截图_%1$@.png", timestamp)
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
             do {
-                try ImageExporter.export(document.exportImage(mode: accessory.selectedMode, displayPixelScale: exportScale), to: url,
-                                         options: accessory.exportOptions)
-                SavePreferences.recordSave(to: url)
-                onClose()
+                if let source = document.sourceURL, AnnotationOriginal.sameFile(source, url) {
+                    throw AnnotationOriginal.Failure.sameDestination
+                }
+                try accessory.save(document, to: url, afterSaving: afterSaving ?? onClose)
             } catch { operationError = error }
         }
     }
@@ -339,7 +560,7 @@ private struct ScreenshotSizeFields: View {
                                   lineWidth: focusedDimension == dimension ? 1.5 : 1)
             }
             .accessibilityLabel(title)
-            .help(L10n.text("按屏幕实际像素输入宽高；最大为图片显示像素尺寸"))
+            .help(document.defaultExportMode == .imageScale ? L10n.text("按原图像素输入宽高") : L10n.text("按屏幕实际像素输入宽高；最大为图片显示像素尺寸"))
     }
 
     private func commit(_ dimension: Dimension) {
@@ -489,6 +710,11 @@ private struct ScreenshotCanvas: NSViewRepresentable {
     let isPointerOverControls: Bool
     let screenScale: CGFloat
     let onCancel: () -> Void
+    let onViewport: (ImageViewerViewModel.AnnotationViewportAction) -> Void
+    let onCopy: () -> Void
+    let onSave: (NSWindow?) -> Void
+    let onSaveAs: () -> Void
+    let onNavigate: (ImageViewerViewModel.NavigationDirection, NSWindow?) -> Void
     func makeNSView(context: Context) -> ScreenshotCanvasNSView {
         let view = ScreenshotCanvasNSView(document: document)
         view.displayImageRect = imageRect
@@ -502,6 +728,11 @@ private struct ScreenshotCanvas: NSViewRepresentable {
         nsView.isPointerOverControls = isPointerOverControls
         nsView.screenScale = screenScale
         nsView.onCancel = onCancel
+        nsView.onViewport = onViewport
+        nsView.onCopy = onCopy
+        nsView.onSave = onSave
+        nsView.onSaveAs = onSaveAs
+        nsView.onNavigate = onNavigate
         nsView.synchronizeTextEditor()
         nsView.needsDisplay = true
         nsView.window?.invalidateCursorRects(for: nsView)
@@ -562,9 +793,20 @@ final class ScreenshotCanvasNSView: NSView, NSTextFieldDelegate {
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if let window { window.acceptsMouseMovedEvents = true; window.makeFirstResponder(self) }
+        if let window {
+            (window as? ViewerWindow)?.annotationCanvas = self
+            window.acceptsMouseMovedEvents = true
+            window.makeFirstResponder(self)
+        }
+    }
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if let owner = window as? ViewerWindow, owner.annotationCanvas === self {
+            owner.annotationCanvas = nil
+        }
+        super.viewWillMove(toWindow: newWindow)
     }
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
@@ -703,12 +945,123 @@ final class ScreenshotCanvasNSView: NSView, NSTextFieldDelegate {
         return false
     }
 
-    override func scrollWheel(with event: NSEvent) {}
-    override func magnify(with event: NSEvent) {}
+    var onViewport: ((ImageViewerViewModel.AnnotationViewportAction) -> Void)?
+    var onCopy: (() -> Void)?
+    var onSave: ((NSWindow?) -> Void)?
+    var onSaveAs: (() -> Void)?
+    var onNavigate: ((ImageViewerViewModel.NavigationDirection, NSWindow?) -> Void)?
+    private var spaceHeld = false
+    private var panPoint: CGPoint?
+
+    private var canNavigate: Bool {
+        textEditor == nil && anchor == nil && panPoint == nil
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard canNavigate, window?.firstResponder === self, window?.attachedSheet == nil else {
+            return super.performKeyEquivalent(with: event)
+        }
+        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        let key = event.charactersIgnoringModifiers?.lowercased()
+        if flags == [.command, .shift], key == "s" {
+            if !event.isARepeat { onSaveAs?() }
+            return true
+        }
+        if flags == .command, key == "s" || key == "c" {
+            if !event.isARepeat {
+                if key == "s" { onSave?(window) } else { onCopy?() }
+            }
+            return true
+        }
+        switch KeyboardNavigation.action(for: event.keyCode, modifiers: flags, charactersIgnoringModifiers: key) {
+        case .zoomIn: onViewport?(.zoom(1.25, nil))
+        case .zoomOut: onViewport?(.zoom(0.8, nil))
+        default: return super.performKeyEquivalent(with: event)
+        }
+        return true
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if canNavigate, !spaceHeld, window?.attachedSheet == nil,
+           event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+           event.keyCode == 123 || event.keyCode == 124 {
+            onNavigate?(event.keyCode == 123 ? .previous : .next, window)
+            return
+        }
+        if !handleSpace(event) { super.keyDown(with: event) }
+    }
+
+    override func keyUp(with event: NSEvent) {
+        if !handleSpace(event) { super.keyUp(with: event) }
+    }
+
+    func handleSpace(_ event: NSEvent) -> Bool {
+        guard event.keyCode == 49 else { return false }
+        if event.type == .keyUp {
+            guard spaceHeld else { return false }
+            spaceHeld = false
+            updatePanCursor()
+            return true
+        }
+        guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+              textEditor == nil, window?.attachedSheet == nil else { return false }
+        if !event.isARepeat && canNavigate {
+            window?.makeFirstResponder(self)
+            spaceHeld = true
+            brushPointer = nil
+            updatePanCursor()
+        }
+        return true
+    }
+
+    func endSpacePan() {
+        guard spaceHeld || panPoint != nil else { return }
+        spaceHeld = false
+        panPoint = nil
+        updatePanCursor()
+    }
+
+    private var panCursor: NSCursor? {
+        if panPoint != nil { return .closedHand }
+        return spaceHeld ? .openHand : nil
+    }
+
+    private func updatePanCursor() {
+        window?.invalidateCursorRects(for: self)
+        if !isPointerOverControls { (panCursor ?? .crosshair).set() }
+        needsDisplay = true
+    }
+
+    override func resignFirstResponder() -> Bool {
+        endSpacePan()
+        return super.resignFirstResponder()
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        guard canNavigate else { return }
+        if MouseWheelInput.isPan(event) {
+            onViewport?(.pan(CGSize(width: event.scrollingDeltaX, height: -event.scrollingDeltaY)))
+        } else {
+            let delta = event.scrollingDeltaY
+            guard delta.isFinite, delta != 0 else { return }
+            let factor = MouseWheelInput.zoomFactor(delta: delta, precise: event.hasPreciseScrollingDeltas,
+                                                    limitBurst: true)
+            onViewport?(.zoom(factor, convert(event.locationInWindow, from: nil)))
+        }
+    }
+
+    override func magnify(with event: NSEvent) {
+        guard canNavigate else { return }
+        onViewport?(.zoom(max(0.1, 1 + event.magnification), convert(event.locationInWindow, from: nil)))
+    }
     override func rotate(with event: NSEvent) {}
 
+    private var canMoveText: Bool {
+        document.tool == .text || (document.tool == .crop && !document.isCroppingFullImage)
+    }
+
     private func movableText(at point: CGPoint) -> Int? {
-        guard textEditor == nil, document.tool == .text || document.tool == .crop,
+        guard textEditor == nil, canMoveText,
               document.state.selection?.contains(point) == true else { return nil }
         return document.state.annotations.indices.reversed().first {
             document.state.annotations[$0].tool == .text &&
@@ -717,8 +1070,9 @@ final class ScreenshotCanvasNSView: NSView, NSTextFieldDelegate {
     }
     override func resetCursorRects() {
         guard !isPointerOverControls else { return }
+        if let panCursor { addCursorRect(bounds, cursor: panCursor); return }
         addCursorRect(bounds, cursor: .crosshair)
-        guard document.tool == .text || document.tool == .crop, let selection = document.state.selection else { return }
+        guard canMoveText, let selection = document.state.selection else { return }
         for annotation in document.state.annotations where annotation.tool == .text {
             let rect = annotation.hitBounds.insetBy(dx: -3 / scale, dy: -3 / scale).intersection(selection)
             guard !rect.isNull else { continue }
@@ -739,6 +1093,7 @@ final class ScreenshotCanvasNSView: NSView, NSTextFieldDelegate {
 
     override func mouseMoved(with event: NSEvent) {
         guard !isPointerOverControls else { return }
+        if let panCursor { panCursor.set(); return }
         brushPointer = convert(event.locationInWindow, from: nil)
         if textEditor == nil {
             (movableText(at: imagePoint(event)) != nil ? NSCursor.openHand : NSCursor.crosshair).set()
@@ -775,9 +1130,13 @@ final class ScreenshotCanvasNSView: NSView, NSTextFieldDelegate {
          CGPoint(x: rect.maxX, y: rect.maxY), CGPoint(x: rect.midX, y: rect.maxY),
          CGPoint(x: rect.minX, y: rect.maxY), CGPoint(x: rect.minX, y: rect.midY)]
     }
+    private var showsSelectionGuides: Bool {
+        document.tool == .crop || document.state.selection != document.bounds
+    }
+
     var selectionSizeText: String? {
         guard let selection = document.state.selection else { return nil }
-        let size = ScreenshotExportSizeMode.selectedSize.pixelSize(
+        let size = document.defaultExportMode.pixelSize(
             sourceSize: selection.integral.intersection(document.bounds).size,
             displayScale: ScreenshotExportSizeMode.displayPixelScale(imageDisplayScale: scale, screenScale: screenScale))
         return "\(Int(size.width)) × \(Int(size.height)) px"
@@ -788,7 +1147,7 @@ final class ScreenshotCanvasNSView: NSView, NSTextFieldDelegate {
     }
 
     var selectionSizeLabelRect: CGRect? {
-        guard let selection = document.state.selection, let text = selectionSizeText else { return nil }
+        guard showsSelectionGuides, let selection = document.state.selection, let text = selectionSizeText else { return nil }
         let textSize = (text as NSString).size(withAttributes: selectionSizeAttributes)
         let width = ceil(textSize.width) + 12
         let height = ceil(textSize.height) + 6
@@ -819,6 +1178,27 @@ final class ScreenshotCanvasNSView: NSView, NSTextFieldDelegate {
             document.pendingText != nil && index == document.editingTextIndex ? nil : annotation
         }
         document.drawAnnotations(visibleAnnotations + (draft.map { [$0] } ?? []))
+        if showsSelectionGuides { drawSelectionGuides() }
+        if document.tool == .mosaic, let brushPointer, let selection = document.state.selection {
+            let center = CGPoint(x: (brushPointer.x - imageRect.minX) / scale,
+                                 y: (brushPointer.y - imageRect.minY) / scale)
+            if selection.contains(center) {
+                let diameter = draft?.width ?? (document.mosaicDiameter / scale)
+                let circle = NSBezierPath(ovalIn: CGRect(x: center.x - diameter / 2,
+                    y: center.y - diameter / 2, width: diameter, height: diameter))
+                NSColor.black.withAlphaComponent(0.8).setStroke()
+                circle.lineWidth = 3 / scale
+                circle.stroke()
+                NSColor.white.setStroke()
+                circle.lineWidth = 1 / scale
+                circle.stroke()
+            }
+        }
+        context.restoreGState()
+        drawSelectionSizeLabel()
+    }
+
+    private func drawSelectionGuides() {
         // The context is in image coordinates. Include the canvas margins in the shade.
         let canvasRect = bounds.offsetBy(dx: -imageRect.minX, dy: -imageRect.minY)
             .applying(CGAffineTransform(scaleX: 1 / scale, y: 1 / scale))
@@ -845,25 +1225,14 @@ final class ScreenshotCanvasNSView: NSView, NSTextFieldDelegate {
                 }
             }
         }
-        if document.tool == .mosaic, let brushPointer, let selection = document.state.selection {
-            let center = CGPoint(x: (brushPointer.x - imageRect.minX) / scale,
-                                 y: (brushPointer.y - imageRect.minY) / scale)
-            if selection.contains(center) {
-                let diameter = draft?.width ?? (document.mosaicDiameter / scale)
-                let circle = NSBezierPath(ovalIn: CGRect(x: center.x - diameter / 2,
-                    y: center.y - diameter / 2, width: diameter, height: diameter))
-                NSColor.black.withAlphaComponent(0.8).setStroke()
-                circle.lineWidth = 3 / scale
-                circle.stroke()
-                NSColor.white.setStroke()
-                circle.lineWidth = 1 / scale
-                circle.stroke()
-            }
-        }
-        context.restoreGState()
-        drawSelectionSizeLabel()
     }
+
     override func mouseDown(with event: NSEvent) {
+        if canNavigate && spaceHeld {
+            panPoint = event.locationInWindow
+            updatePanCursor()
+            return
+        }
         if textEditor != nil {
             finishTextEditing(commit: true)
             window?.invalidateCursorRects(for: self)
@@ -889,6 +1258,9 @@ final class ScreenshotCanvasNSView: NSView, NSTextFieldDelegate {
             }
             return
         }
+        // Dragging outside a partial selection can reframe it. Protect full-image marks.
+        if document.tool != .crop, document.state.selection == document.bounds,
+           !document.bounds.contains(point) { return }
         let startsOutsideImage = !document.bounds.contains(point)
         let startsNewSelection = !document.canExport ||
             (startsOutsideImage && (document.tool != .crop || hitHandle == nil)) ||
@@ -903,7 +1275,8 @@ final class ScreenshotCanvasNSView: NSView, NSTextFieldDelegate {
         cropGestureRecorded = false
         if activeTool == .crop {
             handle = startsNewSelection ? nil : hitHandle
-            moving = handle == nil && (originalSelection?.contains(point) ?? false)
+            // A full-image selection has no room to move. Drag its interior to start a crop.
+            moving = !document.isCroppingFullImage && handle == nil && (originalSelection?.contains(point) ?? false)
             // Preserve the selection and tool until a real drag begins. Clearing here
             // briefly removes the annotation toolbar even for an ordinary outside click.
         } else {
@@ -924,6 +1297,12 @@ final class ScreenshotCanvasNSView: NSView, NSTextFieldDelegate {
         needsDisplay = true
     }
     override func mouseDragged(with event: NSEvent) {
+        if let previous = panPoint {
+            let point = event.locationInWindow
+            panPoint = point
+            onViewport?(.handPan(CGSize(width: point.x - previous.x, height: point.y - previous.y)))
+            return
+        }
         brushPointer = convert(event.locationInWindow, from: nil)
         guard let anchor else { return }
         let point = document.clamp(imagePoint(event))
@@ -989,6 +1368,11 @@ final class ScreenshotCanvasNSView: NSView, NSTextFieldDelegate {
         needsDisplay = true
     }
     override func mouseUp(with event: NSEvent) {
+        if panPoint != nil {
+            panPoint = nil
+            updatePanCursor()
+            return
+        }
         if movingTextIndex != nil {
             movingTextIndex = nil
             movingTextOrigin = nil

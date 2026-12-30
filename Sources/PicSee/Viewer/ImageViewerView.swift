@@ -28,6 +28,7 @@ struct ImageViewerView: View {
     @State private var revealsAvailableNavigationDirections = true
     @State private var hasPresentedNavigationDiscovery = false
     @State private var isFullScreen = false
+    @State private var automaticAnnotationSession: UUID?
     @State private var screenshotDocument: ScreenshotDocument?
     @State private var screenshotFailure: (() -> String)?
     private var screenshotError: String? {
@@ -153,6 +154,7 @@ struct ImageViewerView: View {
                             }
                         }
                     },
+                    annotating: screenshotDocument != nil,
                     windowLongPressEnabled: screenshotDocument == nil,
                     canTrashImage: viewModel.canTrashCurrentImage,
                     canUndoDeletion: viewModel.canUndoDeletion,
@@ -352,20 +354,30 @@ struct ImageViewerView: View {
         .overlay {
             if let screenshotDocument, let image = viewModel.image {
                 GeometryReader { geometry in
+                    let display = ImageDisplayGeometry(
+                        imageSize: viewModel.imagePixelSize ?? image.size, viewportSize: geometry.size,
+                        zoomScale: viewModel.zoomScale, panOffset: viewModel.panOffset,
+                        rotationDegrees: viewModel.rotationDegrees,
+                        backingScaleFactor: backingScaleFactor,
+                        maximumAutomaticPixelScale: preferences.snapshot.fullScreenSmallImageMode.maximumPixelScale(
+                            isFullScreen: isFullScreen, smartLimit: preferences.snapshot.maximumSmallImageScale),
+                        displayMode: viewModel.displayMode
+                    )
                     ScreenshotEditorView(
                         document: screenshotDocument,
-                        imageRect: ImageDisplayGeometry(
-                            imageSize: viewModel.imagePixelSize ?? image.size, viewportSize: geometry.size,
-                            zoomScale: viewModel.zoomScale, panOffset: viewModel.panOffset,
-                            rotationDegrees: viewModel.rotationDegrees,
-                            backingScaleFactor: backingScaleFactor,
-                            maximumAutomaticPixelScale: preferences.snapshot.fullScreenSmallImageMode.maximumPixelScale(
-                                isFullScreen: isFullScreen, smartLimit: preferences.snapshot.maximumSmallImageScale),
-                            displayMode: viewModel.displayMode
-                        ).imageRect,
+                        imageRect: display.imageRect,
+                        onViewport: { viewModel.adjustAnnotationViewport($0, using: display) },
                         onClose: closeScreenshot,
-                        onCopy: { viewModel.toast = .init(kind: .copied) }
+                        onCopy: { viewModel.toast = .init(kind: .copied) },
+                        onNavigate: annotationNavigation(for: screenshotDocument),
+                        onOverwrite: {
+                            guard self.screenshotDocument === screenshotDocument else { throw AnnotationOriginal.Failure.changed }
+                            try viewModel.overwriteAnnotation(screenshotDocument)
+                        }
                     )
+                    .id(ObjectIdentifier(screenshotDocument))
+                    .disabled(viewModel.isImageLoading)
+                    .allowsHitTesting(!viewModel.isImageLoading)
                 }
                 .transition(.opacity)
             }
@@ -428,7 +440,14 @@ struct ImageViewerView: View {
             slideshowControlsHovered = false
             slideshowControlsVisible = true
         }
-        .onChange(of: viewModel.currentURL) { _, _ in closeScreenshot() }
+        .onChange(of: viewModel.currentURL) { _, _ in
+            let resume = automaticAnnotationSession == viewModel.sessionID
+            closeScreenshot()
+            if resume { beginEditing(.rectangle, automatic: true) }
+        }
+        .task(id: viewModel.isImageLoading ? nil : viewModel.sessionID) {
+            if !Task.isCancelled, viewModel.consumeAnnotationOnOpen() { beginEditing(.rectangle, automatic: true) }
+        }
         // AppKit temporarily detaches this view during native full-screen changes.
         // WindowDelegate owns stopping playback when the window actually closes.
         .onDisappear { closeScreenshot() }
@@ -441,7 +460,7 @@ struct ImageViewerView: View {
                 slideshowControlsVisible = false
             }
         }
-        .alert(L10n.text("无法开始截图"), isPresented: Binding(
+        .alert(L10n.text("无法开始编辑"), isPresented: Binding(
             get: { screenshotError != nil }, set: { if !$0 { screenshotError = nil } }
         )) {
             Button(L10n.text("好")) { screenshotError = nil }
@@ -473,8 +492,13 @@ struct ImageViewerView: View {
         .onReceive(NotificationCenter.default.publisher(for: ViewerOverlayPreference.didEnterFullScreenNotification)) { _ in
             isFullScreen = true
         }
-        .onReceive(NotificationCenter.default.publisher(for: ViewerOverlayPreference.beginScreenshotNotification)) { _ in
-            beginScreenshot()
+        .onReceive(NotificationCenter.default.publisher(for: ViewerOverlayPreference.beginScreenshotNotification)) { note in
+            if let target = (note.object as? ViewerWindow)?.viewerModel, target !== viewModel { return }
+            beginEditing(.crop)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ViewerOverlayPreference.beginAnnotationNotification)) { note in
+            if let target = (note.object as? ViewerWindow)?.viewerModel, target !== viewModel { return }
+            beginEditing(.rectangle)
         }
         .onReceive(NotificationCenter.default.publisher(for: ViewerOverlayPreference.didExitFullScreenNotification)) { _ in
             isFullScreen = false
@@ -531,7 +555,7 @@ struct ImageViewerView: View {
                 onRotateLeft: viewModel.rotateLeft,
                 onRotateRight: viewModel.rotateRight,
                 onCopy: copyCurrentImage,
-                onScreenshot: beginScreenshot,
+                onScreenshot: { beginEditing(.crop) },
                 onSlideshow: startSlideshowAction,
                 imageParametersVisible: imageParametersVisible,
                 onToggleImageParameters: { setImageParametersVisible(!imageParametersVisible) },
@@ -583,16 +607,28 @@ struct ImageViewerView: View {
         }
     }
 
+    private func annotationNavigation(for document: ScreenshotDocument) -> ((ImageViewerViewModel.NavigationDirection) -> Void)? {
+        guard automaticAnnotationSession == viewModel.sessionID, !viewModel.isImageLoading,
+              viewModel.nextURL != nil else { return nil }
+        return { direction in
+            guard screenshotDocument === document else { return }
+            viewModel.navigateAfterAnnotation(direction)
+        }
+    }
+
     private func closeScreenshot() {
+        automaticAnnotationSession = nil
         screenshotDocument = nil
         viewModel.isScreenshotEditing = false
     }
 
-    private func beginScreenshot() {
+    private func beginEditing(_ tool: ScreenshotTool, automatic: Bool = false) {
         guard screenshotDocument == nil, !viewModel.isImageLoading, let image = viewModel.image else { return }
         viewModel.slideshow.pause()
         do {
-            screenshotDocument = try ScreenshotDocument(image: image, rotationDegrees: viewModel.rotationDegrees)
+            screenshotDocument = try ScreenshotDocument(image: image, rotationDegrees: viewModel.rotationDegrees,
+                                                        initialTool: tool, sourceURL: sourceFileURL)
+            automaticAnnotationSession = automatic ? viewModel.sessionID : nil
             viewModel.isScreenshotEditing = true
         } catch { screenshotFailure = { L10n.errorDescription(error) } }
     }
@@ -775,8 +811,8 @@ struct ImageToolBar: View {
             .help(imageParametersVisible ? L10n.text("关闭图片参数") : L10n.text("显示图片参数"))
             ViewerToolbarDivider()
                 .padding(.horizontal, ViewerToolbarMetrics.viewerDividerPadding)
-            toolbarButton(.crop, label: L10n.text("截图与标注"), action: onScreenshot)
-                .help(L10n.text("截取图片区域并标注（⌘⇧A）"))
+            toolbarButton(.crop, label: L10n.text("裁剪与标注"), action: onScreenshot)
+                .help(L10n.text("裁剪与标注（⌘⇧A）"))
         }
         .padding(.horizontal, ViewerToolbarMetrics.viewerHorizontalPadding)
         .padding(.vertical, ViewerToolbarMetrics.viewerVerticalPadding)

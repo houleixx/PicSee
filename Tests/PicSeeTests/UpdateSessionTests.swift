@@ -147,6 +147,8 @@ final class UpdateSessionTests: XCTestCase {
         XCTAssertTrue(hover.edges.next)
         XCTAssertTrue(hover.toolbarRevealed)
         hover.update(CGPoint(x: 300, y: 380))
+        XCTAssertTrue(hover.toolbarRevealed)
+        try await Task.sleep(for: .milliseconds(270))
         XCTAssertFalse(hover.toolbarRevealed)
         hover.update(CGPoint(x: 300, y: 410))
         XCTAssertTrue(hover.toolbarRevealed)
@@ -155,6 +157,36 @@ final class UpdateSessionTests: XCTestCase {
         hover.update(CGPoint(x: 300, y: 410))
         XCTAssertFalse(hover.toolbarRevealed)
         hover.reset()
+    }
+
+    func testToolbarIgnoresHorizontalSweepUntilPointerSettles() async throws {
+        let hover = ViewerHover()
+        hover.resize(CGSize(width: 600, height: 480), fullScreen: false)
+        for x in stride(from: 500, through: 100, by: -40) {
+            hover.update(CGPoint(x: x, y: 450))
+            try await Task.sleep(for: .milliseconds(20))
+            XCTAssertFalse(hover.toolbarRevealed)
+        }
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertTrue(hover.toolbarRevealed)
+        hover.reset()
+    }
+
+    func testToolbarReturningDuringMinimumVisibilityCancelsHide() async throws {
+        let hover = ViewerHover()
+        hover.resize(CGSize(width: 600, height: 480), fullScreen: false)
+        hover.update(CGPoint(x: 300, y: 400))
+        try await Task.sleep(for: .milliseconds(65))
+        hover.update(CGPoint(x: 335, y: 460))
+        try await Task.sleep(for: .milliseconds(75))
+        XCTAssertTrue(hover.toolbarRevealed)
+        hover.update(nil)
+        XCTAssertTrue(hover.toolbarRevealed)
+        hover.update(CGPoint(x: 300, y: 420))
+        try await Task.sleep(for: .milliseconds(320))
+        XCTAssertTrue(hover.toolbarRevealed)
+        hover.update(nil)
+        XCTAssertFalse(hover.toolbarRevealed)
     }
 
     func testAutoHiddenToolbarReservesItsFullSizeForUpdateCard() {

@@ -19,7 +19,7 @@ enum KeyboardNavigation {
         case openClipboard
         case saveClipboard
         case printImage
-        case screenshot
+        case screenshot, annotate
         case trash
         case undoDeletion
         case none
@@ -57,6 +57,9 @@ enum KeyboardNavigation {
             return isRepeat ? .none : .screenshot
         }
         if commandModifiers == .command {
+            if !videoActive, (charactersIgnoringModifiers?.lowercased() ?? (keyCode == 14 ? "e" : "")) == "e" {
+                return isRepeat ? .none : .annotate
+            }
             if (charactersIgnoringModifiers?.lowercased() ?? (keyCode == 9 ? "v" : "")) == "v" {
                 return isRepeat ? .none : .openClipboard
             }

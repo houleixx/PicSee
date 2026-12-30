@@ -560,6 +560,12 @@ private struct PreferenceSettingsView: View {
             .padding(.vertical, 4)
             Divider()
             preferenceRow(
+                L10n.text("打开图片时自动进入编辑模式"),
+                detail: L10n.text("打开图片后可直接标注，支持左右切图。"),
+                keyPath: \.annotateOnOpen
+            )
+            Divider()
+            preferenceRow(
                 L10n.text("图片切换动画"),
                 detail: L10n.text("切换图片时，显示过渡动画。关闭后，直接显示图片。"),
                 keyPath: \.imageNavigationAnimationEnabled

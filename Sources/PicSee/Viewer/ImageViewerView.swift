@@ -57,9 +57,13 @@ struct ImageViewerView: View {
         toolbarMode != .hidden && ((!isFullScreen && toolbarMode == .always) || hover.toolbarRevealed)
     }
 
+    private var showsBrowsingControls: Bool {
+        screenshotDocument == nil && !viewModel.isPreparingAutomaticAnnotation
+    }
+
     private var visibleToolbarFrame: CGRect {
         let visible = viewModel.slideshow.isActive ? slideshowChromeVisible : toolbarEffectivelyVisible
-        return visible && screenshotDocument == nil ? toolbarFrame : .zero
+        return visible && showsBrowsingControls ? toolbarFrame : .zero
     }
 
     private var sourceFileURL: URL? {
@@ -155,7 +159,7 @@ struct ImageViewerView: View {
                         }
                     },
                     annotating: screenshotDocument != nil,
-                    windowLongPressEnabled: screenshotDocument == nil,
+                    windowLongPressEnabled: showsBrowsingControls,
                     canTrashImage: viewModel.canTrashCurrentImage,
                     canUndoDeletion: viewModel.canUndoDeletion,
                     photoRating: viewModel.canRate ? viewModel.ratings[viewModel.currentURL] ?? 0 : nil,
@@ -167,7 +171,7 @@ struct ImageViewerView: View {
                 )
                 .id(viewModel.sessionID)
                 .overlay(alignment: closeButtonOnLeft ? .topTrailing : .topLeading) {
-                    if !titleBarVisible && screenshotDocument == nil && slideshowChromeVisible {
+                    if !titleBarVisible && showsBrowsingControls && slideshowChromeVisible {
                         HStack(spacing: 8) {
                             Text(viewModel.zoomPercentageText)
                                 .font(.system(size: 13, weight: .semibold))
@@ -206,7 +210,7 @@ struct ImageViewerView: View {
                         }
 
                         ZStack {
-                            if screenshotDocument == nil {
+                            if showsBrowsingControls {
                                 viewerControls
                                     .onGeometryChange(for: CGRect.self) { proxy in
                                         proxy.frame(in: .named("viewerCanvas"))
@@ -221,7 +225,7 @@ struct ImageViewerView: View {
                     .clipped()
                 }
                 .overlay(alignment: .trailing) {
-                    if screenshotDocument == nil, slideshowChromeVisible, imageParametersVisible {
+                    if showsBrowsingControls, slideshowChromeVisible, imageParametersVisible {
                         imageInfoPanel
                             .frame(maxHeight: max(0, viewerHeight / 2 - hudPadding))
                             .padding(.trailing, ImageParametersPanelLayout.trailingPadding)
@@ -285,8 +289,8 @@ struct ImageViewerView: View {
             if viewModel.image != nil || viewModel.isVideo {
                 GeometryReader { geometry in
                     imageNavigationControls
-                        .opacity(screenshotDocument == nil && slideshowChromeVisible ? 1 : 0)
-                        .allowsHitTesting(screenshotDocument == nil && slideshowChromeVisible)
+                        .opacity(showsBrowsingControls && slideshowChromeVisible ? 1 : 0)
+                        .allowsHitTesting(showsBrowsingControls && slideshowChromeVisible)
                         .onChange(of: geometry.size, initial: true) { _, size in
                             viewerHeight = size.height
                             hover.resize(size, fullScreen: isFullScreen)
@@ -308,7 +312,7 @@ struct ImageViewerView: View {
             }
         }
         .overlay(alignment: .topTrailing) {
-            if (viewModel.canRate || viewModel.video != nil) && screenshotDocument == nil {
+            if (viewModel.canRate || viewModel.video != nil) && showsBrowsingControls {
                 VStack(alignment: .trailing, spacing: 6) {
                     HStack(spacing: 8) {
                         if viewModel.isVideo {
@@ -337,7 +341,7 @@ struct ImageViewerView: View {
             }
         }
         .overlay(alignment: closeButtonOnLeft ? .topLeading : .topTrailing) {
-            if !titleBarVisible && screenshotDocument == nil && slideshowChromeVisible {
+            if !titleBarVisible && showsBrowsingControls && slideshowChromeVisible {
                 Button(action: onCloseViewer) {
                     Image(systemName: "xmark")
                         .font(.system(size: 12, weight: .bold))

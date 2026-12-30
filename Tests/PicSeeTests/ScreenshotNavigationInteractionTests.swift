@@ -650,6 +650,65 @@ final class ScreenshotNavigationInteractionTests: XCTestCase {
         }
     }
 
+    func testAutomaticEditorHidesBrowsingControlsFromFirstFrame() throws {
+        let prefs = ViewerPreferences.shared
+        let saved = prefs.snapshot
+        defer {
+            prefs.set(\.titleBarVisible, to: saved.titleBarVisible)
+            prefs.set(\.fileInfoVisible, to: saved.fileInfoVisible)
+            prefs.set(\.closeButtonOnLeft, to: saved.closeButtonOnLeft)
+        }
+        prefs.set(\.titleBarVisible, to: false)
+        prefs.set(\.fileInfoVisible, to: true)
+        prefs.set(\.closeButtonOnLeft, to: false)
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: ViewerPreferencesSnapshot.annotateOnOpenKey)
+        defaults.set(true, forKey: ViewerPreferencesSnapshot.ratingsKey)
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Fixtures/ocr-test.png")
+        let model = ImageViewerViewModel(loadingMode: .immediate, imageURL: url, defaults: defaults)
+        let window = ViewerWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 600),
+                                  styleMask: .borderless, backing: .buffered, defer: false)
+        window.viewerModel = model
+        let host = NSHostingView(rootView: ImageViewerView(viewModel: model, updateChecker: nil,
+            onTitleBarVisibilityChanged: { _ in }, onFixedWindowChanged: { _ in }, onRequestDeletion: {}))
+        window.contentView = host
+        defer { window.orderOut(nil); model.closeViewer() }
+        // The fixture leaves solid margins on both sides. Check for the glyphs in each
+        // corner before allowing SwiftUI's opening task to run, then after returning to browse.
+        func checkBadges(visible: Bool, line: UInt = #line) throws {
+            host.layoutSubtreeIfNeeded()
+            let width = host.bounds.width
+            let rect = CGRect(x: 0, y: 0, width: width, height: 60)
+            let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: rect))
+            host.cacheDisplay(in: rect, to: rep)
+            let scale = CGFloat(rep.pixelsWide) / width
+            for (label, start) in [("zoom", 16.0), ("file", 91.0), ("rating", width - 120), ("close", width - 42)] {
+                var low: CGFloat = 1
+                var high: CGFloat = 0
+                for x in Int(start * scale)..<Int((start + 28) * scale) {
+                    for y in Int(19 * scale)..<Int(36 * scale) {
+                        let value = try XCTUnwrap(rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)).redComponent
+                        low = min(low, value)
+                        high = max(high, value)
+                    }
+                }
+                XCTAssertEqual(high - low > 0.10, visible, label, line: line)
+            }
+        }
+        window.orderFront(nil)
+        try checkBadges(visible: false)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        XCTAssertTrue(model.isScreenshotEditing)
+        try checkBadges(visible: false)
+        try XCTUnwrap(window.annotationCanvas).cancelOperation(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        XCTAssertFalse(model.isScreenshotEditing)
+        try checkBadges(visible: true)
+    }
+
     func testAutomaticAnnotationOnlyOncePerSession() async throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

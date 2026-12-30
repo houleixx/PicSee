@@ -102,12 +102,19 @@ final class ImageViewerViewModel: ObservableObject {
         set { fileOperationMessage = newValue.map { value in { value } } }
     }
     @Published private var deletions: [TrashBatch] = []
-    private var checkedAnnotationSession: UUID?
+    @Published private var checkedAnnotationSession: UUID?
+
+    // The first frame can be rendered before the view's opening task runs.
+    var isPreparingAutomaticAnnotation: Bool {
+        checkedAnnotationSession != sessionID && preferences.snapshot.annotateOnOpen
+            && currentURL.isFileURL && !isVideo && (isImageLoading || image != nil)
+    }
 
     func consumeAnnotationOnOpen() -> Bool {
         guard !isImageLoading, checkedAnnotationSession != sessionID else { return false }
+        let shouldOpen = isPreparingAutomaticAnnotation && !isScreenshotEditing
         checkedAnnotationSession = sessionID
-        return currentURL.isFileURL && preferences.snapshot.annotateOnOpen && image != nil && !isScreenshotEditing
+        return shouldOpen
     }
 
     @Published var isScreenshotEditing = false {

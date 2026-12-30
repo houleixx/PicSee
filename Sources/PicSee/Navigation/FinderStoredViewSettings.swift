@@ -36,22 +36,46 @@ struct FinderStoredViewSettings {
         return field
     }
 
-    var supportsGrouping: Bool { !hasGrouping || dateGroup != nil }
+    var mediaGroup: FinderMediaGrouping? {
+        guard let group else { return nil }
+        switch group {
+        case "Finder Tags", "Tags", "Tag", "User Tags", "Label", "tags": return .tags
+        default:
+            switch Self.field(group) {
+            case .size: return .size
+            case .kind: return .kind
+            default: return nil
+            }
+        }
+    }
+
+    var supportsGrouping: Bool { !hasGrouping || dateGroup != nil || mediaGroup != nil }
+
+    func sorted(_ urls: [URL], by rule: ImageSortOrder) -> [URL]? {
+        guard supportsGrouping, let sorted = rule.sorted(urls, groupedBy: dateGroup) else { return nil }
+        guard let mediaGroup else { return sorted }
+        return mediaGroup.partition(sorted)
+    }
 
     // Finder's scripting dictionary has no Date Added column. Even a visible
     // Date Added sort can be reported as Name, with Name's own direction.
     var savedAddedDateOrder: ImageSortOrder? {
+        guard let order = savedListOrder, order.field == .addedDate else { return nil }
+        return order
+    }
+
+    var savedListOrder: ImageSortOrder? {
         guard let list = listOptions, let name = list["sortColumn"] as? String,
-              Self.field(name) == .addedDate else { return nil }
+              let field = Self.field(name) else { return nil }
         let column: [String: Any]?
         if let columns = list["columns"] as? [[String: Any]] {
-            column = columns.first { $0["identifier"] as? String == "dateAdded" }
+            column = columns.first { $0["identifier"] as? String == name }
         } else {
-            column = (list["columns"] as? [String: [String: Any]])?["dateAdded"]
+            column = (list["columns"] as? [String: [String: Any]])?[name]
         }
         guard let column, column["visible"] as? Bool == true,
               let ascending = column["ascending"] as? Bool else { return nil }
-        return ImageSortOrder(field: .addedDate, ascending: ascending)
+        return ImageSortOrder(field: field, ascending: ascending)
     }
 
     private var listOptions: [String: Any]? {
@@ -79,6 +103,26 @@ struct FinderStoredViewSettings {
         return ImageSortOrder(field: field, ascending: !field.isDate && field != .size)
     }
 
+    // Gallery has a separate numeric arrangement. It does not use the list
+    // sort column or a GRP0 left by another view of the same folder.
+    var galleryOrder: ImageSortOrder? {
+        guard let data = records["glvp"],
+              let options = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let code = options["arrangeBy"] as? Int else { return nil }
+        let field: ImageSortOrder.Field
+        switch code {
+        case 0: field = .name
+        case 1: field = .modificationDate
+        case 2: field = .creationDate
+        case 4: field = .addedDate
+        case 5: field = .size
+        case 6: field = .kind
+        case 7: field = .tags
+        default: return nil // Last opened is not the filesystem's last access date.
+        }
+        return ImageSortOrder(field: field, ascending: !field.isDate && field != .size)
+    }
+
     var columnOrder: ImageSortOrder? {
         guard let key = columnOptions["ArrangeBy"] as? String, let field = Self.field(key) else { return nil }
         let rule = ImageSortOrder(field: field, ascending: !field.isDate && field != .size)
@@ -99,6 +143,7 @@ struct FinderStoredViewSettings {
         case "modd", "Date Modified", "dateModified": .modificationDate
         case "logs", "Size", "size": .size
         case "kipl", "kind", "Kind": .kind
+        case "Finder Tags", "Tags", "tags": .tags
         default: nil
         }
     }

@@ -94,6 +94,7 @@
 "添加日期" = "Date Added";
 "文件名" = "File Name";
 "文件大小" = "File Size";
+"标签" = "Tags";
 "种类" = "Kind";
 "%1$@%2$@" = "%1$@ — %2$@";
 "未能读取 Finder 顺序，当前按名称升序" = "Couldn’t read Finder order; sorting by name in ascending order";

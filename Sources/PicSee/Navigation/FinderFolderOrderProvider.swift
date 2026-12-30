@@ -26,7 +26,9 @@ struct FilenameFolderOrderProvider: FinderFolderOrderProviding {
 }
 
 private enum FinderOrderInstruction: Equatable {
-    case icons
+    case icons(ImageSortOrder?)
+    case gallery
+    case storedList
     case exact([URL])
     case positions([PositionedURL])
     case rule(ImageSortOrder)
@@ -113,10 +115,14 @@ struct FinderFolderOrderProvider: FinderFolderOrderProviding {
         let status: String
         let settings = settingsReader(folderURL)
         var instruction = instruction
-        if instruction == .icons, !settings.hasGrouping, directory.itemCount <= Self.liveIconLimit,
-           let output = scriptRunner(Self.scriptSource(folderURL: folderURL, readPositions: true)),
-           case let .positions(positions) = Self.parseInstruction(output) {
-            instruction = .positions(positions)
+        var liveIconRule: ImageSortOrder?
+        if case .icons(let rule) = instruction {
+            liveIconRule = rule
+            if !settings.hasGrouping, directory.itemCount <= Self.liveIconLimit,
+               let output = scriptRunner(Self.scriptSource(folderURL: folderURL, readPositions: true)),
+               case let .positions(positions) = Self.parseInstruction(output) {
+                instruction = .positions(positions)
+            }
         }
         switch instruction {
         case .icons, .positions:
@@ -127,8 +133,11 @@ struct FinderFolderOrderProvider: FinderFolderOrderProviding {
                 urls = live
                 status = L10n.text("按 Finder 图标位置")
             } else if let rule = settings.iconOrder {
-                urls = rule.sorted(directoryURLs, groupedBy: settings.dateGroup)
+                urls = settings.sorted(directoryURLs, by: rule)
                 status = L10n.text("按 Finder 保存的排列：") + rule.title
+            } else if let rule = liveIconRule {
+                urls = settings.sorted(directoryURLs, by: rule)
+                status = L10n.text("跟随 Finder：") + rule.title
             } else {
                 guard !settings.hasGrouping else { return .unavailable }
                 let icons = directoryURLs.compactMap { url -> PositionedURL? in
@@ -145,20 +154,31 @@ struct FinderFolderOrderProvider: FinderFolderOrderProviding {
             }
             let saved = liveRule.field == .name ? settings.savedAddedDateOrder : nil
             let rule = saved ?? liveRule
-            urls = rule.sorted(directoryURLs, groupedBy: settings.dateGroup)
+            urls = settings.sorted(directoryURLs, by: rule)
             status = (saved == nil ? L10n.text("跟随 Finder：") : L10n.text("按 Finder 保存的排列：")) + rule.title
+        case .storedList:
+            guard let rule = settings.savedListOrder else { return .unavailable }
+            urls = settings.sorted(directoryURLs, by: rule)
+            status = L10n.text("按 Finder 保存的排列：") + rule.title
         case .savedList(let ascending):
             guard let rule = settings.listOrder(ascending: ascending) else { return .unavailable }
-            urls = rule.sorted(directoryURLs, groupedBy: settings.dateGroup)
+            urls = settings.sorted(directoryURLs, by: rule)
+            status = L10n.text("按 Finder 保存的排列：") + rule.title
+        case .gallery:
+            guard let rule = settings.galleryOrder else { return .unavailable }
+            urls = rule.sorted(directoryURLs)
             status = L10n.text("按 Finder 保存的排列：") + rule.title
         case .column:
             guard let rule = settings.columnOrder else { return .unavailable }
-            urls = rule.sorted(directoryURLs, groupedBy: settings.dateGroup)
+            urls = settings.sorted(directoryURLs, by: rule)
             status = L10n.text("按 Finder 保存的排列：") + rule.title
         case .exact(let ordered):
-            guard !settings.hasGrouping else { return .unavailable }
+            guard !settings.hasGrouping || settings.mediaGroup != nil else { return .unavailable }
             let normalize = Self.folderMapper(folderURL)
-            urls = Self.validatedImageOrder(ordered.map(normalize), directoryURLs: directoryURLs)
+            guard let valid = Self.validatedImageOrder(ordered.map(normalize), directoryURLs: directoryURLs)
+            else { return .unavailable }
+            if let group = settings.mediaGroup { urls = group.partition(valid) }
+            else { urls = valid }
             status = L10n.text("跟随 Finder")
         }
         return urls.map { FolderOrderingResult(urls: $0, status: status) } ?? .unavailable
@@ -180,7 +200,7 @@ struct FinderFolderOrderProvider: FinderFolderOrderProviding {
     static func parseOutput(_ output: String) -> [URL]? {
         guard let instruction = parseInstruction(output) else { return nil }
         switch instruction {
-        case .rule, .column, .savedList, .icons: return nil
+        case .rule, .column, .savedList, .storedList, .icons, .gallery: return nil
         case let .exact(urls):
             return urls
         case let .positions(positionedURLs):
@@ -232,6 +252,16 @@ struct FinderFolderOrderProvider: FinderFolderOrderProviding {
     static func scriptSource(folderURL: URL, readPositions: Bool = false) -> String {
         let folder = folderURL.standardizedFileURL
         let folderLiteral = appleScriptLiteral(folder.absoluteString)
+        let iconQuery = readPositions ? "return my encodePositions(target of finderWindow)" : """
+        try
+            set arrangementRule to arrangement of icon view options of finderWindow
+            if arrangementRule is arranged by size then return "ICON" & tab & "size"
+            if arrangementRule is arranged by modification date then return "ICON" & tab & "modificationDate"
+            if arrangementRule is arranged by creation date then return "ICON" & tab & "creationDate"
+            if arrangementRule is arranged by kind then return "ICON" & tab & "kind"
+        end try
+        return "ICON"
+        """
         let physicalLiteral = appleScriptLiteral((physicalFolder(folder) ?? folder).absoluteString)
         return """
         on reversedItems(itemsToReverse)
@@ -300,10 +330,14 @@ struct FinderFolderOrderProvider: FinderFolderOrderProviding {
                 try
                     set viewMode to current view of finderWindow
                     if viewMode is list view then
-                        set activeColumn to sort column of list view options of finderWindow
-                        set activeColumnName to name of activeColumn
-                        set directionName to "ASC"
-                        if (sort direction of activeColumn) is reversed then set directionName to "DESC"
+                        try
+                            set activeColumn to sort column of list view options of finderWindow
+                            set activeColumnName to name of activeColumn
+                            set directionName to "ASC"
+                            if (sort direction of activeColumn) is reversed then set directionName to "DESC"
+                        on error
+                            return "STORED_LIST"
+                        end try
                         if activeColumnName is name column then
                             return "RULE" & tab & "name" & tab & directionName
                         else if activeColumnName is modification date column then
@@ -328,11 +362,11 @@ struct FinderFolderOrderProvider: FinderFolderOrderProviding {
                         end if
                         return my encodeOrdered(orderedItems)
                     else if viewMode is icon view then
-                        \(readPositions ? "return my encodePositions(target of finderWindow)" : "return \"ICON\"")
+                        \(iconQuery)
                     else if viewMode is column view then
                         return "COLUMN"
                     else if viewMode is group view then
-                        return "UNSUPPORTED_VIEW"
+                        return "GALLERY"
                     else
                         return ""
                     end if
@@ -358,8 +392,13 @@ struct FinderFolderOrderProvider: FinderFolderOrderProviding {
         case "LIST_SAVED":
             guard header.count == 2, ["ASC", "DESC"].contains(header[1]) else { return nil }
             return .savedList(ascending: header[1] == "ASC")
-        case "ICON": return .icons
+        case "STORED_LIST": return .storedList
+        case "ICON":
+            if header.count == 1 { return .icons(nil) }
+            guard header.count == 2, let field = ImageSortOrder.Field(rawValue: header[1]) else { return nil }
+            return .icons(ImageSortOrder(field: field, ascending: !field.isDate && field != .size))
         case "COLUMN": return .column
+        case "GALLERY": return .gallery
         case "ORDERED":
             let urls = lines.dropFirst().compactMap(fileURL)
             guard urls.count == lines.count - 1, !urls.isEmpty else { return nil }

@@ -794,6 +794,12 @@ final class ScreenshotCanvasNSView: NSView, NSTextFieldDelegate {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        // The editor remains mounted during its fade-out. Return input to the viewer immediately.
+        if (window as? ViewerWindow)?.viewerModel?.isScreenshotEditing == false { return nil }
+        return super.hitTest(point)
+    }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if let window {

@@ -584,6 +584,72 @@ final class ScreenshotNavigationInteractionTests: XCTestCase {
         }
     }
 
+    func testEscapeReturnsRightMouseCloseGestureToViewerDuringEditorFade() throws {
+        let key = ImageCloseGesturePreference.defaultsKey
+        let prior = UserDefaults.standard.object(forKey: key)
+        UserDefaults.standard.set(true, forKey: key)
+        ViewerPreferences.shared.reload()
+        defer {
+            UserDefaults.standard.set(prior, forKey: key)
+            ViewerPreferences.shared.reload()
+        }
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: ViewerPreferencesSnapshot.annotateOnOpenKey)
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Fixtures/ocr-test.png")
+        func settle(_ seconds: Double) {
+            if seconds > 0 { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }
+        }
+        for delay in [0.0, 0.01, 0.05, 0.1, 0.2, 0.4] {
+            let model = ImageViewerViewModel(loadingMode: .immediate, imageURL: url, defaults: defaults)
+            let window = ViewerWindow(contentRect: CGRect(x: 100, y: 100, width: 800, height: 600), styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.viewerModel = model
+            let host = NSHostingView(rootView: ImageViewerView(viewModel: model, updateChecker: nil,
+                onTitleBarVisibilityChanged: { _ in }, onFixedWindowChanged: { _ in }, onRequestDeletion: {}))
+            window.contentView = host
+            window.makeKeyAndOrderFront(nil)
+            defer { window.orderOut(nil); model.closeViewer() }
+            let deadline = Date().addingTimeInterval(3)
+            while window.annotationCanvas == nil && Date() < deadline { settle(0.02) }
+            let editor = try XCTUnwrap(window.annotationCanvas)
+            let canvas: CanvasNSView = try XCTUnwrap(find(in: host))
+            canvas.debugReloadGesturePreferences()
+            canvas.debugCloseGestureMenuPresenter = { _, _, _ in XCTFail("Unexpected context menu") }
+            XCTAssertTrue(model.isScreenshotEditing)
+            let start = CGPoint(x: 360, y: 350)
+            XCTAssertTrue(host.hitTest(host.convert(start, from: nil)) === editor)
+            let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
+                charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+            window.sendEvent(escape)
+            settle(delay)
+            XCTAssertFalse(model.isScreenshotEditing)
+            XCTAssertTrue(window.isVisible)
+            let hit = host.hitTest(host.convert(start, from: nil))
+            guard hit !== editor else { return XCTFail("Editor intercepted gesture after \(delay)s") }
+            let turn = CGPoint(x: 360, y: 290)
+            let end = CGPoint(x: 420, y: 290)
+            let events: [(NSEvent.EventType, CGPoint)] = [
+                (.rightMouseDown, start), (.rightMouseDragged, turn),
+                (.rightMouseDragged, end), (.rightMouseUp, end)
+            ]
+            for (type, point) in events {
+                let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point,
+                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+                NSApp.sendEvent(event)
+                settle(0.02)
+            }
+            settle(0.3)
+            XCTAssertFalse(window.isVisible, "Gesture failed after \(delay)s")
+            XCTAssertFalse(model.isScreenshotEditing)
+        }
+    }
+
     func testAutomaticAnnotationOnlyOncePerSession() async throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

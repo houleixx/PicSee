@@ -2,6 +2,8 @@ import Darwin
 import Foundation
 import SQLite3
 
+enum RatingScope: Equatable { case folder, allRated }
+
 enum RatingFilter: Hashable {
     case all, unrated, rated, minimum(Int), exact(Int)
     case selected(Set<Int>)
@@ -77,34 +79,78 @@ actor PhotoRatings {
     func save(_ stars: Int, for url: URL) throws {
         guard (0...5).contains(stars), let id = identity(url) else { throw CocoaError(.fileNoSuchFile) }
         let sql = stars == 0 ? "DELETE FROM ratings WHERE id=?" :
-            "INSERT OR REPLACE INTO ratings(id,stars) VALUES(?,?)"
+            "INSERT OR REPLACE INTO ratings(id,stars,path) VALUES(?,?,?)"
         try database().withStatement(sql) { stmt in
             try bind(id, to: stmt)
-            if stars > 0 { sqlite3_bind_int(stmt, 2, Int32(stars)) }
+            if stars > 0 {
+                sqlite3_bind_int(stmt, 2, Int32(stars))
+                try bind(url.standardizedFileURL.path, to: stmt, index: 3)
+            }
             guard sqlite3_step(stmt) == SQLITE_DONE else { throw Database.Failure() }
         }
     }
 
     func read(_ urls: [URL]) throws -> [URL: Int] {
-        try database().withStatement("SELECT stars FROM ratings WHERE id=?") { stmt in
+        let db = try database()
+        var repairs: [(String, String)] = []
+        let result = try db.withStatement("SELECT stars,path FROM ratings WHERE id=?") { stmt in
             var result: [URL: Int] = [:]
             for url in urls {
                 guard let id = identity(url) else { continue }
                 sqlite3_reset(stmt)
                 try bind(id, to: stmt)
                 switch sqlite3_step(stmt) {
-                case SQLITE_ROW: result[url] = Int(sqlite3_column_int(stmt, 0))
+                case SQLITE_ROW:
+                    result[url] = Int(sqlite3_column_int(stmt, 0))
+                    let path = url.standardizedFileURL.path
+                    let stored = sqlite3_column_text(stmt, 1).map { String(cString: $0) }
+                    if stored != path { repairs.append((id, path)) }
                 case SQLITE_DONE: result[url] = 0
                 default: throw Database.Failure()
                 }
             }
             return result
         }
+        // Repair only an existing rating; never recreate a rating cleared by
+        // another process between the read and the update.
+        if !repairs.isEmpty {
+            try db.withStatement("UPDATE ratings SET path=? WHERE id=?") { stmt in
+                for (id, path) in repairs {
+                    sqlite3_reset(stmt)
+                    try bind(path, to: stmt)
+                    try bind(id, to: stmt, index: 2)
+                    guard sqlite3_step(stmt) == SQLITE_DONE else { throw Database.Failure() }
+                }
+            }
+        }
+        return result
     }
 
-    private func bind(_ id: String, to stmt: OpaquePointer) throws {
+    /// Enumerate only known rated paths. Missing paths, replaced files and old
+    /// rows without a path remain in the database for future browsing repairs.
+    func allRated() throws -> [URL: Int] {
+        try database().withStatement("SELECT id,stars,path FROM ratings WHERE path IS NOT NULL") { stmt in
+            var result: [URL: Int] = [:]
+            while !Task.isCancelled {
+                switch sqlite3_step(stmt) {
+                case SQLITE_ROW:
+                    guard let id = sqlite3_column_text(stmt, 0),
+                          let path = sqlite3_column_text(stmt, 2) else { continue }
+                    let url = URL(fileURLWithPath: String(cString: path)).standardizedFileURL
+                    guard FolderImageNavigator.isBrowsableMedia(url),
+                          identity(url) == String(cString: id) else { continue }
+                    result[url] = Int(sqlite3_column_int(stmt, 1))
+                case SQLITE_DONE: return result
+                default: throw Database.Failure()
+                }
+            }
+            throw CancellationError()
+        }
+    }
+
+    private func bind(_ value: String, to stmt: OpaquePointer, index: Int32 = 1) throws {
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-        guard sqlite3_bind_text(stmt, 1, id, -1, transient) == SQLITE_OK else { throw Database.Failure() }
+        guard sqlite3_bind_text(stmt, index, value, -1, transient) == SQLITE_OK else { throw Database.Failure() }
     }
 
     private final class Database {
@@ -123,10 +169,34 @@ actor PhotoRatings {
             sqlite3_busy_timeout(db, 1000)
             let schema = """
             CREATE TABLE IF NOT EXISTS ratings (
-                id TEXT PRIMARY KEY, stars INTEGER NOT NULL CHECK(stars BETWEEN 1 AND 5)
+                id TEXT PRIMARY KEY, stars INTEGER NOT NULL CHECK(stars BETWEEN 1 AND 5), path TEXT
             )
             """
-            guard sqlite3_exec(db, schema, nil, nil, nil) == SQLITE_OK else { throw Failure() }
+            // Serialize the schema check across PicSee processes. Legacy rows
+            // keep NULL paths until they are rated or encountered again.
+            guard sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK else {
+                throw Failure()
+            }
+            do {
+                guard sqlite3_exec(db, schema, nil, nil, nil) == SQLITE_OK else { throw Failure() }
+                let hasPath = try withStatement("PRAGMA table_info(ratings)") { stmt in
+                    while true {
+                        switch sqlite3_step(stmt) {
+                        case SQLITE_ROW:
+                            if let column = sqlite3_column_text(stmt, 1), String(cString: column) == "path" { return true }
+                        case SQLITE_DONE: return false
+                        default: throw Failure()
+                        }
+                    }
+                }
+                if !hasPath {
+                    guard sqlite3_exec(db, "ALTER TABLE ratings ADD COLUMN path TEXT", nil, nil, nil) == SQLITE_OK else { throw Failure() }
+                }
+                guard sqlite3_exec(db, "COMMIT", nil, nil, nil) == SQLITE_OK else { throw Failure() }
+            } catch {
+                sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
+                throw error
+            }
         }
 
         deinit { sqlite3_close(db) }

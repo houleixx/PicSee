@@ -335,7 +335,8 @@ private struct FolderOverviewView: View {
         let selected = model.overviewSelection.selected(in: urls, current: model.currentURL)
         VStack(spacing: 0) {
             HStack(spacing: 6) {
-                Text(model.currentURL.isFileURL ? model.currentURL.deletingLastPathComponent().lastPathComponent : "")
+                Text(model.ratingScope == .allRated ? L10n.text("所有已评分") :
+                     (model.currentURL.isFileURL ? model.currentURL.deletingLastPathComponent().lastPathComponent : ""))
                     .font(.headline)
                     .lineLimit(1)
                 Spacer()

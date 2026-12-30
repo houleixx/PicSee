@@ -37,6 +37,46 @@ final class ViewerWindowTests: XCTestCase {
         XCTAssertEqual(manager.currentWindow?.frame, base)
     }
 
+    func testFixedSidebarReopensWithoutAccumulatingWidth() throws {
+        _ = NSApplication.shared
+        let defaults = UserDefaults.standard
+        let keys = ["PicSee.FixedWindowFrameEnabled", "PicSee.FixedWindowFrame", WindowFramePreference.defaultsKey]
+        let original = keys.map { defaults.object(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, original) { defaults.set(value, forKey: key) }
+            ViewerPreferences.shared.reload()
+        }
+        let screen = try XCTUnwrap(NSScreen.main).visibleFrame
+        let base = NSRect(x: screen.minX + 10, y: screen.minY + 50, width: 480, height: 320)
+        WindowFramePreference.saveFixedFrame(base)
+        WindowFramePreference.setFixedEnabled(true)
+        let suite = "PicSee.FixedSidebar.\(UUID())"
+        let sidebar = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { sidebar.removePersistentDomain(forName: suite) }
+        let preference = SidebarWindowPreference(defaults: sidebar)
+        preference.prefersSidebar = true
+        preference.isSidebarVisible = true
+        sidebar.set(NSStringFromRect(screen), forKey: "PicSee.FolderOverview.SidebarFrame")
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Fixtures/ocr-test.png")
+        let manager = WindowManager(updateChecker: nil, finderOrderProvider: FilenameFolderOrderProvider(),
+                                    loadingMode: .immediate, sidebarDefaults: sidebar)
+        for _ in 0..<2 {
+            manager.openViewer(for: fixture, presentsWindow: false)
+            let window = try XCTUnwrap(manager.currentWindow)
+            let expanded = SidebarWindowPreference.toggledFrame(from: base, visible: true, in: screen)
+            XCTAssertEqual(window.frame, expanded)
+            XCTAssertEqual(window.maxSize, expanded.size)
+            manager.toggleFolderOverview()
+            XCTAssertEqual(window.frame, base)
+            manager.toggleFolderOverview()
+            XCTAssertEqual(window.frame, expanded)
+            manager.captureFixedWindowFrame()
+            window.close()
+            XCTAssertEqual(WindowFramePreference.fixedFrame(fitting: screen, minimumSize: .zero), base)
+        }
+    }
+
     func testOverviewButtonRestoresMinimizedWindowThenClosesIt() async throws {
         _ = NSApplication.shared
         let suite = "PicSee.OverviewToggle.\(UUID())"
@@ -237,22 +277,24 @@ final class ViewerWindowTests: XCTestCase {
         model.selectOverviewImage(portrait)
         settle()
         XCTAssertEqual(model.currentURL, portrait)
-        XCTAssertEqual(window.frame, frame)
+        let portraitFrame = window.frame
+        XCTAssertGreaterThan(portraitFrame.height, frame.height)
+        XCTAssertEqual(canvas.bounds.width, window.contentView!.bounds.width - 215, accuracy: 1)
         model.rotateLeft()
         settle()
-        XCTAssertEqual(window.frame, frame)
+        XCTAssertGreaterThan(window.frame.width, portraitFrame.width)
+        XCTAssertLessThan(window.frame.height, portraitFrame.height)
         model.zoomIn()
         settle()
-        XCTAssertEqual(window.frame, frame)
-        XCTAssertGreaterThan(model.zoomScale, 1)
-        // Move as well as resize the sidebar; closing must use this live frame.
-        window.setFrame(NSRect(x: 160, y: 160, width: 790, height: 460), display: true)
-        let manualFrame = window.frame
-        XCTAssertNotEqual(manualFrame, frame)
+        XCTAssertTrue(model.isOverviewSidebarVisible)
+        XCTAssertEqual(canvas.bounds.width, window.contentView!.bounds.width - 215, accuracy: 1)
         model.navigateToPrevious()
         settle()
         XCTAssertEqual(model.currentURL, landscape)
-        XCTAssertEqual(window.frame, manualFrame)
+        XCTAssertNotEqual(window.frame.size, portraitFrame.size)
+        // Toggle from the live frame without saving a separate sidebar frame.
+        window.setFrame(NSRect(x: 160, y: 160, width: 790, height: 460), display: true)
+        let manualFrame = window.frame
         let canvasWidth = canvas.bounds.width
         // A surrounding SwiftUI animation must not slide the sidebar or resize the canvas.
         withAnimation(.linear(duration: 1)) { manager.toggleFolderOverview() }
@@ -282,7 +324,9 @@ final class ViewerWindowTests: XCTestCase {
         settle()
         XCTAssertNotNil(reopened.currentViewModel?.image)
         XCTAssertTrue(reopened.currentViewModel?.isOverviewSidebarVisible == true)
-        XCTAssertEqual(reopened.currentWindow?.frame, manualFrame)
+        XCTAssertEqual(reopened.currentWindow?.frame.size, portraitFrame.size)
+        XCTAssertNotEqual(reopened.currentWindow?.frame, manualFrame)
+        XCTAssertNil(defaults.object(forKey: "PicSee.FolderOverview.SidebarFrame"))
         reopened.currentWindow?.close()
         XCTAssertTrue(model.isOverviewSidebarVisible)
         manager.showFolderOverview(.window)

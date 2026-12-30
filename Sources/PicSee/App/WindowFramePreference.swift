@@ -146,14 +146,13 @@ enum WindowResizeGeometry {
     }
 }
 
-/// The docked gallery owns a separate frame, independent of media dimensions.
+/// Sidebar state is independent of the shared viewer frame.
 struct SidebarWindowPreference {
     static let sidebarWidth: CGFloat = 214
-    private static let sidebarExtent = sidebarWidth + 1 // Including the divider.
+    static let sidebarExtent = sidebarWidth + 1 // Including the divider.
     let defaults: UserDefaults
     private let modeKey = "PicSee.FolderOverview.UseSidebar"
     private let visibilityKey = "PicSee.FolderOverview.SidebarVisible"
-    private let frameKey = "PicSee.FolderOverview.SidebarFrame"
 
     func registerDefaults() {
         defaults.register(defaults: [modeKey: true, visibilityKey: false])
@@ -187,25 +186,29 @@ struct SidebarWindowPreference {
         return WindowResizeGeometry.clamped(target, to: screen, minimumSize: minimum)
     }
 
-    func save(_ frame: NSRect) {
-        defaults.set(NSStringFromRect(frame), forKey: frameKey)
+    static func viewerFrame(_ frame: NSRect, excluding sidebar: CGFloat) -> NSRect {
+        guard sidebar > 0 else { return frame }
+        var result = frame
+        result.size.width = max(WindowPlacement.minimumWindowSize.width, frame.width - sidebar)
+        return result
+    }
+}
+
+extension NSWindow {
+    var viewerSidebarExtent: CGFloat {
+        (self as? ViewerWindow)?.viewerModel?.isOverviewSidebarVisible == true
+            ? SidebarWindowPreference.sidebarExtent : 0
     }
 
-    func frame(in screen: NSRect, otherScreens: [NSRect] = []) -> NSRect {
-        let minimum = NSSize(width: WindowPlacement.minimumWindowSize.width + Self.sidebarExtent,
-                             height: WindowPlacement.minimumWindowSize.height)
-        if let string = defaults.string(forKey: frameKey) {
-            let saved = NSRectFromString(string)
-            if saved.width > 0, saved.height > 0, saved.origin.x.isFinite, saved.origin.y.isFinite {
-                let display = otherScreens.first { $0.contains(NSPoint(x: saved.midX, y: saved.midY)) } ?? screen
-                return WindowResizeGeometry.clamped(saved, to: display, minimumSize: minimum)
-            }
-        }
-        let size = NSSize(width: min(1440, (screen.width * 0.8).rounded()),
-                          height: min(960, (screen.height * 0.85).rounded()))
-        let centered = NSRect(x: (screen.midX - size.width / 2).rounded(),
-                              y: (screen.midY - size.height / 2).rounded(),
-                              width: size.width, height: size.height)
-        return WindowResizeGeometry.clamped(centered, to: screen, minimumSize: minimum)
+    var viewerMinimumSize: NSSize {
+        var size = WindowPlacement.minimumWindowSize
+        size.width += viewerSidebarExtent
+        return size
+    }
+
+    func viewerContentSize(for frame: NSRect) -> NSSize {
+        var size = contentRect(forFrameRect: frame).size
+        size.width = max(1, size.width - viewerSidebarExtent)
+        return size
     }
 }

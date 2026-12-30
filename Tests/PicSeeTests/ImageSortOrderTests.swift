@@ -62,12 +62,120 @@ final class ImageSortOrderTests: XCTestCase {
         for output in ["RULE\tmodificationDate\tDESC", "RULE\tunknown\tDESC", "RULE\tname\tINVALID"] {
             let provider = FinderFolderOrderProvider(
                 { _ in output }, directoryReader: { _ in [image] }, permissionRequester: { true },
-                settingsReader: { _ in FinderStoredViewSettings(records: ["GRP0": Data("Kind".utf16BigEndianBytes)], columnOptions: [:]) }
+                settingsReader: { _ in FinderStoredViewSettings(records: ["GRP0": Data("Unknown Group".utf16BigEndianBytes)], columnOptions: [:]) }
             )
             let result = await provider.ordering(for: folder)
             XCTAssertNil(result.urls)
             XCTAssertTrue(result.status == L10n.text("暂不支持此分组组合，当前按名称升序") || result.status == FolderOrderingResult.unavailable.status)
         }
+    }
+
+    private func readGroup(_ group: String, _ files: [URL], output: String,
+                           arrangeBy: String = "name") async throws -> FolderOrderingResult {
+        let options = try PropertyListSerialization.data(fromPropertyList: ["arrangeBy": arrangeBy],
+                                                         format: .binary, options: 0)
+        let provider = FinderFolderOrderProvider({ _ in output }, directoryReader: { _ in files },
+            permissionRequester: { true }, settingsReader: { _ in
+                FinderStoredViewSettings(records: ["GRP0": Data(group.utf16BigEndianBytes), "icvp": options],
+                                         columnOptions: ["ArrangeBy": arrangeBy])
+            })
+        return await provider.ordering(for: folder)
+    }
+
+    func testSizeBandsAndIndependentNameOrderAcrossViews() async throws {
+        let small = try file("a.png", size: 99)
+        let edge = try file("b.png", size: 100)
+        let top = try file("z.png", size: 999)
+        let large = try file("x.png", size: 1000)
+        let files = [small, top, edge, large]
+        for output in ["ICON", "COLUMN", "RULE\tname\tASC"] {
+            let result = try await readGroup("Size", files, output: output)
+            XCTAssertEqual(result.urls, [large, edge, top, small])
+            XCTAssertEqual(result.navigationSnapshot, result.urls)
+        }
+        let reverse = try await readGroup("Size", files, output: "RULE\tname\tDESC")
+        XCTAssertEqual(reverse.urls, [large, top, edge, small])
+        let byDate = try await readGroup("Size", files, output: "COLUMN", arrangeBy: "pAdd")
+        let middle = try XCTUnwrap(ImageSortOrder(field: .addedDate, ascending: false).sorted([top, edge]))
+        XCTAssertEqual(byDate.urls, [large] + middle + [small])
+    }
+
+    func testKindGroupsPhotosTogetherAndPreservesMovieOrder() async throws {
+        let a = try file("a.mov"), b = try file("b.jpg"), c = try file("c.mp4"), d = try file("d.png")
+        for output in ["ICON", "COLUMN", "RULE\tname\tASC"] {
+            let result = try await readGroup("Kind", [c, d, b, a], output: output)
+            XCTAssertEqual(result.urls, [b, d, a, c])
+        }
+        let exact = "ORDERED\n" + [c, b, a, d].map(\.absoluteString).joined(separator: "\n")
+        let result = try await readGroup("Kind", [a, b, c, d], output: exact)
+        XCTAssertEqual(result.urls, [b, d, c, a])
+    }
+
+    func testTagsGroupByFirstNaturalTagWithoutRepeatingFiles() async throws {
+        let untagged = try file("a.png"), multi = try file("z.png")
+        let later = try file("b.png"), first = try file("c.png")
+        try (multi as NSURL).setResourceValue(["Project 10", "Project 2"], forKey: .tagNamesKey)
+        try (first as NSURL).setResourceValue(["Project 2"], forKey: .tagNamesKey)
+        try (later as NSURL).setResourceValue(["Project 10"], forKey: .tagNamesKey)
+        for group in ["Finder Tags", "Tags"] {
+            for output in ["ICON", "COLUMN", "RULE\tname\tASC"] {
+                let result = try await readGroup(group, [multi, untagged, later, first], output: output)
+                XCTAssertEqual(result.urls, [first, multi, later, untagged])
+            }
+        }
+    }
+
+    func testMissingLiveListColumnAndInvalidIconPositionsCanRecover() async throws {
+        let a = try file("a.png"), z = try file("z.png", size: 10)
+        let data = try PropertyListSerialization.data(fromPropertyList: [
+            "sortColumn": "size", "columns": [["identifier": "size", "visible": true, "ascending": false]]
+        ], format: .binary, options: 0)
+        for output in ["STORED_LIST", "ICON\tsize"] {
+            let provider = FinderFolderOrderProvider({ source in
+                source.contains("return my encodePositions") ? "POSITION\n\(a.absoluteString)\t-1\t-1" : output
+            }, directoryReader: { _ in [a, z] }, permissionRequester: { true }, settingsReader: { _ in
+                FinderStoredViewSettings(records: ["lsvC": data], columnOptions: [:])
+            })
+            let result = await provider.ordering(for: folder)
+            XCTAssertEqual(result.urls, [z, a])
+        }
+    }
+
+    func testGalleryUsesItsOwnArrangementAndIgnoresInactiveViewGrouping() async throws {
+        let a = try file("a.png", size: 1)
+        let z = try file("z.png", size: 1000)
+        let mappings: [(Int, ImageSortOrder.Field)] = [
+            (0, .name), (1, .modificationDate), (2, .creationDate), (4, .addedDate),
+            (5, .size), (6, .kind), (7, .tags)
+        ]
+        for (code, field) in mappings {
+            let data = try PropertyListSerialization.data(fromPropertyList: ["arrangeBy": code],
+                                                          format: .binary, options: 0)
+            let records = ["glvp": data, "GRP0": Data("Size".utf16BigEndianBytes)]
+            let settings = FinderStoredViewSettings(records: records, columnOptions: ["ArrangeBy": "logs"])
+            XCTAssertEqual(settings.galleryOrder?.field, field)
+            let provider = FinderFolderOrderProvider({ _ in "GALLERY" },
+                directoryReader: { _ in [a, z] }, permissionRequester: { true }, settingsReader: { _ in
+                    FinderStoredViewSettings(records: records, columnOptions: ["ArrangeBy": "logs"])
+                })
+            let result = await provider.ordering(for: folder)
+            XCTAssertEqual(result.urls, ImageSortOrder(field: field, ascending: !field.isDate && field != .size).sorted([a, z]))
+        }
+        let data = try PropertyListSerialization.data(fromPropertyList: ["arrangeBy": 3], format: .binary, options: 0)
+        XCTAssertNil(FinderStoredViewSettings(records: ["glvp": data], columnOptions: [:]).galleryOrder)
+    }
+
+    func testLivePositionOutranksBothIconRules() async throws {
+        let a = try file("a.png"), z = try file("z.png", size: 100)
+        let options = try PropertyListSerialization.data(fromPropertyList: ["arrangeBy": "size"], format: .binary, options: 0)
+        let provider = FinderFolderOrderProvider({ source in
+            source.contains("return my encodePositions") ?
+                "POSITION\n\(z.absoluteString)\t120\t30\n\(a.absoluteString)\t20\t30" : "ICON\tsize"
+        }, directoryReader: { _ in [z, a] }, permissionRequester: { true }, settingsReader: { _ in
+            FinderStoredViewSettings(records: ["icvp": options], columnOptions: [:])
+        })
+        let result = await provider.ordering(for: folder)
+        XCTAssertEqual(result.urls, [a, z])
     }
 
     func testDateGroupIsIndependentOfSortColumn() {

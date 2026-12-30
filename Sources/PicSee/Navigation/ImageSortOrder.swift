@@ -2,7 +2,7 @@ import Foundation
 
 struct ImageSortOrder: Equatable, Sendable {
     enum Field: String, Sendable {
-        case name, creationDate, modificationDate, addedDate, size, kind
+        case name, creationDate, modificationDate, addedDate, size, kind, tags
 
         var title: String {
             switch self {
@@ -12,6 +12,7 @@ struct ImageSortOrder: Equatable, Sendable {
             case .addedDate: L10n.text("添加日期")
             case .size: L10n.text("文件大小")
             case .kind: L10n.text("种类")
+            case .tags: L10n.text("标签")
             }
         }
 
@@ -69,6 +70,9 @@ struct ImageSortOrder: Equatable, Sendable {
         case .modificationDate: keys = [.contentModificationDateKey]
         case .addedDate: keys = [.addedToDirectoryDateKey]
         case .size: keys = [.fileSizeKey]
+        case .tags:
+            guard let names = Self.filename.sorted(urls) else { return nil }
+            return FinderMediaGrouping.tags.partition(names, ascendingTags: ascending)
         case .kind: keys = [.localizedTypeDescriptionKey]
         }
         var entries: [(url: URL, number: Double, text: String)] = []
@@ -77,6 +81,7 @@ struct ImageSortOrder: Equatable, Sendable {
             let number: Double?
             var text = url.lastPathComponent
             switch field {
+            case .tags: return nil // Handled before reading metadata.
             case .name: number = 0
             case .creationDate: number = values.creationDate?.timeIntervalSince1970
             case .modificationDate: number = values.contentModificationDate?.timeIntervalSince1970

@@ -84,6 +84,23 @@ struct OverviewManagementTests {
         #expect(OverviewFileManagement.changedEntries(try OverviewFileManagement.rename([one], base: "Trip-001")).isEmpty)
     }
 
+    @Test func sourceRemovedAfterPreviewStopsEntireBatch() throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        let urls = ["one.jpg", "two.jpg"].map { folder.appendingPathComponent($0) }
+        for url in urls { try Data([7]).write(to: url) }
+        let plan = try OverviewFileManagement.rename(urls, base: "Trip")
+        #expect(OverviewFileManagement.issues(in: plan).isEmpty)
+        try files.removeItem(at: urls[1])
+        let result = OverviewFileManagement.execute(plan, operation: .rename)
+        #expect(result.validationError == .invalidSource)
+        #expect(result.completed.isEmpty)
+        #expect(try Data(contentsOf: urls[0]) == Data([7]))
+        #expect(!files.fileExists(atPath: plan[0].destination.path))
+    }
+
     @Test func fileOperationsNeverOverwriteAndPreserveOriginalBytes() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let source = folder.appendingPathComponent("source")

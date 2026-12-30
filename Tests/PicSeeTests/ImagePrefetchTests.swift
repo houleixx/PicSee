@@ -219,7 +219,8 @@ struct ImagePrefetchTests {
     }
 
     private func eventually(_ predicate: @MainActor () async -> Bool) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        // Bound a functional wait, including time queued behind other main-actor suites.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
         while !(await predicate()) {
             guard ContinuousClock.now < deadline else { throw PrefetchTimeout() }
             try await Task.sleep(for: .milliseconds(5))

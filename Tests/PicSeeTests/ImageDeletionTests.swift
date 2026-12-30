@@ -1,4 +1,5 @@
 import AppKit
+import os
 import XCTest
 @testable import PicSee
 
@@ -255,6 +256,63 @@ final class ImageDeletionTests: XCTestCase {
         XCTAssertNil(model.fileOperationError)
     }
 
+    func testDeletingInDescendingSearchKeepsVisibleNeighborAndFinderSnapshot() throws {
+        let a = try writePNG("shot1.png")
+        let b = try writePNG("shot2.png")
+        let c = try writePNG("shot3.png")
+        let other = try writePNG("some-other.png")
+        let model = ImageViewerViewModel(loadingMode: .immediate, imageURL: b, imageTrash: trash)
+        model.setOverviewOrdering(.init(key: .name, descending: true))
+        model.setOverviewSearch("shot")
+        XCTAssertEqual(model.nextURL, a)
+        model.trashCurrentImage()
+        XCTAssertEqual(model.currentURL, a)
+        XCTAssertEqual(model.overviewSearch, "shot")
+        model.setOverviewSearch("")
+        model.setOverviewOrdering(.init())
+        XCTAssertEqual(Set(model.folderOverviewURLs), [a, c, other])
+    }
+
+    func testOverviewBatchRestoresTogetherAndRetriesOnlyConflicts() async throws {
+        let first = try writePNG("1.png")
+        let second = try writePNG("2.png")
+        let last = try writePNG("3.png")
+        let model = ImageViewerViewModel(loadingMode: .background, imageURL: first, imageTrash: trash)
+        defer { model.closeViewer() }
+        func waitForIdle() async throws {
+            let limit = ContinuousClock.now.advanced(by: .seconds(5))
+            while model.isManagingOverviewFiles || model.isImageLoading || !model.isNavigationOrderReady {
+                guard ContinuousClock.now < limit else { throw CocoaError(.fileReadUnknown) }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+        }
+        try await waitForIdle()
+        let original = model.folderOverviewURLs
+        model.trashConfirmedOverviewFiles([first, second])
+        try await waitForIdle()
+        XCTAssertEqual(model.currentURL, last)
+        XCTAssertEqual(model.folderOverviewURLs, [last])
+        model.undoDeletion()
+        try await waitForIdle()
+        XCTAssertEqual(model.folderOverviewURLs, original)
+        XCTAssertFalse(model.canUndoDeletion)
+        model.trashConfirmedOverviewFiles([first, second])
+        try await waitForIdle()
+        try Data([99]).write(to: first)
+        model.undoDeletion()
+        try await waitForIdle()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: second.path))
+        XCTAssertEqual(try Data(contentsOf: first), Data([99]))
+        XCTAssertTrue(model.canUndoDeletion)
+        XCTAssertNotNil(model.fileOperationError)
+        try FileManager.default.removeItem(at: first)
+        model.undoDeletion()
+        try await waitForIdle()
+        XCTAssertFalse(model.canUndoDeletion)
+        XCTAssertNil(model.fileOperationError)
+        XCTAssertEqual(model.folderOverviewURLs, original)
+    }
+
     func testDeletionSkipsMissingAndUndecodableImages() throws {
         let first = try writePNG("1.png")
         let missing = try writePNG("2.png")
@@ -370,14 +428,18 @@ final class ImageDeletionTests: XCTestCase {
 }
 
 private final class TestImageTrash: ImageTrashing {
+    private let state = OSAllocatedUnfairLock(initialState: (fail: false, calls: 0))
     let directory: URL
-    var shouldFail = false
-    var trashCalls = 0
+    var shouldFail: Bool {
+        get { state.withLock { $0.fail } }
+        set { state.withLock { $0.fail = newValue } }
+    }
+    var trashCalls: Int { state.withLock { $0.calls } }
 
     init(directory: URL) { self.directory = directory }
 
     func trash(_ url: URL) throws -> URL? {
-        trashCalls += 1
+        state.withLock { $0.calls += 1 }
         if shouldFail { throw CocoaError(.fileWriteNoPermission) }
         let destination = directory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.moveItem(at: url, to: destination)

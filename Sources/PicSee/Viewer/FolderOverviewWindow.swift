@@ -203,38 +203,57 @@ final class FolderOverviewWindowController: NSObject, NSWindowDelegate {
     return count == 1 ? L10n.text("1 项") : L10n.text("%1$@ 项", String(count))
 }
 
-/// The header remains compact even when the sidebar is narrow. Help is
-/// discoverable by hover, click and accessibility without a new status bar.
 private struct OverviewSelectionHelp: View {
     @State private var showing = false
 
-    private var help: String {
-        [L10n.text("⌘ A  全选"),
-         L10n.text("⌘ 单击  多选"),
-         L10n.text("⇧ 单击  连续选择"),
-         L10n.text("从空白处拖动  框选"),
-         L10n.text("⌘ 从空白处拖动  切换框选"),
-         L10n.text("拖拽：复制 · ⌘ 拖拽：移动")].joined(separator: "\n")
+    var body: some View {
+        Button { showing.toggle() } label: { OverviewHeaderIcon.help }
+            .buttonStyle(ViewerToolbarButtonStyle(selected: showing))
+            .help(L10n.text("选择与拖拽快捷键"))
+            .accessibilityLabel(L10n.text("选择与拖拽快捷键"))
+            .popover(isPresented: $showing, arrowEdge: .bottom) {
+                OverviewShortcutGuide()
+            }
+    }
+}
+
+private struct OverviewShortcutGuide: View {
+    var body: some View {
+        Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 8) {
+            shortcut(L10n.text("全选"), "⌘", "A")
+            shortcut(L10n.text("多选"), "⌘", L10n.text("单击"))
+            shortcut(L10n.text("连续选择"), "⇧", L10n.text("单击"))
+            shortcut(L10n.text("框选"), nil, L10n.text("从空白处拖动"))
+            shortcut(L10n.text("切换框选"), "⌘", L10n.text("从空白处拖动"))
+            Divider().gridCellUnsizedAxes(.horizontal)
+            shortcut(L10n.text("复制"), nil, L10n.text("拖动到文件夹"))
+            shortcut(L10n.text("移动"), "⌘", L10n.text("拖动到文件夹"))
+        }
+        .font(.system(size: 13))
+        .fixedSize()
+        .padding(16)
     }
 
-    var body: some View {
-        Button { showing.toggle() } label: {
-            Image(systemName: "questionmark.circle")
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-                .frame(width: 18, height: ViewerToolbarMetrics.viewerButtonSize)
-                .contentShape(Rectangle())
+    private func shortcut(_ action: String, _ modifier: String?, _ gesture: String) -> some View {
+        GridRow {
+            Text(action)
+            HStack(spacing: 5) {
+                if let modifier { keycap(modifier) }
+                if gesture == "A" { keycap(gesture) }
+                else { Text(gesture).foregroundStyle(.secondary) }
+            }
+            .frame(height: 20)
+            .gridColumnAlignment(.trailing)
         }
-        .buttonStyle(.plain)
-        .help(help)
-        .accessibilityLabel(L10n.text("选择与拖拽快捷键"))
-        .accessibilityHint(help)
-        .popover(isPresented: $showing, arrowEdge: .bottom) {
-            Text(help)
-                .font(.system(size: 13))
-                .fixedSize(horizontal: true, vertical: true)
-                .padding(12)
-        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func keycap(_ key: String) -> some View {
+        Text(key)
+            .font(.system(size: 12, weight: .medium))
+            .frame(width: 21, height: 20)
+            .background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 5))
+            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(.primary.opacity(0.12)))
     }
 }
 
@@ -250,7 +269,6 @@ private struct OverviewThumbnailInteraction: ViewModifier {
     let url: URL
     let selected: Bool
     let focus: () -> Void
-    var allowsBatchRename = true
 
     func body(content: Content) -> some View {
         content
@@ -268,7 +286,7 @@ private struct OverviewThumbnailInteraction: ViewModifier {
                 .accessibilityHidden(true)
             }
             .contextMenu {
-                OverviewManagementActions(model: model, url: url, allowsBatchRename: allowsBatchRename)
+                OverviewManagementActions(model: model, url: url)
             }
             .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityAction {
@@ -279,20 +297,16 @@ private struct OverviewThumbnailInteraction: ViewModifier {
 }
 
 private struct OverviewHeaderButton: View {
-    let symbol: String
+    let icon: OverviewHeaderIcon
     let label: String
+    var selected = false
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 15, weight: .regular))
-                .frame(width: ViewerToolbarMetrics.viewerButtonSize, height: ViewerToolbarMetrics.viewerButtonSize)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(ViewerToolbarButtonStyle())
-        .help(label)
-        .accessibilityLabel(label)
+        Button(action: action) { icon }
+            .buttonStyle(ViewerToolbarButtonStyle(selected: selected))
+            .help(label)
+            .accessibilityLabel(label)
     }
 }
 
@@ -320,7 +334,7 @@ private struct FolderOverviewView: View {
         let indices = overview?.indices ?? [:]
         let selected = model.overviewSelection.selected(in: urls, current: model.currentURL)
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Text(model.currentURL.isFileURL ? model.currentURL.deletingLastPathComponent().lastPathComponent : "")
                     .font(.headline)
                     .lineLimit(1)
@@ -331,7 +345,7 @@ private struct FolderOverviewView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize()
                 OverviewSelectionHelp()
-                OverviewHeaderButton(symbol: "magnifyingglass", label: L10n.text("搜索文件名")) {
+                OverviewHeaderButton(icon: .search, label: L10n.text("搜索文件名"), selected: searchVisible) {
                     searchVisible.toggle()
                     if searchVisible { searchFocused = true }
                     else { model.setOverviewSearch(""); gridFocused = true }
@@ -339,7 +353,7 @@ private struct FolderOverviewView: View {
                 OverviewSortMenu(model: model)
                 RatingFilterMenu(model: model)
                 OverviewMoreMenu(model: model)
-                OverviewHeaderButton(symbol: "sidebar.right", label: L10n.text("切换到右侧列表"), action: onDock)
+                OverviewHeaderButton(icon: .sidebar, label: L10n.text("切换到右侧列表"), action: onDock)
                     .disabled(!model.canShowFolderOverview)
             }
             .padding(.leading, 16)
@@ -443,6 +457,12 @@ private struct FolderOverviewView: View {
                         model.trashOverviewFiles(model.overviewActionURLs())
                         return .handled
                     }
+                    .onKeyPress(characters: CharacterSet(charactersIn: "zZ"), phases: .down) { key in
+                        guard gridFocused, model.canUndoDeletion,
+                              key.modifiers.intersection([.command, .shift, .control, .option]) == .command else { return .ignored }
+                        model.undoDeletion()
+                        return .handled
+                    }
                     .onKeyPress(.return) {
                         guard selected.count == 1, let selection = selected.first, model.canShowFolderOverview else { return .ignored }
                         model.selectThumbnail(selection)
@@ -458,13 +478,7 @@ private struct FolderOverviewView: View {
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear { searchVisible = !model.overviewSearch.isEmpty }
-        .sheet(item: $model.batchRenameRequest, onDismiss: { gridFocused = true }) { request in
-            OverviewBatchRenameSheet(urls: request.urls, isOperationAvailable:
-                !model.isImageLoading && !model.isManagingOverviewFiles && !model.isScreenshotEditing &&
-                model.sessionID == request.sessionID) { prefix in
-                model.confirmBatchRename(request, prefix: prefix)
-            }
-        }
+        .modifier(OverviewRenamePresentation(model: model) { gridFocused = true })
         .alert(L10n.text("文件操作失败"), isPresented: Binding(
             get: { model.fileOperationError != nil && model.isOverviewWindowVisible },
             set: { if !$0 { model.fileOperationError = nil } }
@@ -517,7 +531,7 @@ struct FolderOverviewSidebar: View {
         let limit = FolderThumbnailWorker.pixelLimit(points: tileSize, scale: displayScale)
         let columns = Array(repeating: GridItem(.fixed(tileSize), spacing: gap), count: columnCount)
         VStack(spacing: 0) {
-            HStack(spacing: 4) {
+            HStack(spacing: 2) {
                 Text(model.overviewSelection.explicit != nil ? "\(selected.count)/\(urls.count)" : overviewCount(urls.count, model: model))
                     .font(.system(size: 12, weight: .medium))
                     .monospacedDigit()
@@ -527,13 +541,13 @@ struct FolderOverviewSidebar: View {
                     .help(selectionCount(urls, model: model, selected: selected))
                 Spacer(minLength: 0)
                 OverviewSelectionHelp()
-                OverviewSortMenu(model: model, compact: true)
+                OverviewSortMenu(model: model)
                 RatingFilterMenu(model: model)
-                OverviewHeaderButton(symbol: "rectangle.on.rectangle", label: L10n.text("在独立窗口中打开"), action: onDetach)
+                OverviewHeaderButton(icon: .detach, label: L10n.text("在独立窗口中打开"), action: onDetach)
                     .disabled(!model.canShowFolderOverview)
-                OverviewHeaderButton(symbol: "sidebar.right", label: L10n.text("收起右侧列表"), action: onClose)
+                OverviewHeaderButton(icon: .sidebar, label: L10n.text("收起右侧列表"), action: onClose)
             }
-            .padding(.leading, 6)
+            .padding(.leading, 8)
             .padding(.trailing, 4)
             .frame(height: 44)
             if model.hasActiveFilter || !model.overviewSearch.isEmpty {
@@ -554,7 +568,7 @@ struct FolderOverviewSidebar: View {
                                                 layout: .square, selected: selected.contains(url),
                                                 rating: model.ratings[url] ?? 0)
                                 .modifier(OverviewThumbnailInteraction(model: model, url: url,
-                                    selected: selected.contains(url), focus: { gridFocused = true }, allowsBatchRename: false))
+                                    selected: selected.contains(url), focus: { gridFocused = true }))
                                 .overviewTileFrame(url)
                                 .id(url)
                         }
@@ -624,6 +638,7 @@ struct FolderOverviewSidebar: View {
             }
         }
         .disabled(model.isScreenshotEditing)
+        .modifier(OverviewRenamePresentation(model: model) { gridFocused = true })
         .frame(width: SidebarWindowPreference.sidebarWidth)
         .background(Color(nsColor: .windowBackgroundColor))
     }
@@ -760,5 +775,20 @@ private struct FolderThumbnailCell: View {
         }
         .padding(3)
         .background(selected ? Color.accentColor.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+private struct OverviewRenamePresentation: ViewModifier {
+    @ObservedObject var model: ImageViewerViewModel
+    let onDismiss: () -> Void
+
+    func body(content: Content) -> some View {
+        content.sheet(item: $model.batchRenameRequest, onDismiss: onDismiss) { request in
+            OverviewBatchRenameSheet(urls: request.urls, isOperationAvailable:
+                !model.isImageLoading && !model.isManagingOverviewFiles && !model.isScreenshotEditing &&
+                model.sessionID == request.sessionID) { prefix in
+                model.confirmBatchRename(request, prefix: prefix)
+            }
+        }
     }
 }

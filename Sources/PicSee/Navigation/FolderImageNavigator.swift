@@ -21,12 +21,14 @@ final class FolderImageNavigator {
     func invalidateRatings() { filteredOverview = nil; managedOverview = nil }
 
     func managed(in folder: URL, order: OverviewOrdering, search: String, ratings: [URL: Int],
-                 matching: (URL) -> Bool) -> Overview {
+                 preparedOrder: [URL]?, matching: (URL) -> Bool) -> Overview {
         if let cached = managedOverview, cached.folder == folder, cached.order == order, cached.search == search {
             return cached.result
         }
-        let visible = overview(in: folder).urls.filter { matching($0) && OverviewOrdering.matches($0, search: search) }
-        let sorted = order.sorted(visible, ratings: ratings)
+        let snapshot = overview(in: folder)
+        let source = preparedOrder?.filter { snapshot.indices[$0] != nil } ?? snapshot.urls
+        let visible = source.filter { matching($0) && OverviewOrdering.matches($0, search: search) }
+        let sorted = order.needsBackgroundSort(count: images.count) ? visible : order.sorted(visible, ratings: ratings)
         let result = Overview(folder: folder, urls: sorted,
                               indices: Dictionary(uniqueKeysWithValues: sorted.enumerated().map { ($0.element, $0.offset) }))
         managedOverview = (folder, order, search, result)

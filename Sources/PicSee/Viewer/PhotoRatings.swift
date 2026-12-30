@@ -4,6 +4,40 @@ import SQLite3
 
 enum RatingFilter: Hashable {
     case all, unrated, rated, minimum(Int), exact(Int)
+    case selected(Set<Int>)
+
+    var tags: [Self] {
+        switch self {
+        case .all: []
+        case .selected(let values): values.sorted().map { $0 == 0 ? .unrated : .exact($0) }
+        default: [self]
+        }
+    }
+
+    func removingTag(_ tag: Self) -> Self {
+        if tag == self { return .all }
+        guard case .selected = self else { return self }
+        switch tag {
+        case .unrated: return setting(0, selected: false)
+        case .exact(let stars): return setting(stars, selected: false)
+        default: return self
+        }
+    }
+
+    // Zero represents unrated media. An inactive filter starts with no checks.
+    func isSelected(_ stars: Int) -> Bool {
+        self != .all && matches(stars)
+    }
+
+    func setting(_ stars: Int, selected: Bool) -> Self {
+        var values = Set((0...5).filter(isSelected))
+        if selected { values.insert(stars) } else { values.remove(stars) }
+        if values.isEmpty || values.count == 6 { return .all }
+        if values.count == 1, let only = values.first {
+            return only == 0 ? .unrated : .exact(only)
+        }
+        return .selected(values)
+    }
 
     func matches(_ stars: Int) -> Bool {
         switch self {
@@ -12,6 +46,7 @@ enum RatingFilter: Hashable {
         case .rated: stars > 0
         case .minimum(let value): stars >= value
         case .exact(let value): stars == value
+        case .selected(let values): values.contains(stars)
         }
     }
 }

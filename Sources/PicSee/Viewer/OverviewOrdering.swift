@@ -2,10 +2,14 @@ import Foundation
 
 /// A per-browsing-session override. Finder remains the authoritative default
 /// and the original navigation snapshot is never reordered.
-struct OverviewOrdering: Equatable {
+struct OverviewOrdering: Equatable, Sendable {
     enum Key: String, CaseIterable, Hashable { case finder, name, created, modified, size, rating }
     var key: Key = .finder
     var descending = false
+
+    func needsBackgroundSort(count: Int) -> Bool {
+        key == .created || key == .modified || key == .size || (key == .name && count > 500)
+    }
 
     func sorted(_ urls: [URL], ratings: [URL: Int]) -> [URL] {
         guard key != .finder else { return urls }
@@ -20,7 +24,7 @@ struct OverviewOrdering: Equatable {
         let entries = urls.enumerated().map { index, url -> (URL, Int, Double?) in
             let value: Double?
             if key == .rating { value = Double(ratings[url] ?? 0) }
-            else if let resourceKey, let metadata = try? url.resourceValues(forKeys: [resourceKey]) {
+            else if !Task.isCancelled, let resourceKey, let metadata = try? url.resourceValues(forKeys: [resourceKey]) {
                 switch key {
                 case .created: value = metadata.creationDate?.timeIntervalSinceReferenceDate
                 case .modified: value = metadata.contentModificationDate?.timeIntervalSinceReferenceDate

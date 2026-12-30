@@ -240,7 +240,7 @@ final class ViewerPreferencesTests: XCTestCase {
             for fullScreen in [false, true] {
                 let persistent = mode == .always && !fullScreen
                 for height: CGFloat in [300, 800] {
-                    let edge = height - (fullScreen ? height * 0.20 : 64)
+                    let edge = height - (fullScreen ? height * 0.20 : 80)
                     XCTAssertEqual(mode.isVisible(isFullScreen: fullScreen, pointerY: nil, viewerHeight: height), persistent)
                     XCTAssertEqual(mode.isVisible(isFullScreen: fullScreen, pointerY: edge - 1, viewerHeight: height), persistent)
                     XCTAssertEqual(mode.isVisible(isFullScreen: fullScreen, pointerY: edge, viewerHeight: height), mode != .hidden)

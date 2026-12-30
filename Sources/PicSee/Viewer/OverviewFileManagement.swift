@@ -13,6 +13,7 @@ enum OverviewFileManagement {
     struct Result: Sendable {
         var completed: [Entry] = []
         var failure: String?
+        var validationError: PlanError?
     }
 
     static func validName(_ name: String) -> Bool {
@@ -34,14 +35,17 @@ enum OverviewFileManagement {
         }
     }
 
-    /// Read-only preflight shared by the preview and the final operation.
-    /// Report every conflicting row, including both sides of duplicate names.
+    static func isRegularFile(_ url: URL, files: FileManager = .default) -> Bool {
+        // URL resource values may still describe the file from the preview.
+        guard url.isFileURL else { return false }
+        return (try? files.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType) == .typeRegular
+    }
+
     static func issues(in plan: [Entry], files: FileManager = .default) -> [URL: PlanError] {
         var issues: [URL: PlanError] = [:]
         var destinations: [String: URL] = [:]
         for entry in plan {
-            guard entry.source.isFileURL, entry.destination.isFileURL,
-                  (try? entry.source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else {
+            guard entry.destination.isFileURL, isRegularFile(entry.source, files: files) else {
                 issues[entry.source] = .invalidSource
                 continue
             }
@@ -83,6 +87,9 @@ enum OverviewFileManagement {
                 }
                 result.completed.append(entry)
             }
+        } catch let error as PlanError {
+            result.validationError = error
+            result.failure = error.localizedDescription
         } catch {
             result.failure = error.localizedDescription
         }

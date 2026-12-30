@@ -139,6 +139,32 @@ final class ImageViewerViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testSidebarRenameUsesSortedSelectionAndRechecksMissingSource() async throws {
+        let a = try writePNG(named: "one.png", color: .red)
+        let b = try writePNG(named: "two.png", color: .blue)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 100)], ofItemAtPath: b.path)
+        let model = ImageViewerViewModel(imageURL: a, finderOrderProvider: StubFinderOrderProvider(orderedURLs: [a, b]))
+        defer { model.closeViewer() }
+        try await waitUntil { model.canShowFolderOverview && !model.isImageLoading }
+        model.isOverviewSidebarVisible = true
+        model.setOverviewOrdering(.init(key: .modified))
+        try await waitUntil { model.folderOverviewURLs == [b, a] }
+        model.selectAllThumbnails()
+        model.renameOverviewFiles(model.overviewActionURLs())
+        let request = try XCTUnwrap(model.batchRenameRequest)
+        XCTAssertEqual(request.urls, [b, a])
+        try FileManager.default.removeItem(at: a)
+        model.confirmBatchRename(request, prefix: "Trip")
+        try await waitUntil { !model.isManagingOverviewFiles }
+        XCTAssertNotNil(model.fileOperationError)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: b.path))
+        model.setOverviewOrdering(.init(key: .size))
+        model.setOverviewOrdering(.init())
+        await Task.yield()
+        XCTAssertEqual(model.folderOverviewURLs, [a, b])
+    }
+
+    @MainActor
     func testRepeatedOverviewClickDoesNotRestartPendingImage() async throws {
         let first = try writePNG(named: "01.png", color: .red)
         let second = try writePNG(named: "02.png", color: .blue)
@@ -262,6 +288,50 @@ final class ImageViewerViewModelTests: XCTestCase {
         XCTAssertNil(model.errorMessage)
     }
 
+    func testRatingTagsCanBeRemovedIndividually() {
+        let filter = RatingFilter.selected([3, 0, 1])
+        XCTAssertEqual(filter.tags, [.unrated, .exact(1), .exact(3)])
+        let pair = filter.removingTag(.unrated)
+        XCTAssertEqual(pair.tags, [.exact(1), .exact(3)])
+        XCTAssertEqual(pair.removingTag(.exact(1)), .exact(3))
+        XCTAssertEqual(pair.removingTag(.exact(3)), .exact(1))
+        for single in [RatingFilter.unrated, .exact(3), .rated, .minimum(2)] {
+            XCTAssertEqual(single.tags, [single])
+            XCTAssertEqual(single.removingTag(single), .all)
+        }
+        XCTAssertTrue(RatingFilter.all.tags.isEmpty)
+    }
+
+    @MainActor
+    func testRatingTagWrappingAndAlignment() {
+        let sizes = [70, 58, 58].map { CGSize(width: $0, height: 22) }
+        let sidebar = RatingTagLayout().frames(sizes, width: 182)
+        XCTAssertEqual(sidebar.map(\.minX), [0, 76, 0])
+        XCTAssertEqual(sidebar.map(\.minY), [0, 0, 28])
+        let overlay = RatingTagLayout(trailing: true).frames(sizes, width: 182)
+        XCTAssertEqual(overlay.map(\.maxX), [118, 182, 182])
+        XCTAssertEqual(RatingTagLayout().frames(sizes, width: 400).map(\.minY), [0, 0, 0])
+    }
+
+    func testRatingFilterSelections() {
+        for mask in 0..<64 {
+            let values = (0...5).filter { mask & (1 << $0) != 0 }
+            let filter = values.reversed().reduce(RatingFilter.all) { $0.setting($1, selected: true) }
+            let cleared = values.isEmpty || values.count == 6
+            XCTAssertEqual(filter == .all, cleared)
+            XCTAssertEqual((0...5).filter(filter.matches), cleared ? Array(0...5) : values)
+            XCTAssertEqual((0...5).filter(filter.isSelected), cleared ? [] : values)
+            XCTAssertEqual(values.reduce(filter) { $0.setting($1, selected: false) }, .all)
+        }
+        XCTAssertEqual(RatingFilter.minimum(3).setting(4, selected: false), .selected([3, 5]))
+        XCTAssertEqual(RatingFilter.unrated.setting(2, selected: true), .selected([0, 2]))
+        XCTAssertEqual(RatingFilter.selected([0, 2]).setting(2, selected: false), .unrated)
+        XCTAssertEqual(RatingFilter.selected([0, 2]).setting(0, selected: false), .exact(2))
+        let separator = L10n.languageCode == "zh-Hans" ? "、" : ", "
+        XCTAssertEqual(RatingFilter.selected([4, 0, 2]).title,
+                       [RatingFilter.unrated, .exact(2), .exact(4)].map(\.title).joined(separator: separator))
+    }
+
     @MainActor
     func testRatingFilterMatrixAcrossOverviewModes() async throws {
         let suite = UUID().uuidString
@@ -288,6 +358,8 @@ final class ImageViewerViewModelTests: XCTestCase {
         let cases: [(RatingFilter, [Int])] = [
             (.all, Array(0...7)), (.unrated, [2, 5]), (.rated, [0, 1, 3, 4, 6, 7]),
             (.minimum(2), [0, 1, 4, 6, 7]), (.minimum(3), [0, 1, 4, 6]), (.minimum(4), [0, 4]),
+            (.selected([0, 2, 4]), [0, 2, 5, 7]), (.selected([3, 5]), [1, 4, 6]),
+            (.selected([0, 1]), [2, 3, 5]), (.selected([1, 2]), [3, 7]),
             (.exact(1), [3]), (.exact(2), [7]), (.exact(3), [1, 6]), (.exact(4), [0]), (.exact(5), [4])
         ]
         for sidebar in [true, false] {

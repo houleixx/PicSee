@@ -1,5 +1,75 @@
 import SwiftUI
 
+/// One square hit target for both overview headers, including menu labels.
+enum OverviewHeaderIcon: String, View {
+    case help = "questionmark.circle"
+    case search = "magnifyingglass"
+    case sort = "arrow.up.arrow.down"
+    case ratingFilter = "star"
+    case more = "ellipsis"
+    case detach = "rectangle.on.rectangle"
+    case sidebar = "sidebar.right"
+
+    static let buttonSize: CGFloat = 28
+
+    // Wide outlines need slightly more room than circular symbols.
+    private var extent: CGFloat {
+        switch self {
+        case .help, .search, .sort: 16
+        case .ratingFilter, .more: 15
+        case .detach, .sidebar: 17
+        }
+    }
+
+    var body: some View {
+        let icon = Image(systemName: rawValue)
+            .resizable()
+            .scaledToFit()
+            .frame(width: extent, height: extent)
+        Group {
+            if self == .ratingFilter {
+                Rectangle().fill(.foreground)
+                    .frame(width: 18, height: 18)
+                    .mask {
+                        icon.overlay(alignment: .bottomTrailing) {
+                            RatingFunnelBadge().offset(x: 2, y: 1.5)
+                        }
+                        .foregroundStyle(.white)
+                        .compositingGroup()
+                        .offset(x: -1, y: -0.5)
+                    }
+            } else {
+                icon
+            }
+        }
+        .frame(width: Self.buttonSize, height: Self.buttonSize)
+        .contentShape(Rectangle())
+    }
+}
+
+private struct RatingFunnelBadge: View {
+    var body: some View {
+        let funnel = Path { path in
+            path.move(to: CGPoint(x: 0.5, y: 0.5))
+            path.addLine(to: CGPoint(x: 8.5, y: 0.5))
+            path.addLine(to: CGPoint(x: 5.7, y: 4.1))
+            path.addLine(to: CGPoint(x: 5.7, y: 7.5))
+            path.addLine(to: CGPoint(x: 3.3, y: 6.3))
+            path.addLine(to: CGPoint(x: 3.3, y: 4.1))
+            path.closeSubpath()
+        }
+        ZStack {
+            // Knock out the star underneath, leaving the button background visible.
+            funnel.fill(.black).blendMode(.destinationOut)
+            funnel.stroke(.black, style: StrokeStyle(lineWidth: 3.5, lineJoin: .round))
+                .blendMode(.destinationOut)
+            funnel.stroke(style: StrokeStyle(lineWidth: 1, lineJoin: .round))
+        }
+        .frame(width: 9, height: 8)
+        .accessibilityHidden(true)
+    }
+}
+
 extension OverviewOrdering.Key {
     var title: String {
         switch self {
@@ -15,7 +85,6 @@ extension OverviewOrdering.Key {
 
 struct OverviewSortMenu: View {
     @ObservedObject var model: ImageViewerViewModel
-    var compact = false
 
     var body: some View {
         Menu {
@@ -42,10 +111,7 @@ struct OverviewSortMenu: View {
                 .disabled(model.overviewOrdering.key == .finder)
             }
         } label: {
-            Image(systemName: "arrow.up.arrow.down")
-                .font(.system(size: 15))
-                .frame(width: compact ? 22 : ViewerToolbarMetrics.viewerButtonSize, height: ViewerToolbarMetrics.viewerButtonSize)
-                .contentShape(Rectangle())
+            OverviewHeaderIcon.sort
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)
@@ -62,7 +128,6 @@ struct OverviewSortMenu: View {
 struct OverviewManagementActions: View {
     @ObservedObject var model: ImageViewerViewModel
     var url: URL? = nil
-    var allowsBatchRename = true
 
     var body: some View {
         let urls = model.overviewActionURLs(at: url)
@@ -82,10 +147,8 @@ struct OverviewManagementActions: View {
             }
             Button(L10n.text("复制到…")) { model.transferOverviewFiles(urls, move: false) }
             Button(L10n.text("移动到…")) { model.transferOverviewFiles(urls, move: true) }
-            if urls.count <= 1 || allowsBatchRename {
-                Button(urls.count > 1 ? L10n.text("批量重命名…") : L10n.text("重命名…")) {
-                    model.renameOverviewFiles(urls)
-                }
+            Button(urls.count > 1 ? L10n.text("批量重命名…") : L10n.text("重命名…")) {
+                model.renameOverviewFiles(urls)
             }
             Divider()
             Button(L10n.text("在 Finder 中显示")) { model.revealOverviewFiles(urls) }
@@ -102,9 +165,7 @@ struct OverviewMoreMenu: View {
 
     var body: some View {
         Menu { OverviewManagementActions(model: model) } label: {
-            Image(systemName: "ellipsis").font(.system(size: 15))
-                .frame(width: ViewerToolbarMetrics.viewerButtonSize, height: ViewerToolbarMetrics.viewerButtonSize)
-                .contentShape(Rectangle())
+            OverviewHeaderIcon.more
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)

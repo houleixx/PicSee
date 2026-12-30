@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct ImageViewerView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var backingScaleFactor
     @ObservedObject private var language = LanguageSettings.shared
     @ObservedObject private var preferences = ViewerPreferences.shared
@@ -21,8 +22,7 @@ struct ImageViewerView: View {
     @State private var toolbarMode = ViewerOverlayPreference.toolbarMode()
     @State private var imageParametersVisible = ViewerOverlayPreference.isImageParametersVisible()
     @State private var fixedWindowEnabled = WindowFramePreference.isFixedEnabled()
-    @State private var navigationPointerX: CGFloat?
-    @State private var toolbarPointerY: CGFloat?
+    @State private var hover = ViewerHover()
     @State private var toolbarFrame: CGRect = .zero
     @State private var viewerHeight: CGFloat = 1
     @State private var revealsAvailableNavigationDirections = true
@@ -53,7 +53,7 @@ struct ImageViewerView: View {
     private let navigationDiscoveryDuration = 1.2
 
     private var toolbarEffectivelyVisible: Bool {
-        toolbarMode.isVisible(isFullScreen: isFullScreen, pointerY: toolbarPointerY, viewerHeight: viewerHeight)
+        toolbarMode != .hidden && ((!isFullScreen && toolbarMode == .always) || hover.toolbarRevealed)
     }
 
     private var visibleToolbarFrame: CGRect {
@@ -216,6 +216,7 @@ struct ImageViewerView: View {
                             }
                         }
                     }
+                    .clipped()
                 }
                 .overlay(alignment: .trailing) {
                     if screenshotDocument == nil, slideshowChromeVisible, imageParametersVisible {
@@ -226,18 +227,6 @@ struct ImageViewerView: View {
                     }
                 }
                 .coordinateSpace(name: "viewerCanvas")
-                .onContinuousHover(coordinateSpace: .local) { phase in
-                    switch phase {
-                    case .active(let location):
-                        withAnimation(.easeInOut(duration: navigationFadeDuration)) {
-                            toolbarPointerY = location.y
-                        }
-                    case .ended:
-                        withAnimation(.easeInOut(duration: navigationFadeDuration)) {
-                            toolbarPointerY = nil
-                        }
-                    }
-                }
             } else if let video = viewModel.video {
                 VideoPlayerView(playback: video)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -293,11 +282,16 @@ struct ImageViewerView: View {
         .overlay {
             if viewModel.image != nil || viewModel.isVideo {
                 GeometryReader { geometry in
-                    imageNavigationControls(viewerWidth: geometry.size.width)
+                    imageNavigationControls
                         .opacity(screenshotDocument == nil && slideshowChromeVisible ? 1 : 0)
                         .allowsHitTesting(screenshotDocument == nil && slideshowChromeVisible)
-                        .onAppear { viewerHeight = geometry.size.height }
-                        .onChange(of: geometry.size.height) { _, height in viewerHeight = height }
+                        .onChange(of: geometry.size, initial: true) { _, size in
+                            viewerHeight = size.height
+                            hover.resize(size, fullScreen: isFullScreen)
+                        }
+                        .onChange(of: isFullScreen) { _, fullScreen in
+                            hover.resize(geometry.size, fullScreen: fullScreen)
+                        }
                 }
                 .task { await presentNavigationDiscoveryIfNeeded() }
             }
@@ -306,9 +300,9 @@ struct ImageViewerView: View {
             switch phase {
             case .active(let location):
                 revealSlideshowControls()
-                navigationPointerX = location.x
+                hover.update(location)
             case .ended:
-                navigationPointerX = nil
+                hover.update(nil)
             }
         }
         .overlay(alignment: .topTrailing) {
@@ -333,7 +327,7 @@ struct ImageViewerView: View {
                         }
                     }
                     if viewModel.visibleOverviewMode == nil {
-                        ActiveRatingFilter(model: viewModel)
+                        ActiveRatingFilter(model: viewModel, trailing: true)
                     }
                 }
                 .padding(.top, hudPadding)
@@ -430,8 +424,7 @@ struct ImageViewerView: View {
             screenshotError = nil
             clipboardError = nil
             deletionNoticeVisible = false
-            navigationPointerX = nil
-            toolbarPointerY = nil
+            hover.reset()
             slideshowControlsHovered = false
             slideshowControlsVisible = true
         }
@@ -453,7 +446,6 @@ struct ImageViewerView: View {
         )) {
             Button(L10n.text("好")) { screenshotError = nil }
         } message: { Text(screenshotError ?? "") }
-        .animation(.easeInOut(duration: navigationFadeDuration), value: toolbarEffectivelyVisible)
         .task {
             if let updateChecker {
                 await updateChecker.checkForUpdatesIfNeeded()
@@ -549,7 +541,8 @@ struct ImageViewerView: View {
                 onShowFolderOverview: onShowFolderOverview,
                 onChooseOverviewMode: onChooseOverviewMode
             )
-            .modifier(ViewerToolbarVisibility(mode: toolbarMode, isVisible: toolbarEffectivelyVisible))
+            .modifier(ViewerToolbarVisibility(mode: toolbarMode, isVisible: toolbarEffectivelyVisible,
+                                              bottomInset: hudPadding, reduceMotion: reduceMotion))
         }
     }
 
@@ -605,13 +598,10 @@ struct ImageViewerView: View {
     }
 
     @ViewBuilder
-    private func imageNavigationControls(viewerWidth: CGFloat) -> some View {
-        let visibility = ImageNavigationVisibilityPolicy.visibility(
-            pointerX: navigationPointerX,
-            viewerWidth: viewerWidth,
-            hasPrevious: viewModel.previousURL != nil,
-            hasNext: viewModel.nextURL != nil,
-            revealsAvailableDirections: revealsAvailableNavigationDirections
+    private var imageNavigationControls: some View {
+        let visibility = ImageNavigationVisibility(
+            previous: (revealsAvailableNavigationDirections || hover.edges.previous) && viewModel.previousURL != nil,
+            next: (revealsAvailableNavigationDirections || hover.edges.next) && viewModel.nextURL != nil
         )
 
         // A removed button fades at its old coordinates while wheel zoom resizes the window.
@@ -881,15 +871,48 @@ enum PicSeeResourceBundle {
     }
 }
 
+// Retarget the same slide when the pointer returns during dismissal.
+private struct ToolbarSlide: AnimatableModifier {
+    nonisolated var distance: CGFloat
+    nonisolated var animatableData: CGFloat {
+        get { distance }
+        set { distance = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content.offset(y: distance)
+    }
+}
+
 struct ViewerToolbarVisibility: ViewModifier {
     let mode: ToolbarMode
     let isVisible: Bool
+    let bottomInset: CGFloat
+    let reduceMotion: Bool
+
+    private var travel: CGFloat {
+        let height = ViewerToolbarMetrics.viewerButtonSize + 2 * ViewerToolbarMetrics.viewerVerticalPadding
+        return height + bottomInset + 4
+    }
 
     func body(content: Content) -> some View {
-        // Keep the measured toolbar size stable so hovering can't move the update buttons.
+        // Keep the layout slot fixed. Only the rendered toolbar slides past the bottom edge.
         if mode != .hidden {
+            // Fit the visible edge, including the four points of shadow travel.
+            let motion: Animation = if reduceMotion {
+                .linear(duration: 0.1)
+            } else if isVisible {
+                .timingCurve(0.33, 0.05, 0.63, 1, duration: 0.24)
+            } else {
+                .timingCurve(0.23, 0.07, 0.63, 0.99, duration: ViewerHover.retractDuration)
+            }
             content
-                .opacity(isVisible ? 1 : 0)
+                .compositingGroup()
+                .animation(motion) { toolbar in
+                    toolbar
+                        .modifier(ToolbarSlide(distance: isVisible || reduceMotion ? 0 : travel))
+                        .opacity(reduceMotion && !isVisible ? 0 : 1)
+                }
                 .allowsHitTesting(isVisible)
                 .accessibilityHidden(!isVisible)
         }

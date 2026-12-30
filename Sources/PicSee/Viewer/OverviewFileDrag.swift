@@ -6,7 +6,6 @@ import SwiftUI
 /// source as a consequence of a drag callback.
 @MainActor
 final class OverviewFileDrag: NSObject, NSDraggingSource {
-    private var operation: NSDragOperation = .copy
     private var completion: ((NSDragOperation) -> Void)?
 
     static func operation(for modifiers: NSEvent.ModifierFlags) -> NSDragOperation {
@@ -16,7 +15,7 @@ final class OverviewFileDrag: NSObject, NSDraggingSource {
     static func eligible(_ urls: [URL], fileManager: FileManager = .default) -> Bool {
         !urls.isEmpty && urls.allSatisfy {
             $0.isFileURL && fileManager.isReadableFile(atPath: $0.path)
-                && (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+                && OverviewFileManagement.isRegularFile($0, files: fileManager)
         }
     }
 
@@ -24,7 +23,6 @@ final class OverviewFileDrag: NSObject, NSDraggingSource {
     func begin(from view: NSView, event: NSEvent, urls: [URL],
                completion: @escaping (NSDragOperation) -> Void) -> Bool {
         guard self.completion == nil, Self.eligible(urls), let first = urls.first else { return false }
-        operation = Self.operation(for: event.modifierFlags)
         let preview = NSWorkspace.shared.icon(forFile: first.path)
         let point = view.convert(event.locationInWindow, from: nil)
         let items = urls.enumerated().map { index, url in
@@ -41,12 +39,12 @@ final class OverviewFileDrag: NSObject, NSDraggingSource {
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        context == .outsideApplication ? operation : []
+        context == .outsideApplication ? Self.operation(for: NSEvent.modifierFlags) : []
     }
 
-    // The operation is chosen when crossing the drag threshold. Do not let
-    // Finder replace the copy-only default with same-volume move.
-    func ignoreModifierKeys(for session: NSDraggingSession) -> Bool { true }
+    // Re-evaluate the live modifiers whenever AppKit requests the source mask.
+    // Never offer both operations at once (same-volume Finder defaults to move).
+    func ignoreModifierKeys(for session: NSDraggingSession) -> Bool { false }
 
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
         let callback = completion

@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 enum ToolbarMode: String, CaseIterable {
     case always, autoHide, hidden
@@ -11,15 +12,74 @@ enum ToolbarMode: String, CaseIterable {
         }
     }
 
-    func isVisible(isFullScreen: Bool, pointerY: CGFloat?, viewerHeight: CGFloat) -> Bool {
+    func isVisible(isFullScreen: Bool, pointerY: CGFloat?, viewerHeight: CGFloat,
+                   alreadyRevealed: Bool = false) -> Bool {
         guard self != .hidden else { return false }
         guard isFullScreen || self == .autoHide else { return true }
-        guard let pointerY, viewerHeight > 0 else { return false }
-        if !isFullScreen {
-            return pointerY >= 0 && (0...64).contains(viewerHeight - pointerY)
+        guard let pointerY, viewerHeight > 0, (0...viewerHeight).contains(pointerY) else { return false }
+        // A wider exit zone absorbs small reversals without triggering an earlier reveal.
+        let revealDepth: CGFloat = isFullScreen ? viewerHeight * 0.20 : 80
+        let exitBuffer: CGFloat = alreadyRevealed ? 10 : 0
+        return viewerHeight - pointerY <= revealDepth + exitBuffer
+    }
+}
+
+/// Keep motion inside a hover region out of the viewer's SwiftUI update path.
+@MainActor @Observable
+final class ViewerHover {
+    @ObservationIgnored private var point: CGPoint?
+    @ObservationIgnored private var size: CGSize = .zero
+    @ObservationIgnored private var fullScreen = false
+    @ObservationIgnored private var pendingReveal: Task<Void, Never>?
+    @ObservationIgnored private var retractingUntil: ContinuousClock.Instant?
+
+    // Start revealing before the pointer reaches the floating controls.
+    static let dwell: Duration = .milliseconds(100)
+    static let retractDuration = 0.225
+    private(set) var toolbarRevealed = false
+    private(set) var edges = ImageNavigationVisibility(previous: false, next: false)
+
+    func resize(_ size: CGSize, fullScreen: Bool) {
+        self.size = size
+        self.fullScreen = fullScreen
+        update(point)
+    }
+
+    func update(_ location: CGPoint?) {
+        point = location
+        let next = ImageNavigationVisibilityPolicy.visibility(
+            pointerX: location?.x, viewerWidth: size.width,
+            hasPrevious: true, hasNext: true, revealsAvailableDirections: false)
+        if next != edges { edges = next }
+
+        if ToolbarMode.autoHide.isVisible(isFullScreen: fullScreen, pointerY: location?.y,
+                                          viewerHeight: size.height, alreadyRevealed: toolbarRevealed) {
+            guard !toolbarRevealed, pendingReveal == nil else { return }
+            if let retractingUntil, ContinuousClock.now < retractingUntil {
+                toolbarRevealed = true
+                return
+            }
+            pendingReveal = Task { [weak self] in
+                do { try await Task.sleep(for: Self.dwell, tolerance: .milliseconds(1)) } catch { return }
+                self?.pendingReveal = nil
+                self?.toolbarRevealed = true
+            }
+        } else {
+            pendingReveal?.cancel()
+            pendingReveal = nil
+            if toolbarRevealed {
+                retractingUntil = ContinuousClock.now.advanced(by: .seconds(Self.retractDuration))
+                toolbarRevealed = false
+            }
         }
-        let fraction = 1 - pointerY / viewerHeight
-        return fraction >= 0 && fraction <= 0.20
+    }
+
+    func reset() {
+        pendingReveal?.cancel()
+        pendingReveal = nil
+        retractingUntil = nil
+        toolbarRevealed = false
+        update(nil)
     }
 }
 

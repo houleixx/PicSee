@@ -37,6 +37,53 @@ struct OverviewManagementTests {
         }
     }
 
+    @Test func batchPreviewIncludesEveryFileAndDoesNotChangeDisk() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let urls = (1...100).map { folder.appendingPathComponent("source-\($0).\($0.isMultiple(of: 2) ? "png" : "JPG")") }
+        for url in urls { try Data([7]).write(to: url) }
+        let first = try OverviewFileManagement.rename(urls, base: "Trip")
+        let second = try OverviewFileManagement.rename(urls, base: "Holiday")
+        #expect(first.count == 100)
+        #expect(first[0].destination.lastPathComponent == "Trip-001.JPG")
+        #expect(first[99].destination.lastPathComponent == "Trip-100.png")
+        #expect(second[99].destination.lastPathComponent == "Holiday-100.png")
+        #expect(OverviewFileManagement.issues(in: first).isEmpty)
+        #expect(OverviewFileManagement.issues(in: second).isEmpty)
+        #expect(urls.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+        #expect(first.allSatisfy { !FileManager.default.fileExists(atPath: $0.destination.path) })
+        // A conflict off-screen is still found, not just the first seven rows.
+        try Data([99]).write(to: second[99].destination)
+        #expect(OverviewFileManagement.issues(in: second) == [urls[99]: .conflict])
+        #expect(OverviewFileManagement.execute(second, operation: .rename).completed.isEmpty)
+        #expect(try Data(contentsOf: second[99].destination) == Data([99]))
+        #expect(urls.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+        #expect(OverviewFileManagement.issues(in: first).isEmpty)
+        #expect(OverviewFileManagement.execute(first, operation: .rename).completed == first)
+        #expect(first.allSatisfy { FileManager.default.fileExists(atPath: $0.destination.path) })
+    }
+
+    @Test func previewReportsAllConflictingRowsAndSkipsUnchangedNames() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let one = folder.appendingPathComponent("Trip-001.jpg")
+        let two = folder.appendingPathComponent("two.jpg")
+        let three = folder.appendingPathComponent("three.jpg")
+        for url in [one, two, three] { try Data([1]).write(to: url) }
+        let plan = try OverviewFileManagement.rename([one, two, three], base: "Trip")
+        #expect(plan.count == 3)
+        let changes = OverviewFileManagement.changedEntries(plan)
+        #expect(changes.map(\.source) == [two, three])
+        try Data([9]).write(to: changes[0].destination)
+        try Data([9]).write(to: changes[1].destination)
+        #expect(OverviewFileManagement.issues(in: changes) == [two: .conflict, three: .conflict])
+        try FileManager.default.removeItem(at: two)
+        #expect(OverviewFileManagement.issues(in: changes)[two] == .invalidSource)
+        #expect(OverviewFileManagement.changedEntries(try OverviewFileManagement.rename([one], base: "Trip-001")).isEmpty)
+    }
+
     @Test func fileOperationsNeverOverwriteAndPreserveOriginalBytes() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let source = folder.appendingPathComponent("source")

@@ -457,3 +457,15 @@
 "从空白处拖动  框选" = "Drag from empty space  Select";
 "⌘ 从空白处拖动  切换框选" = "⌘ Drag from empty space  Toggle Selection";
 "搜索文件名" = "Search File Names";
+"批量重命名" = "Batch Rename";
+"已选中 %1$@ 项" = "%1$@ items selected";
+"文件名前缀" = "Filename prefix";
+"原文件名" = "Original filename";
+"新文件名" = "New filename";
+"保留原文件扩展名" = "Keep original extensions";
+"目标文件名已存在" = "Destination filename already exists";
+"原文件不可用" = "Original file unavailable";
+"文件名前缀无效" = "Invalid filename prefix";
+"%1$@ 项文件名冲突或文件不可用" = "%1$@ conflicting or unavailable files";
+"文件名没有变化" = "No filename changes";
+"正在检查文件名…" = "Checking filenames…";

@@ -20,7 +20,12 @@ final class ImageViewerViewModel: ObservableObject {
     enum OverviewMode { case window, sidebar }
     var overviewMode: OverviewMode = .window
     @Published var isOverviewSidebarVisible = false { didSet { if isOverviewSidebarVisible { refreshRatings() } } }
-    @Published var isOverviewWindowVisible = false { didSet { if isOverviewWindowVisible { refreshRatings() } } }
+    @Published var isOverviewWindowVisible = false {
+        didSet {
+            if isOverviewWindowVisible { refreshRatings() }
+            else { batchRenameRequest = nil }
+        }
+    }
     var visibleOverviewMode: OverviewMode? {
         if isOverviewSidebarVisible { return .sidebar }
         return isOverviewWindowVisible ? .window : nil
@@ -35,6 +40,12 @@ final class ImageViewerViewModel: ObservableObject {
     @Published private(set) var overviewSelection = OverviewSelection()
     @Published private(set) var overviewOrdering = OverviewOrdering()
     @Published private(set) var overviewSearch = ""
+    struct BatchRenameRequest: Identifiable {
+        let id = UUID()
+        let sessionID: UUID
+        let urls: [URL]
+    }
+    @Published var batchRenameRequest: BatchRenameRequest?
     @Published private(set) var isManagingOverviewFiles = false
     private let overviewFileDrag = OverviewFileDrag()
     var overviewSidebarHasKeyboardFocus = false
@@ -442,6 +453,7 @@ final class ImageViewerViewModel: ObservableObject {
     }
 
     private func resetOverviewManagement() {
+        batchRenameRequest = nil
         overviewOrdering = OverviewOrdering()
         overviewSearch = ""
         navigator?.invalidateRatings()
@@ -672,13 +684,19 @@ final class ImageViewerViewModel: ObservableObject {
     }
 
     func renameOverviewFiles(_ urls: [URL]) {
-        guard !isManagingOverviewFiles, !urls.isEmpty, !isScreenshotEditing, !isImageLoading else { return }
+        guard !isManagingOverviewFiles, batchRenameRequest == nil, !urls.isEmpty,
+              !isScreenshotEditing, !isImageLoading else { return }
+        if urls.count > 1 {
+            guard isOverviewWindowVisible else { return }
+            slideshow.pause()
+            batchRenameRequest = BatchRenameRequest(sessionID: sessionID, urls: urls)
+            return
+        }
         let alert = NSAlert()
-        alert.messageText = urls.count == 1 ? L10n.text("重命名…") : L10n.text("批量重命名…")
-        alert.informativeText = urls.count == 1 ? L10n.text("输入新名称，保留原扩展名。") :
-            L10n.text("输入文件名前缀，将按当前顺序追加 -001、-002 等编号，保留原扩展名。")
+        alert.messageText = L10n.text("重命名…")
+        alert.informativeText = L10n.text("输入新名称，保留原扩展名。")
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
-        field.stringValue = urls.count == 1 ? (urls.first?.deletingPathExtension().lastPathComponent ?? "") : ""
+        field.stringValue = urls.first?.deletingPathExtension().lastPathComponent ?? ""
         alert.accessoryView = field
         alert.addButton(withTitle: L10n.text("重命名"))
         alert.addButton(withTitle: L10n.text("取消"))
@@ -686,8 +704,19 @@ final class ImageViewerViewModel: ObservableObject {
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         do {
             let plan = try OverviewFileManagement.rename(urls, base: field.stringValue)
-                .filter { $0.source.standardizedFileURL != $0.destination.standardizedFileURL }
-            if !plan.isEmpty { executeOverviewPlan(plan, operation: .rename) }
+            executeOverviewPlan(OverviewFileManagement.changedEntries(plan), operation: .rename)
+        } catch { fileOperationError = L10n.text("文件名无效或目标已存在。") }
+    }
+
+    func confirmBatchRename(_ request: BatchRenameRequest, prefix: String) {
+        guard batchRenameRequest?.id == request.id, request.sessionID == sessionID,
+              !isScreenshotEditing, !isImageLoading, !isManagingOverviewFiles else { return }
+        batchRenameRequest = nil
+        do {
+            let plan = try OverviewFileManagement.rename(request.urls, base: prefix)
+            // Rebuild from the frozen selection and revalidate before any I/O,
+            // even if the preview was valid when confirmation was enabled.
+            executeOverviewPlan(OverviewFileManagement.changedEntries(plan), operation: .rename)
         } catch { fileOperationError = L10n.text("文件名无效或目标已存在。") }
     }
 

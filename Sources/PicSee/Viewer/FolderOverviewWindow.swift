@@ -458,6 +458,13 @@ private struct FolderOverviewView: View {
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear { searchVisible = !model.overviewSearch.isEmpty }
+        .sheet(item: $model.batchRenameRequest, onDismiss: { gridFocused = true }) { request in
+            OverviewBatchRenameSheet(urls: request.urls, isOperationAvailable:
+                !model.isImageLoading && !model.isManagingOverviewFiles && !model.isScreenshotEditing &&
+                model.sessionID == request.sessionID) { prefix in
+                model.confirmBatchRename(request, prefix: prefix)
+            }
+        }
         .alert(L10n.text("文件操作失败"), isPresented: Binding(
             get: { model.fileOperationError != nil && model.isOverviewWindowVisible },
             set: { if !$0 { model.fileOperationError = nil } }

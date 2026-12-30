@@ -126,6 +126,13 @@ actor PhotoRatings {
         return result
     }
 
+    /// Compute the stable path order once, off the viewer's main actor.
+    func globalSnapshot() throws -> (ratings: [URL: Int], paths: [URL]) {
+        let values = try allRated()
+        let paths = values.keys.map { ($0, $0.path) }.sorted { $0.1 < $1.1 }.map { $0.0 }
+        return (values, paths)
+    }
+
     /// Enumerate only known rated paths. Missing paths, replaced files and old
     /// rows without a path remain in the database for future browsing repairs.
     func allRated() throws -> [URL: Int] {

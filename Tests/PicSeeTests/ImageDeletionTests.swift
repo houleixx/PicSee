@@ -273,6 +273,66 @@ final class ImageDeletionTests: XCTestCase {
         XCTAssertEqual(Set(model.folderOverviewURLs), [a, c, other])
     }
 
+    private func waitForNavigation(_ model: ImageViewerViewModel) async throws {
+        let limit = ContinuousClock.now.advanced(by: .seconds(5))
+        while model.isManagingOverviewFiles || model.isImageLoading || !model.isNavigationOrderReady || model.readingRatings {
+            guard ContinuousClock.now < limit else { throw CocoaError(.fileReadUnknown) }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    func testGlobalUndoAfterReturningToFolderUsesRestoredFilesDirectory() async throws {
+        defaults.set(true, forKey: ViewerPreferencesSnapshot.ratingsKey)
+        let first = try writePNG("01.png")
+        let second = try writePNG("02.png")
+        try FileManager.default.createDirectory(at: directory.appendingPathComponent("Other"), withIntermediateDirectories: true)
+        let third = try writePNG("Other/03.png")
+        let store = PhotoRatings(directory: directory.appendingPathComponent("db"))
+        try await store.save(3, for: first)
+        try await store.save(5, for: third)
+        let model = ImageViewerViewModel(imageURL: first, imageTrash: trash, ratingStore: store, defaults: defaults)
+        defer { model.closeViewer() }
+        try await waitForNavigation(model)
+        model.setRatingScope(.allRated)
+        try await waitForNavigation(model)
+        XCTAssertEqual(model.folderOverviewURLs, [first, third])
+        model.trashCurrentImage()
+        try await waitForNavigation(model)
+        XCTAssertEqual(model.currentURL, third)
+        model.setRatingScope(.folder)
+        try await waitForNavigation(model)
+        model.undoDeletion()
+        try await waitForNavigation(model)
+        XCTAssertEqual(model.ratingScope, .folder)
+        XCTAssertEqual(model.currentURL, first)
+        XCTAssertEqual(model.folderOverviewURLs, [first, second])
+        model.navigateToNext()
+        try await waitForNavigation(model)
+        XCTAssertEqual(model.currentURL, second)
+    }
+
+    func testGlobalBatchUndoAfterLastRatingRestoresUnratedNeighbors() async throws {
+        defaults.set(true, forKey: ViewerPreferencesSnapshot.ratingsKey)
+        let first = try writePNG("01.png")
+        let second = try writePNG("02.png")
+        let store = PhotoRatings(directory: directory.appendingPathComponent("db"))
+        try await store.save(4, for: first)
+        let model = ImageViewerViewModel(imageURL: first, imageTrash: trash, ratingStore: store, defaults: defaults)
+        defer { model.closeViewer() }
+        try await waitForNavigation(model)
+        model.setRatingScope(.allRated)
+        try await waitForNavigation(model)
+        XCTAssertEqual(model.folderOverviewURLs, [first])
+        model.trashConfirmedOverviewFiles([first])
+        try await waitForNavigation(model)
+        XCTAssertEqual(model.ratingScope, .folder)
+        XCTAssertEqual(model.currentURL, second)
+        model.undoDeletion()
+        try await waitForNavigation(model)
+        XCTAssertEqual(model.folderOverviewURLs, [first, second])
+        XCTAssertEqual(model.nextURL, second)
+    }
+
     func testOverviewBatchRestoresTogetherAndRetriesOnlyConflicts() async throws {
         let first = try writePNG("1.png")
         let second = try writePNG("2.png")

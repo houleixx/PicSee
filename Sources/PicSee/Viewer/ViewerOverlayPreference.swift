@@ -34,11 +34,12 @@ final class ViewerHover {
     @ObservationIgnored private var revealAnchor: CGPoint?
     @ObservationIgnored private var pendingHide: Task<Void, Never>?
     @ObservationIgnored private var visibleUntil: ContinuousClock.Instant?
-    @ObservationIgnored private var retractingUntil: ContinuousClock.Instant?
+    @ObservationIgnored private var fadingOutUntil: ContinuousClock.Instant?
 
     // Start revealing before the pointer reaches the floating controls.
-    static let dwell: Duration = .milliseconds(100)
-    static let retractDuration = 0.225
+    static let dwell: Duration = .milliseconds(50)
+    static let fadeDuration = 0.18
+    private(set) var reversingToolbarFade = false
     private(set) var toolbarRevealed = false
     private(set) var edges = ImageNavigationVisibility(previous: false, next: false)
 
@@ -61,11 +62,11 @@ final class ViewerHover {
             pendingHide?.cancel()
             pendingHide = nil
             guard !toolbarRevealed else { return }
-            if let retractingUntil, ContinuousClock.now < retractingUntil {
-                reveal()
+            if let fadingOutUntil, ContinuousClock.now < fadingOutUntil {
+                reveal(reversing: true)
                 return
             }
-            // Restart dwell only for substantial sideways travel within the 100 ms window.
+            // Restart dwell only for substantial sideways travel during the dwell period.
             if let anchor = revealAnchor {
                 let dx = abs(location.x - anchor.x)
                 let dy = abs(location.y - anchor.y)
@@ -93,7 +94,8 @@ final class ViewerHover {
         }
     }
 
-    private func reveal() {
+    private func reveal(reversing: Bool = false) {
+        reversingToolbarFade = reversing
         pendingReveal = nil
         revealAnchor = nil
         visibleUntil = ContinuousClock.now.advanced(by: .milliseconds(300))
@@ -102,7 +104,8 @@ final class ViewerHover {
 
     private func hide() {
         pendingHide = nil
-        retractingUntil = ContinuousClock.now.advanced(by: .seconds(Self.retractDuration))
+        fadingOutUntil = ContinuousClock.now.advanced(by: .seconds(Self.fadeDuration))
+        reversingToolbarFade = false
         toolbarRevealed = false
     }
 
@@ -110,7 +113,8 @@ final class ViewerHover {
         pendingHide?.cancel()
         pendingHide = nil
         visibleUntil = nil
-        retractingUntil = nil
+        fadingOutUntil = nil
+        reversingToolbarFade = false
         toolbarRevealed = false
         update(nil)
     }

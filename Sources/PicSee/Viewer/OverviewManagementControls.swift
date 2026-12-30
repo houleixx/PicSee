@@ -90,7 +90,7 @@ struct OverviewSortMenu: View {
     var body: some View {
         Menu {
             ForEach(OverviewOrdering.Key.allCases, id: \.self) { key in
-                if key != .rating || model.ratingsEnabled {
+                if (key != .rating || model.ratingsEnabled) && (key != .finder || model.ratingScope == .folder) {
                     Button {
                         model.setOverviewOrdering(model.overviewOrdering.selecting(key))
                     } label: {

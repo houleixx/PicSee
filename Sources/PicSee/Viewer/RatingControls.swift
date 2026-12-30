@@ -58,15 +58,20 @@ struct RatingFilterMenu: View {
     var body: some View {
         if model.ratingsEnabled {
             Menu {
+                scopeOption(.folder, title: L10n.text("当前文件夹"))
+                scopeOption(.allRated, title: L10n.text("所有已评分"))
+                Divider()
                 option(.all)
-                option(.unrated)
-                option(.rated)
+                if model.ratingScope == .folder {
+                    option(.unrated)
+                    option(.rated)
+                }
                 Divider()
                 ForEach(2...4, id: \.self) { option(.minimum($0)) }
                 option(.exact(5))
                 Divider()
                 Menu(L10n.text("指定星级")) {
-                    ForEach(0...5, id: \.self) { stars in
+                    ForEach((model.ratingScope == .folder ? 0 : 1)...5, id: \.self) { stars in
                         Toggle(stars == 0 ? RatingFilter.unrated.title : RatingFilter.exact(stars).title,
                                isOn: Binding(
                                    get: { model.ratingFilter.isSelected(stars) },
@@ -80,11 +85,19 @@ struct RatingFilterMenu: View {
             .menuStyle(.button)
             .menuIndicator(.hidden)
             .buttonStyle(ViewerToolbarButtonStyle(selected: model.hasActiveFilter))
-            .accessibilityValue(model.ratingFilter.title)
-            .disabled(model.readingRatings || model.isScreenshotEditing)
+            .accessibilityValue((model.ratingScope == .allRated ? L10n.text("所有已评分") : L10n.text("当前文件夹")) + " · " + model.ratingFilter.title)
+            .disabled(model.readingRatings || model.isScreenshotEditing || model.isManagingOverviewFiles)
             .help(L10n.text("按星级筛选"))
             .accessibilityLabel(L10n.text("按星级筛选"))
         }
+    }
+
+    private func scopeOption(_ scope: RatingScope, title: String) -> some View {
+        Button { model.setRatingScope(scope) } label: {
+            if model.ratingScope == scope { Label(title, systemImage: "checkmark") }
+            else { Text(title) }
+        }
+        .disabled(model.isImageLoading)
     }
 
     private func option(_ filter: RatingFilter) -> some View {
@@ -146,6 +159,21 @@ struct ActiveRatingFilter: View {
     var body: some View {
         if model.hasActiveFilter {
             RatingTagLayout(trailing: trailing) {
+                if model.ratingScope == .allRated {
+                    Button { model.setRatingScope(.folder) } label: {
+                        HStack(spacing: 6) {
+                            Text(L10n.text("所有已评分")).lineLimit(1)
+                            Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
+                        }
+                        .font(.system(size: 12, weight: .medium))
+                        .padding(.horizontal, 9).padding(.vertical, 4)
+                        .foregroundStyle(.white)
+                        .background(Color.accentColor, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(model.isImageLoading || model.isManagingOverviewFiles || model.isScreenshotEditing)
+                    .help(L10n.text("当前文件夹"))
+                }
                 ForEach(model.ratingFilter.tags, id: \.self) { tag in
                     tagButton(tag)
                 }

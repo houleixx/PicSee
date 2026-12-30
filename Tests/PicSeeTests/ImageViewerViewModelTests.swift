@@ -2,6 +2,7 @@ import AppKit
 import CryptoKit
 import AVFoundation
 import ImageIO
+import SQLite3
 import XCTest
 @testable import PicSee
 
@@ -1136,6 +1137,95 @@ final class ImageViewerViewModelTests: XCTestCase {
         let replaced = try writePNG(named: "source.png", color: .red)
         let replacement = try await store.read([replaced])
         XCTAssertEqual(replacement[replaced], 0)
+    }
+
+    @MainActor
+    func testGlobalRatedPathsRecoverOnlyWhenBrowsedAndRejectReplacement() async throws {
+        let original = try writePNG(named: "source.png", color: .blue)
+        let store = PhotoRatings(directory: temporaryDirectory.appendingPathComponent("db"))
+        try await store.save(4, for: original)
+        var global = try await store.allRated()
+        XCTAssertEqual(global, [original: 4])
+        let renamed = temporaryDirectory.appendingPathComponent("renamed.png").standardizedFileURL
+        try FileManager.default.moveItem(at: original, to: renamed)
+        _ = try writePNG(named: "source.png", color: .red)
+        global = try await store.allRated()
+        XCTAssertTrue(global.isEmpty)
+        let repaired = try await store.read([renamed, original])
+        XCTAssertEqual(repaired[renamed], 4)
+        XCTAssertEqual(repaired[original], 0)
+        global = try await store.allRated()
+        XCTAssertEqual(global, [renamed: 4])
+        try await store.save(0, for: renamed)
+        global = try await store.allRated()
+        XCTAssertTrue(global.isEmpty)
+    }
+
+    @MainActor
+    func testLegacyRatingsDatabaseAddsNullablePathWithoutLosingStars() async throws {
+        let photo = try writePNG(named: "legacy.png", color: .blue)
+        let database = temporaryDirectory.appendingPathComponent("ratings.sqlite")
+        var info = stat()
+        XCTAssertEqual(stat(photo.path, &info), 0)
+        let volume = (try? photo.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString) ?? String(info.st_dev)
+        let id = "\(volume):\(info.st_ino):\(info.st_birthtimespec.tv_sec):\(info.st_birthtimespec.tv_nsec)"
+        var handle: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(database.path, &handle), SQLITE_OK)
+        do {
+            defer { sqlite3_close(handle) }
+            let sql = "CREATE TABLE ratings(id TEXT PRIMARY KEY, stars INTEGER NOT NULL CHECK(stars BETWEEN 1 AND 5)); INSERT INTO ratings VALUES('\(id)',5);"
+            XCTAssertEqual(sqlite3_exec(handle, sql, nil, nil, nil), SQLITE_OK)
+        }
+        let store = PhotoRatings(directory: temporaryDirectory)
+        let before = try await store.allRated()
+        XCTAssertTrue(before.isEmpty)
+        let repaired = try await store.read([photo])
+        XCTAssertEqual(repaired[photo], 5)
+        let after = try await store.allRated()
+        XCTAssertEqual(after, [photo: 5])
+    }
+
+    @MainActor
+    func testGlobalRatingScopeCrossesFoldersAndRestoresCurrentFolder() async throws {
+        let suite = "PicSee.GlobalRatingScope.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: ViewerPreferencesSnapshot.ratingsKey)
+        let first = try writePNG(named: "01.png", color: .red)
+        let second = try writePNG(named: "02.png", color: .blue)
+        let directory = temporaryDirectory.appendingPathComponent("Other", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let third = directory.appendingPathComponent("03.png").standardizedFileURL
+        let fourth = directory.appendingPathComponent("04.png").standardizedFileURL
+        try FileManager.default.copyItem(at: first, to: third)
+        try FileManager.default.copyItem(at: second, to: fourth)
+        let store = PhotoRatings(directory: temporaryDirectory.appendingPathComponent("db"))
+        try await store.save(3, for: first)
+        try await store.save(5, for: third)
+        let model = ImageViewerViewModel(imageURL: first, ratingStore: store, defaults: defaults)
+        defer { model.closeViewer() }
+        model.isOverviewWindowVisible = true
+        try await waitUntil { model.canShowFolderOverview && !model.isImageLoading && !model.readingRatings && model.ratings[first] == 3 }
+        XCTAssertEqual(model.folderOverviewURLs, [first, second])
+        model.setRatingScope(.allRated)
+        try await waitUntil { !model.readingRatings && model.folderOverviewURLs == [first, third] }
+        XCTAssertEqual(model.unfilteredCount, 2)
+        let session = model.sessionID
+        model.navigateToNext()
+        try await waitUntil { model.currentURL == third && !model.isImageLoading }
+        XCTAssertEqual(model.ratingScope, .allRated)
+        XCTAssertEqual(model.sessionID, session)
+        XCTAssertEqual(model.folderOverviewURLs, [first, third])
+        model.setRatingFilter(.exact(3))
+        try await waitUntil { model.currentURL == first && !model.isImageLoading }
+        XCTAssertEqual(model.folderOverviewURLs, [first])
+        model.setRatingFilter(.exact(5))
+        try await waitUntil { model.currentURL == third && !model.isImageLoading }
+        model.setRatingScope(.folder)
+        try await waitUntil { model.isNavigationOrderReady && !model.readingRatings && model.folderOverviewURLs == [third, fourth] }
+        XCTAssertEqual(model.ratingFilter, .all)
+        XCTAssertEqual(model.nextURL, fourth)
+        XCTAssertEqual(model.sessionID, session)
     }
 
     @MainActor

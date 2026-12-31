@@ -5,7 +5,7 @@ PicSee 是一个面向 macOS 的轻量级图片查看器，主打“Finder 双�
 **[下载 PicSee（DMG）](https://picsee.pages.dev/download/PicSee.dmg)** · macOS 14 及以上 · [官网](https://picsee.pages.dev/) · [更新日志](CHANGELOG.md) · [历史版本](https://github.com/houleixx/PicSee/releases)
 
 <p align="left">
-  <img src="https://picsee.pages.dev/github-images/preview.png?v=0.2.127" alt="PicSee 看图窗口、右侧缩略图列表和底部工具栏" width="800">
+  <img src="https://picsee.pages.dev/github-images/preview.png?v=0.3.11" alt="PicSee 看图窗口，底部工具栏提供适合窗口、适合宽度和原始大小等操作，右侧三列缩略图上方可切换排序方式" width="800">
 </p>
 
 ### 核心功能

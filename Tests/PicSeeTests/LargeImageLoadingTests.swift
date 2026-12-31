@@ -22,7 +22,19 @@ struct LargeImageLoadingTests {
         let loaded = try #require(LoadedImage.read(url))
         let full = try #require(loaded.image.fullResolutionCGImage)
         #expect(full.width == 9000)
-        #expect(full.colorSpace?.name as String? == name)
+        // An embedded ICC space may be unnamed even before orientation is applied.
+        let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
+        let decoded = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        let input = try #require(decoded.colorSpace)
+        let output = try #require(full.colorSpace)
+        #expect(output.model == .rgb)
+        let profile = try #require(input.copyICCData() as Data?)
+        #expect(!profile.isEmpty)
+        #expect(output.copyICCData() as Data? == profile)
+        if let inputName = input.name as String? {
+            #expect(inputName == name)
+            #expect(output.name as String? == inputName)
+        }
         let sample = try #require(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
             bytesPerRow: 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         sample.draw(full, in: CGRect(x: 0, y: 0, width: 1, height: 1))

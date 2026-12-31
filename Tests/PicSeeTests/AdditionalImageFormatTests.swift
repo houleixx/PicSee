@@ -60,6 +60,37 @@ struct AdditionalImageFormatTests {
         }
     }
 
+    @Test func pbmFallbackHandlesPaddingCommentsAndBinaryDelimiters() throws {
+        // Each 9-pixel row has seven unused bits. Both '#' and LF are raster bytes.
+        let packed = Data("P4\n# a longer header for the fallback path\n9 2\n".utf8)
+            + Data([0x23, 0xff, 0x0a, 0x7f])
+        let plain = Data("P1\n9 # width\n2\n001000111\n0000 # middle of row\n10100\n".utf8)
+        for data in [packed, plain] {
+            let bitmap = try #require(PBMDecoder.decode(data))
+            #expect(bitmap.width == 9)
+            #expect(bitmap.height == 2)
+            let rep = NSBitmapImageRep(cgImage: bitmap)
+            for (y, row) in ["001000111", "000010100"].enumerated() {
+                for (x, bit) in row.enumerated() {
+                    let color = try #require(rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+                    #expect(abs(color.redComponent - (bit == "1" ? 0 : 1)) < 0.01)
+                }
+            }
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".PBM")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try packed.write(to: url)
+        #expect(StandaloneImageData.read(url)?.pixelSize == CGSize(width: 9, height: 2))
+        #expect(try Data(contentsOf: url) == packed)
+    }
+
+    @Test func pbmFallbackRejectsInvalidDimensionsAndTruncatedPixels() {
+        for sample in ["P4\n0 1\nX", "P4\n9 1\nX", "P4\n9999999999999999999999 1\nX",
+                       "P1\n2 1\n0 # missing pixel", "P1\n2 1\n02", "P4\n1 1"] {
+            #expect(PBMDecoder.decode(Data(sample.utf8)) == nil)
+        }
+    }
+
     @Test func jpegAliasesDecodeWithoutChangingTheFile() throws {
         let context = try #require(CGContext(data: nil, width: 32, height: 16, bitsPerComponent: 8,
             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))

@@ -85,7 +85,14 @@ struct AnnotationOriginal {
             exif[kCGImagePropertyExifPixelYDimension] = pixels.height
             properties[kCGImagePropertyExifDictionary] = exif
         }
-        if var tiff = original[kCGImagePropertyTIFFDictionary] as? [CFString: Any] {
+        var tiff = original[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
+        // ImageIO can expose IFD0 Artist only through its mapped Dublin Core tag.
+        if case .jpeg = format, tiff[kCGImagePropertyTIFFArtist] == nil,
+           let metadata = CGImageSourceCopyMetadataAtIndex(source, 0, nil),
+           let artist = CGImageMetadataCopyStringValueWithPath(metadata, nil, "dc:creator" as CFString) {
+            tiff[kCGImagePropertyTIFFArtist] = artist
+        }
+        if !tiff.isEmpty {
             tiff[kCGImagePropertyTIFFOrientation] = 1
             properties[kCGImagePropertyTIFFDictionary] = tiff
         }
@@ -95,6 +102,15 @@ struct AnnotationOriginal {
               let verified = LoadedImage.read(temporary),
               verified.pixelSize == CGSize(width: pixels.width, height: pixels.height) else {
             throw ImageExporterError.failedToFinalize
+        }
+        // Never replace a JPEG if encoding silently discarded its author.
+        if case .jpeg = format, let artist = tiff[kCGImagePropertyTIFFArtist] as? String {
+            guard let saved = CGImageSourceCreateWithURL(temporary as CFURL, nil),
+                  let info = CGImageSourceCopyPropertiesAtIndex(saved, 0, nil) as? [CFString: Any],
+                  let savedTIFF = info[kCGImagePropertyTIFFDictionary] as? [CFString: Any],
+                  savedTIFF[kCGImagePropertyTIFFArtist] as? String == artist else {
+                throw ImageExporterError.failedToFinalize
+            }
         }
         var replaced = false
         do {

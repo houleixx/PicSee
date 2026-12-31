@@ -88,7 +88,9 @@
 
 ### 支持的图片格式
 
-设置中的“打开方式”页和文件夹浏览支持 JPEG（含 .jfif、.jpe）、PNG（含 .apng）、GIF、HEIC、HEIF（.heif、.hif）、TIFF、BMP（含 .dib）、WebP、常见 RAW（含佳能 .crw、三星 .srw）、AVIF、SVG、ICO/ICNS、JPEG 2000（含 .j2c）、PSD/PSB、TGA、DDS、EXR/HDR、JPEG XL 和 Netpbm（.pbm、.pgm、.ppm、.pfm），共 21 类、60 个扩展名。鼠标悬停在格式名称上可查看完整扩展名列表。HEIF 和 HEIC 可以分别选择。批量设置会跳过已是默认的格式；个别格式失败时继续处理其他格式，并显示具体错误及实际设置结果。专业格式是否能完整解码取决于当前 macOS 的 ImageIO 解码器及文件内嵌预览。
+设置中的“打开方式”页和文件夹浏览支持 JPEG（含 .jfif、.jpe）、PNG（含 .apng）、GIF、HEIC、HEIF（.heif、.hif）、TIFF、BMP（含 .dib）、WebP、常见 RAW（含佳能 .crw、三星 .srw）、AVIF、SVG、AI（含 PDF 兼容内容的 Illustrator 文件）、ICO/ICNS、JPEG 2000（含 .j2c）、PSD/PSB、TGA、DDS、EXR/HDR、JPEG XL 和 Netpbm（.pbm、.pgm、.ppm、.pfm），共 22 类、61 个扩展名。鼠标悬停在格式名称上可查看完整扩展名列表。HEIF 和 HEIC 可以分别选择。批量设置会跳过已是默认的格式；个别格式失败时继续处理其他格式，并显示具体错误及实际设置结果。专业格式是否能完整解码取决于当前 macOS 的 ImageIO 解码器及文件内嵌预览。
+
+AI 使用系统 PDF 渲染，仅查看第一个画板；没有有效 PDF 兼容内容的 AI 文件无法预览。SVG 优先使用系统原生解码，SVG/AI 缩略图使用限制尺寸的矢量预览。裁剪或标注后只能另存为 PNG/JPEG，不会覆盖矢量原文件。
 
 部分三星 SRW 在系统无法直接解码时使用相机内嵌预览，查看和导出以实际读取的预览像素为准。APNG 沿用系统多帧图片支持。常见独立 DIB 和裸 JPEG 2000 码流在系统无法直接读取时会在内存中补齐文件头或容器，不改写原文件。裸码流回退支持等精度、无符号、无子采样的灰度或三通道数据，按灰度或 sRGB 解释。
 

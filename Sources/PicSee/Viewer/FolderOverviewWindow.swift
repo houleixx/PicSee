@@ -103,6 +103,16 @@ actor FolderThumbnailWorker {
             return result
         }
         return autoreleasepool {
+            if VectorImagePreview.supports(url),
+               let thumbnail = VectorImagePreview.thumbnail(url, maximumEdge: limit),
+               !Task.isCancelled {
+                let result = Thumbnail(image: thumbnail, pixelLimit: limit,
+                                       details: Details(videoBytes: values.fileSize))
+                cache.setObject(result, forKey: key, cost: thumbnail.bytesPerRow * thumbnail.height)
+                return result
+            }
+            // Do not show an unrelated embedded preview or Adobe warning page for AI.
+            if url.pathExtension.lowercased() == "ai" { return nil }
             guard !Task.isCancelled,
                   let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
                   let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [

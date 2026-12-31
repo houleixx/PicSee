@@ -304,7 +304,7 @@ final class SettingsWindowTests: XCTestCase {
             let screen = try XCTUnwrap(window.screen)
             try await Task.sleep(for: .milliseconds(250))
             window.contentView?.layoutSubtreeIfNeeded()
-            XCTAssertEqual(window.contentView?.bounds.size, NSSize(width: 740, height: 532), page.rawValue)
+            XCTAssertEqual(window.contentView?.bounds.size, NSSize(width: 740, height: 568), page.rawValue)
             XCTAssertEqual(window.frame.midX, screen.visibleFrame.midX, accuracy: 1, "\(page) after layout")
             XCTAssertEqual(window.frame.midY, screen.visibleFrame.midY, accuracy: 1, "\(page) after layout")
             window.setFrameOrigin(NSPoint(x: screen.visibleFrame.minX + 12, y: screen.visibleFrame.minY + 12))
@@ -344,9 +344,10 @@ final class SettingsWindowTests: XCTestCase {
         let columns = Set(formats.map { $0.convert($0.bounds, to: root).minX.rounded() })
         XCTAssertEqual(columns.count, 3)
         let frames = (formats + [apply]).map { $0.convert($0.bounds, to: root) }
-        XCTAssertEqual(root.bounds.height, 532, accuracy: 1)
+        XCTAssertEqual(root.bounds.height, 568, accuracy: 1)
         let rows = Set(frames.dropLast().map { $0.midY.rounded() }).sorted()
-        XCTAssertEqual(rows.count, 7)
+        XCTAssertEqual(rows.count, 8)
+        XCTAssertTrue(formats.contains { $0.title == "AI  .ai" })
         for (first, next) in zip(rows, rows.dropFirst()) {
             XCTAssertEqual(next - first, 36, accuracy: 1)
         }

@@ -29,3 +29,4 @@ jobs:
           if-no-files-found: error
       - name: Swift logic regressions
         run: bash Scripts/test-swift.sh logic
+

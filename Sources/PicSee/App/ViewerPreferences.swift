@@ -149,6 +149,7 @@ final class ViewerPreferences: ObservableObject {
         for key in keys { defaults.removeObject(forKey: key) }
         WindowFramePreference.resetFixedFrame(in: defaults)
         reload()
+        NotificationCenter.default.post(name: ViewerOverlayPreference.parametersSettingChanged, object: self)
         ViewerPreferenceChange.post(in: defaults)
     }
 
@@ -203,7 +204,10 @@ final class ViewerPreferences: ObservableObject {
             defaults.set(value, forKey: ViewerPreferencesSnapshot.ratingsKey)
             ViewerPreferenceChange.post(in: defaults)
         case \.fileInfoVisible: ViewerOverlayPreference.setFileInfoVisible(value, in: defaults)
-        case \.imageParametersVisible: ViewerOverlayPreference.setImageParametersVisible(value, in: defaults)
+        case \.imageParametersVisible:
+            ViewerOverlayPreference.setImageParametersVisible(value, in: defaults)
+            reload()
+            NotificationCenter.default.post(name: ViewerOverlayPreference.parametersSettingChanged, object: self)
         case \.alwaysOnTopEnabled: WindowPinningPreference.setEnabled(value, in: defaults)
         case \.singleWindowEnabled: SingleWindowPreference.setEnabled(value, in: defaults)
         case \.fixedWindowEnabled: WindowFramePreference.setFixedEnabled(value, in: defaults)

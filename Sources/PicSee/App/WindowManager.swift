@@ -47,7 +47,7 @@ final class ViewerWindow: NSWindow {
     var automaticImageResizeTarget: NSRect?
     private struct NativeFullScreenSnapshot {
         let styleMask: NSWindow.StyleMask
-        let frame: NSRect
+        var frame: NSRect
     }
 
     private var restoreFrameAfterTemporaryDesktopFullScreen: NSRect?
@@ -60,7 +60,7 @@ final class ViewerWindow: NSWindow {
     var persistableFrame: NSRect? {
         Self.persistableFrame(
             currentFrame: frame,
-            capturedFrame: nativeFullScreenSnapshot?.frame,
+            capturedFrame: restoreFrameAfterTemporaryDesktopFullScreen ?? nativeFullScreenSnapshot?.frame,
             isFullScreen: styleMask.contains(.fullScreen)
         )
     }
@@ -151,7 +151,29 @@ final class ViewerWindow: NSWindow {
         return true
     }
 
+    var shouldExitDesktopFullScreen: Bool {
+        isTemporaryDesktopFullScreenActive && !isNativeFullScreenTransitionActive && !styleMask.contains(.fullScreen)
+    }
+
+    func updateRestoreFrameForSidebar(visible: Bool, in screen: NSRect) {
+        if let frame = restoreFrameAfterTemporaryDesktopFullScreen {
+            restoreFrameAfterTemporaryDesktopFullScreen = SidebarWindowPreference.toggledFrame(
+                from: frame, visible: visible, in: screen)
+        } else if let frame = nativeFullScreenSnapshot?.frame {
+            nativeFullScreenSnapshot?.frame = SidebarWindowPreference.toggledFrame(from: frame, visible: visible, in: screen)
+        }
+    }
+
+    func restoreDesktopFullScreen() {
+        guard let visible = screen?.visibleFrame ?? NSScreen.main?.visibleFrame else { return }
+        // Older sessions captured visibleFrame itself. Restore a usable exit frame in that case.
+        restoreFrameAfterTemporaryDesktopFullScreen = frame.isApproximatelyEqual(to: visible)
+            ? (fallbackFrameForTemporaryDesktopFullScreen ?? frame) : frame
+        setFrame(visible, display: true)
+    }
+
     func toggleTemporaryDesktopFullScreen() {
+        guard !isNativeFullScreenTransitionActive, !styleMask.contains(.fullScreen) else { return }
         guard let visibleFrame = screen?.visibleFrame ?? NSScreen.main?.visibleFrame else { return }
         let transition = Self.temporaryDesktopFullScreenTransition(
             currentFrame: frame,
@@ -313,7 +335,11 @@ final class WindowManager {
         withTransaction(transaction) {
             model.isOverviewSidebarVisible = visible
         }
-        guard normal, let screen else { return }
+        guard let screen else { return }
+        guard normal else {
+            window.updateRestoreFrameForSidebar(visible: visible, in: screen)
+            return
+        }
         let target = SidebarWindowPreference.toggledFrame(from: currentFrame, visible: visible, in: screen)
         // Release the old layout's size constraints before applying the anchored frame.
         applyFixedWindowState(false, to: window)
@@ -370,7 +396,7 @@ final class WindowManager {
 
     func captureUpdateViewer() -> UpdateSession.Viewer? {
         guard let window = currentWindow, let model = currentViewModel, model.currentURL.isFileURL else { return nil }
-        return UpdateSession.Viewer(url: model.currentURL, frame: window.frame,
+        return UpdateSession.Viewer(url: model.currentURL, frame: (window as? ViewerWindow)?.persistableFrame ?? window.frame,
             zoom: model.zoomScale, pan: model.panOffset, rotation: model.rotationDegrees,
             fullScreen: window.styleMask.contains(.fullScreen),
             desktopFullScreen: (window as? ViewerWindow)?.isTemporaryDesktopFullScreenActive == true,
@@ -380,14 +406,15 @@ final class WindowManager {
     }
 
     func restoreUpdateViewer(_ state: UpdateSession.Viewer, completion: @escaping @MainActor () -> Void = {}) {
+        let restoreURL = state.url.standardizedFileURL
+        updateViewerRestoreURL = restoreURL
         openViewer(url: state.url, initialImage: nil, presentsWindow: false, restoring: state.overviewLayout)
         guard let window = currentWindow, let model = currentViewModel else {
+            updateViewerRestoreURL = nil
             completion()
             return
         }
         updateRestoreCompletion = completion
-        let restoreURL = state.url.standardizedFileURL
-        updateViewerRestoreURL = restoreURL
         initialImageObserver = nil
         if let viewer = window as? ViewerWindow, WindowFramePreference.isFixedEnabled() {
             viewer.hasTemporaryFixedPosition = !state.frame.isApproximatelyEqual(to: viewer.frame)
@@ -406,9 +433,9 @@ final class WindowManager {
             model.zoomScale = state.zoom
             model.panOffset = state.pan
             model.rotationDegrees = state.rotation
-            if state.fullScreen { window.toggleFullScreen(nil) }
-            else if state.desktopFullScreen { (window as? ViewerWindow)?.toggleTemporaryDesktopFullScreen() }
             window.makeKeyAndOrderFront(nil)
+            if state.desktopFullScreen { (window as? ViewerWindow)?.restoreDesktopFullScreen() }
+            if state.fullScreen { window.toggleFullScreen(nil) }
             if state.minimized { window.miniaturize(nil) }
         }
         if model.image != nil {
@@ -609,8 +636,9 @@ final class WindowManager {
         )
         window.hasTemporaryFixedPosition = fixed && initialWindowFrame != preferredFrame
         window.onWillEnterTemporaryDesktopFullScreen = { [weak window] frame in
-            if WindowFramePreference.isFixedEnabled(), window?.hasTemporaryFixedPosition == false {
-                WindowFramePreference.saveTemporaryDesktopFullScreenRestoreFrame(frame)
+            if let window, WindowFramePreference.isFixedEnabled(), !window.hasTemporaryFixedPosition {
+                WindowFramePreference.saveTemporaryDesktopFullScreenRestoreFrame(
+                    SidebarWindowPreference.viewerFrame(frame, excluding: window.viewerSidebarExtent))
             }
         }
         window.hasShadow = titleBarVisible
@@ -642,9 +670,10 @@ final class WindowManager {
             .sink { [weak self] _ in self?.automaticSizingPausedByUser = false }
         // The player reports the display orientation after loading the track. Cancel
         // the previous item's observation even when navigation lands on a photo.
+        // Ignore the restored item's delayed presentationSize, even after restoration completes.
         automaticVideoObserver = viewModel.$video
-            .map { playback -> AnyPublisher<CGSize, Never> in
-                guard let item = playback?.player.currentItem else { return Empty().eraseToAnyPublisher() }
+            .map { [weak self] playback -> AnyPublisher<CGSize, Never> in
+                guard let item = playback?.player.currentItem, self?.updateViewerRestoreURL == nil else { return Empty().eraseToAnyPublisher() }
                 return item.publisher(for: \.presentationSize)
                     .filter { $0.width > 0 && $0.height > 0 }
                     .first()
@@ -1184,7 +1213,7 @@ final class WindowManager {
                 return nil
             case .exitFullScreen:
                 guard viewModel?.slideshow.isFullScreenTransitioning != true else { return nil }
-                if let viewerWindow = window as? ViewerWindow, viewerWindow.isTemporaryDesktopFullScreenActive {
+                if let viewerWindow = window as? ViewerWindow, viewerWindow.shouldExitDesktopFullScreen {
                     viewerWindow.toggleTemporaryDesktopFullScreen()
                 } else {
                     viewModel?.slideshow.beginFullScreenTransition()
@@ -1304,12 +1333,12 @@ private final class WindowDelegate: NSObject, NSWindowDelegate {
     }
 
     func windowDidEnterFullScreen(_ notification: Notification) {
-        NotificationCenter.default.post(name: ViewerOverlayPreference.didEnterFullScreenNotification, object: nil)
+        NotificationCenter.default.post(name: ViewerOverlayPreference.didEnterFullScreenNotification, object: notification.object)
         slideshow?.endFullScreenTransition()
     }
 
     func windowDidExitFullScreen(_ notification: Notification) {
-        NotificationCenter.default.post(name: ViewerOverlayPreference.didExitFullScreenNotification, object: nil)
+        NotificationCenter.default.post(name: ViewerOverlayPreference.didExitFullScreenNotification, object: notification.object)
         onExitFullScreen()
         (notification.object as? ViewerWindow)?.pinningController?.setFullScreenActive(false)
         slideshow?.endFullScreenTransition()

@@ -496,6 +496,54 @@ final class ViewerWindowTests: XCTestCase {
         XCTAssertFalse(view.debugShouldToggleDesktopFillOnMouseDown(clickCount: 1, at: CGPoint(x: 320, y: 410)))
     }
 
+    func testParameterToggleOnlyChangesTargetViewer() async throws {
+        let key = ViewerOverlayPreference.imageParametersVisibleDefaultsKey
+        let defaults = UserDefaults.standard
+        let original = defaults.object(forKey: key)
+        let managers = (0..<2).map { _ in
+            WindowManager(updateChecker: nil, finderOrderProvider: FilenameFolderOrderProvider(), loadingMode: .immediate)
+        }
+        defer {
+            managers.forEach { $0.currentWindow?.close() }
+            defaults.set(original, forKey: key)
+            ViewerPreferences.shared.reload()
+        }
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Fixtures/ocr-test.png")
+        func canvas(in view: NSView) -> CanvasNSView? {
+            (view as? CanvasNSView) ?? view.subviews.lazy.compactMap { canvas(in: $0) }.first
+        }
+        let canvases = try managers.map { manager in
+            manager.openViewer(for: fixture)
+            let host = try XCTUnwrap(manager.currentWindow?.contentView)
+            host.layoutSubtreeIfNeeded()
+            return try XCTUnwrap(canvas(in: host))
+        }
+        let initial = canvases[0].imageParametersVisible
+        NotificationCenter.default.post(name: ViewerOverlayPreference.toggleImageParametersNotification,
+                                        object: managers[0].currentWindow)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(canvases.map(\.imageParametersVisible), [!initial, initial])
+        ViewerPreferences.shared.set(\.imageParametersVisible, to: initial)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(canvases.map(\.imageParametersVisible), [initial, initial])
+    }
+
+    func testNativeFullScreenBlocksDesktopFillAndCornerResize() {
+        let window = ViewerWindow(contentRect: NSRect(x: 100, y: 80, width: 640, height: 420),
+                                  styleMask: [.borderless, .resizable], backing: .buffered, defer: false)
+        let view = CanvasNSView(frame: NSRect(x: 0, y: 0, width: 640, height: 420), backend: .vision)
+        window.contentView = view
+        window.prepareStyleMaskForNativeFullScreen()
+        view.titleBarVisible = false
+        let point = CGPoint(x: 1, y: view.bounds.maxY - 1)
+        XCTAssertNil(view.debugResizeAnchor(at: point))
+        XCTAssertFalse(view.debugShouldToggleDesktopFillOnMouseDown(clickCount: 2, at: point))
+        window.toggleTemporaryDesktopFullScreen()
+        XCTAssertFalse(window.isTemporaryDesktopFullScreenActive)
+        window.restoreStyleMaskAfterFailedFullScreenEntry()
+    }
+
     func testNormalWindowUsesCurrentFrameForPersistence() {
         let window = ViewerWindow(
             contentRect: NSRect(x: 100, y: 80, width: 800, height: 600),

@@ -175,16 +175,9 @@ struct ImageParameterMetadata: Equatable, Sendable {
         return number > 0 ? "+\(formatted) EV" : "\(formatted) EV"
     }
 
-    private static func flash(_ value: Any?) -> String? {
-        guard let number = doubleValue(value) else { return nil }
-        switch Int(number.rounded()) {
-        case 0:
-            return L10n.text("否")
-        case 1:
-            return L10n.text("闪光")
-        default:
-            return "\(Int(number.rounded()))"
-        }
+    static func flash(_ value: Any?) -> String? {
+        guard let number = doubleValue(value), let flags = UInt16(exactly: number) else { return nil }
+        return flags & 1 == 1 ? L10n.text("闪光") : L10n.text("否")
     }
 
     private static func pixelDimension(_ value: Any?) -> Int? {

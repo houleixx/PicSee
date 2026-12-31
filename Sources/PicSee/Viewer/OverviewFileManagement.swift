@@ -41,16 +41,26 @@ enum OverviewFileManagement {
         return (try? files.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType) == .typeRegular
     }
 
-    static func issues(in plan: [Entry], files: FileManager = .default) -> [URL: PlanError] {
+    static func issues(in plan: [Entry], operation: Operation = .rename, files: FileManager = .default) -> [URL: PlanError] {
         var issues: [URL: PlanError] = [:]
         var destinations: [String: URL] = [:]
+        var caseSensitivity: [URL: Bool] = [:]
+        func key(_ url: URL) -> String {
+            let parent = url.deletingLastPathComponent()
+            let sensitive = caseSensitivity[parent] ??
+                ((try? parent.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey])
+                    .volumeSupportsCaseSensitiveNames) ?? false)
+            caseSensitivity[parent] = sensitive
+            let path = url.standardizedFileURL.path
+            return sensitive ? path : path.folding(options: .caseInsensitive, locale: Locale(identifier: "en_US_POSIX"))
+        }
+        let sources = Set(plan.map { key($0.source) })
         for entry in plan {
             guard entry.destination.isFileURL, isRegularFile(entry.source, files: files) else {
                 issues[entry.source] = .invalidSource
                 continue
             }
-            let key = entry.destination.standardizedFileURL.path.folding(
-                options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+            let key = key(entry.destination)
             if let previous = destinations[key] {
                 issues[previous] = .conflict
                 issues[entry.source] = .conflict
@@ -58,15 +68,15 @@ enum OverviewFileManagement {
                 destinations[key] = entry.source
             }
             if entry.source.standardizedFileURL == entry.destination.standardizedFileURL ||
-                files.fileExists(atPath: entry.destination.path) {
+                (files.fileExists(atPath: entry.destination.path) && !(operation == .rename && sources.contains(key))) {
                 issues[entry.source] = .conflict
             }
         }
         return issues
     }
 
-    static func validate(_ plan: [Entry], files: FileManager = .default) throws {
-        let problems = issues(in: plan, files: files)
+    static func validate(_ plan: [Entry], operation: Operation = .rename, files: FileManager = .default) throws {
+        let problems = issues(in: plan, operation: operation, files: files)
         if let problem = plan.lazy.compactMap({ problems[$0.source] }).first { throw problem }
     }
 
@@ -75,15 +85,59 @@ enum OverviewFileManagement {
         plan.filter { $0.source.standardizedFileURL != $0.destination.standardizedFileURL }
     }
 
+    private static func renameExclusive(_ source: URL, _ destination: URL) throws {
+        guard renamex_np(source.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+    }
+
+    // Reserve intermediate names only for a batch with overlapping paths. Undo
+    // successful moves in reverse order if a destination appears during commit.
+    private static func renameOverlapping(_ plan: [Entry]) -> Result {
+        var current = plan.map(\.source)
+        var journal: [(index: Int, from: URL)] = []
+        func move(_ index: Int, to url: URL) throws {
+            try renameExclusive(current[index], url)
+            journal.append((index, current[index]))
+            current[index] = url
+        }
+        do {
+            for i in plan.indices {
+                let temporary = current[i].deletingLastPathComponent()
+                    .appendingPathComponent("PicSee-rename-" + UUID().uuidString)
+                    .appendingPathExtension(current[i].pathExtension)
+                try move(i, to: temporary)
+            }
+            for i in plan.indices { try move(i, to: plan[i].destination) }
+            return Result(completed: plan)
+        } catch {
+            for (index, from) in journal.reversed() {
+                do {
+                    try renameExclusive(current[index], from)
+                    current[index] = from
+                } catch { continue }
+            }
+            let remaining = plan.indices.compactMap { index -> Entry? in
+                guard current[index] != plan[index].source else { return nil }
+                return Entry(source: plan[index].source, destination: current[index])
+            }
+            return Result(completed: remaining, failure: error.localizedDescription)
+        }
+    }
+
     static func execute(_ plan: [Entry], operation: Operation) -> Result {
         let files = FileManager.default
         var result = Result()
         do {
-            try validate(plan, files: files)
+            try validate(plan, operation: operation, files: files)
+            if operation == .rename, plan.contains(where: { files.fileExists(atPath: $0.destination.path) }) {
+                return renameOverlapping(plan)
+            }
             for entry in plan {
                 switch operation {
                 case .copy: try files.copyItem(at: entry.source, to: entry.destination)
-                case .move, .rename: try files.moveItem(at: entry.source, to: entry.destination)
+                case .rename: try renameExclusive(entry.source, entry.destination)
+                case .move: try files.moveItem(at: entry.source, to: entry.destination)
                 }
                 result.completed.append(entry)
             }

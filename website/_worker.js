@@ -24,14 +24,20 @@ async function download(request, url, tag, filename, ctx) {
   const options = { method: request.method, redirect: 'manual', headers };
   const origin = `https://github.com/houleixx/PicSee/releases/download/${tag}/${filename}`;
   const redirect = await fetch(origin, options);
+  await redirect.body?.cancel();
   if (redirect.status === 404) return new Response('Not found', { status: 404 });
   if (![301, 302, 303, 307, 308].includes(redirect.status)) return unavailable();
-  const target = new URL(redirect.headers.get('Location'));
+  const location = redirect.headers.get('Location');
+  if (!location) return unavailable();
+  const target = new URL(location);
   if (target.protocol !== 'https:' || target.port || target.username || target.password ||
       !assetHosts.has(target.hostname)) return unavailable();
 
   const asset = await fetch(target, options);
-  if (asset.status !== 200 && !(asset.status === 206 && headers.has('Range'))) return unavailable();
+  if (asset.status !== 200 && !(asset.status === 206 && headers.has('Range'))) {
+    await asset.body?.cancel();
+    return unavailable();
+  }
   const responseHeaders = new Headers({
     'Content-Type': 'application/octet-stream',
     'Content-Disposition': 'attachment; filename="' + filename + '"',
@@ -56,6 +62,7 @@ async function latestPicSee(request, url, ctx) {
     method: request.method, redirect: 'manual', headers: { 'User-Agent': 'PicSee-Downloads' },
     cf: { cacheTtl: 0 },
   });
+  await redirect.body?.cancel();
   const match = /^https:\/\/github\.com\/houleixx\/PicSee\/releases\/download\/(v[0-9]+\.[0-9]+\.[0-9]+)\/PicSee\.dmg$/
     .exec(redirect.headers.get('Location'));
   if (redirect.status !== 302 || !match) return unavailable();
@@ -75,6 +82,7 @@ async function latestVersion(url, ctx) {
   const response = await fetch(releases + '/latest', {
     redirect: 'manual', headers: { 'User-Agent': 'PicSee-Updates' }, cf: { cacheTtl: 0 },
   });
+  await response.body?.cancel();
   const location = response.headers.get('Location') || '';
   const prefix = releases + '/tag/';
   const tag = location.slice(prefix.length);

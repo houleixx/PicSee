@@ -4,6 +4,45 @@ import XCTest
 
 @MainActor
 final class ImageTextRecognizerTests: XCTestCase {
+    func testCandidateIndicesStillAddressOriginalString() {
+        let raw = "  中文 👋🏽  "
+        let text = ImageTextRecognizer.trimmedCandidate(raw)
+        XCTAssertEqual(String(text), "中文 👋🏽")
+        XCTAssertEqual(raw[text.startIndex..<text.endIndex], text)
+    }
+
+    func testRotatedTextBoxesIncludePanAndSwappedAxes() {
+        let box = CGRect(x: 0, y: 0, width: 0.5, height: 0.25)
+        for (angle, expected) in [(0, CGRect(x: 0, y: 0, width: 100, height: 25)),
+                                  (90, CGRect(x: 75, y: 0, width: 25, height: 100)),
+                                  (180, CGRect(x: 100, y: 75, width: 100, height: 25)),
+                                  (270, CGRect(x: 0, y: 100, width: 25, height: 100))] {
+            let geometry = ImageDisplayGeometry(imageSize: CGSize(width: 200, height: 100),
+                viewportSize: CGSize(width: 300, height: 300), zoomScale: 1,
+                panOffset: CGSize(width: 7, height: -10), rotationDegrees: angle)
+            XCTAssertEqual(geometry.textRect(box), expected.offsetBy(dx: geometry.imageRect.minX,
+                                                                      dy: geometry.imageRect.minY))
+        }
+    }
+
+    func testPreparedPNGIsAlreadyUprightForRecognition() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let context = try XCTUnwrap(CGContext(data: nil, width: 2200, height: 100, bitsPerComponent: 8,
+            bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, try XCTUnwrap(context.makeImage()), [kCGImagePropertyOrientation: 6] as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        let image = try XCTUnwrap(LoadedImage.read(url)?.image)
+        XCTAssertEqual(image.fullResolutionCGImage?.height, 2200)
+        XCTAssertTrue(image.hasUprightPixels)
+    }
+
+    func testFlashUsesFiredBit() {
+        for flags in [0, 16, 24] { XCTAssertEqual(ImageParameterMetadata.flash(flags), L10n.text("否")) }
+        for flags in [1, 9, 25] { XCTAssertEqual(ImageParameterMetadata.flash(flags), L10n.text("闪光")) }
+    }
+
     func testCancelDuringDebounceDoesNotStartRecognition() async throws {
         let recognizer = ImageTextRecognizer()
         recognizer.schedule(image: try image(), url: nil, backend: .vision,

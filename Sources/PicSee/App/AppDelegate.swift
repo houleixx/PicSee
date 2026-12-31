@@ -274,8 +274,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return task
     }
 
+    private func finishUnopenedRequest() {
+        // Let other launch events and pending viewers register before deciding to exit.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !hasOpenWindows, windowManager.updateChecker?.status != .downloading else { return }
+            NSApp.terminate(nil)
+        }
+    }
+
     private func open(urls: [URL]) {
         let imageURLs = urls.filter(FolderImageNavigator.isSupportedImage)
+        guard !imageURLs.isEmpty else {
+            finishUnopenedRequest()
+            return
+        }
         UserDefaults.standard.synchronize()
         let singleWindow = SingleWindowPreference.isEnabled()
         if singleWindow, let url = imageURLs.first {
@@ -299,6 +311,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                             $0.buttons.first?.title = L10n.text("好")
                         }
                         alert.runPicSeeModal()
+                        finishUnopenedRequest()
                         return
                     }
                 }

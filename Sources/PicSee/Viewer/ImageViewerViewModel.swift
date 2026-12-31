@@ -868,7 +868,7 @@ final class ImageViewerViewModel: ObservableObject {
         panel.allowsMultipleSelection = false
         panel.canCreateDirectories = true
         panel.prompt = move ? L10n.text("移动到…") : L10n.text("复制到…")
-        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        guard panel.runPicSeeModal() == .OK, let folder = panel.url else { return }
         executeOverviewPlan(OverviewFileManagement.transfer(urls, to: folder), operation: move ? .move : .copy)
     }
 
@@ -890,7 +890,7 @@ final class ImageViewerViewModel: ObservableObject {
         alert.addButton(withTitle: L10n.text("重命名"))
         alert.addButton(withTitle: L10n.text("取消"))
         alert.window.initialFirstResponder = field
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard alert.runPicSeeModal() == .alertFirstButtonReturn else { return }
         do {
             let plan = try OverviewFileManagement.rename(urls, base: field.stringValue)
             executeOverviewPlan(OverviewFileManagement.changedEntries(plan), operation: .rename)
@@ -966,10 +966,8 @@ final class ImageViewerViewModel: ObservableObject {
         guard !entries.isEmpty else { return }
         let map = Dictionary(uniqueKeysWithValues: entries.map { ($0.source, $0.destination.standardizedFileURL) })
         overviewSelection.remap(map)
-        var updated = ratings
-        for (source, destination) in map {
-            if let stars = updated.removeValue(forKey: source) { updated[destination] = stars }
-        }
+        var updated = ratings.filter { map[$0.key] == nil }
+        for (source, destination) in map { updated[destination] = ratings[source] }
         globalRatingURLs = globalRatingURLs.map { map[$0] ?? $0 }
         ratings = updated
         if let next = map[currentURL] {
@@ -991,10 +989,8 @@ final class ImageViewerViewModel: ObservableObject {
         let original = currentURL
         let order = navigator.images.map { map[$0] ?? $0 }
         overviewSelection.remap(map)
-        var updated = ratings
-        for entry in entries {
-            if let value = updated.removeValue(forKey: entry.source) { updated[entry.destination] = value }
-        }
+        var updated = ratings.filter { map[$0.key] == nil }
+        for (source, destination) in map { updated[destination] = ratings[source] }
         let next = map[original] ?? original
         self.navigator = FolderImageNavigator(currentImageURL: next, snapshot: order, fileManager: fileManager)
         ratings = updated
@@ -1018,7 +1014,7 @@ final class ImageViewerViewModel: ObservableObject {
         alert.informativeText = L10n.text("将所选 %1$@ 个文件移到废纸篓？", String(urls.count))
         alert.addButton(withTitle: L10n.text("移到废纸篓"))
         alert.addButton(withTitle: L10n.text("取消"))
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard alert.runPicSeeModal() == .alertFirstButtonReturn else { return }
         trashConfirmedOverviewFiles(urls)
     }
 
@@ -1633,7 +1629,9 @@ final class ImageViewerViewModel: ObservableObject {
               original.url == currentURL, !prefetchCache.displayedFileChanged(at: currentURL)
         else { throw AnnotationOriginal.Failure.changed }
         guard document.hasAnnotationChanges else { return }
-        let saved = try original.replace(with: document)
+        let saved = try original.replace(with: document, ratings: ratingStore) {
+            fileOperationError = L10n.text("原图已保存，但无法同步评分。")
+        }
         prefetchCache.clear()
         _ = applyLoad(imageURL: currentURL, loaded: .image(saved))
     }

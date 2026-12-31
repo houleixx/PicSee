@@ -2,6 +2,13 @@ import AppKit
 import ImageIO
 import UniformTypeIdentifiers
 
+extension CGImage {
+    var renderColorSpace: CGColorSpace {
+        if let colorSpace, colorSpace.model == .rgb, colorSpace.supportsOutput { return colorSpace }
+        return CGColorSpace(name: CGColorSpace.sRGB)!
+    }
+}
+
 extension NSImage {
     /// Display previews are selected by screen scale. Pixel consumers need the
     /// largest bitmap so OCR, crop, wallpaper and export retain original detail.
@@ -197,7 +204,7 @@ enum ImageExporter {
             return source
         }
 
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let colorSpace = source.renderColorSpace
         let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
         guard let context = CGContext(
             data: nil,

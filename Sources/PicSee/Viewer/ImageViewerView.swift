@@ -490,7 +490,8 @@ struct ImageViewerView: View {
                 await updateChecker.checkForUpdatesIfNeeded()
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: ViewerOverlayPreference.toggleImageParametersNotification)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: ViewerOverlayPreference.toggleImageParametersNotification)) { event in
+            guard (event.object as? ViewerWindow)?.viewerModel === viewModel else { return }
             setImageParametersVisible(!imageParametersVisible)
         }
         // Initial @State values are read directly from defaults. A cached shared
@@ -507,9 +508,13 @@ struct ImageViewerView: View {
             fileInfoVisible = snapshot.fileInfoVisible
             closeButtonOnLeft = snapshot.closeButtonOnLeft
             toolbarMode = snapshot.toolbarMode
-            imageParametersVisible = snapshot.imageParametersVisible
         }
-        .onReceive(NotificationCenter.default.publisher(for: ViewerOverlayPreference.didEnterFullScreenNotification)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: ViewerOverlayPreference.parametersSettingChanged,
+                                                        object: preferences)) { _ in
+            imageParametersVisible = preferences.snapshot.imageParametersVisible
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ViewerOverlayPreference.didEnterFullScreenNotification)) { event in
+            guard (event.object as? ViewerWindow)?.viewerModel === viewModel else { return }
             isFullScreen = true
         }
         .onReceive(NotificationCenter.default.publisher(for: ViewerOverlayPreference.beginScreenshotNotification)) { note in
@@ -520,7 +525,8 @@ struct ImageViewerView: View {
             if let target = (note.object as? ViewerWindow)?.viewerModel, target !== viewModel { return }
             beginEditing(.rectangle)
         }
-        .onReceive(NotificationCenter.default.publisher(for: ViewerOverlayPreference.didExitFullScreenNotification)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: ViewerOverlayPreference.didExitFullScreenNotification)) { event in
+            guard (event.object as? ViewerWindow)?.viewerModel === viewModel else { return }
             isFullScreen = false
         }
     }

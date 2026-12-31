@@ -414,6 +414,7 @@
 "按 1～5 评分，按 0 清除评分。评分仅保存在本机，不修改原文件。" = "Press 1–5 to rate. Press 0 to clear the rating. Ratings are stored on this Mac. Original files stay unchanged.";
 "无法读取评分。" = "Could not read ratings.";
 "无法保存评分。" = "Could not save the rating.";
+"原图已保存，但无法同步评分。" = "The original was saved, but the rating could not be transferred.";
 "图片评分" = "Rate Photo";
 "全部" = "All";
 "未评分" = "Unrated";

@@ -37,6 +37,42 @@ struct OverviewManagementTests {
         }
     }
 
+    @Test func swapsNamesAndPreservesAccentsWithoutReplacingOtherFiles() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let first = folder.appendingPathComponent("cafe.jpg")
+        let second = folder.appendingPathComponent("café.jpg")
+        try Data([1]).write(to: first)
+        try Data([2]).write(to: second)
+        let swap: [OverviewFileManagement.Entry] = [.init(source: first, destination: second),
+                                                     .init(source: second, destination: first)]
+        #expect(OverviewFileManagement.execute(swap, operation: .copy).completed.isEmpty)
+        #expect(OverviewFileManagement.execute(swap, operation: .rename).completed == swap)
+        #expect(try Data(contentsOf: first) == Data([2]))
+        #expect(try Data(contentsOf: second) == Data([1]))
+        let changeCase = try OverviewFileManagement.rename([first], base: "Cafe")
+        #expect(OverviewFileManagement.execute(changeCase, operation: .rename).completed == changeCase)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() == ["Cafe.jpg", "café.jpg"])
+    }
+
+    @Test func overlappingRenameRollsBackOnCommitFailure() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let first = folder.appendingPathComponent("a.jpg")
+        let second = folder.appendingPathComponent("b.jpg")
+        try Data([1]).write(to: first)
+        try Data([2]).write(to: second)
+        let plan: [OverviewFileManagement.Entry] = [.init(source: first, destination: second),
+            .init(source: second, destination: folder.appendingPathComponent("missing/c.jpg"))]
+        let result = OverviewFileManagement.execute(plan, operation: .rename)
+        #expect(result.failure != nil)
+        #expect(result.completed.isEmpty)
+        #expect(try Data(contentsOf: first) == Data([1]))
+        #expect(try Data(contentsOf: second) == Data([2]))
+    }
+
     @Test func batchPreviewIncludesEveryFileAndDoesNotChangeDisk() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }

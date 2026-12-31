@@ -17,7 +17,7 @@ struct RecognizedTextLine: Sendable {
 }
 
 private struct RecognizedObservationLine {
-    let text: String
+    let text: Substring
     let boundingBox: CGRect
     let candidate: VNRecognizedText
 }
@@ -30,6 +30,12 @@ final class ImageTextRecognizer {
     private var task: Task<Void, Never>?
     private var revision = 0
     private(set) var startedCount = 0
+
+    nonisolated static func trimmedCandidate(_ string: String) -> Substring {
+        guard let first = string.firstIndex(where: { !$0.isWhitespace }),
+              let last = string.lastIndex(where: { !$0.isWhitespace }) else { return string.prefix(0) }
+        return string[first...last]
+    }
 
     func cancel() {
         revision += 1
@@ -55,7 +61,7 @@ final class ImageTextRecognizer {
             case .liveText:
                 guard ImageAnalyzer.isSupported else { return }
                 do {
-                    let orientation = await VisionTextRecognitionWorker.shared.orientation(for: image.largeImageSource == nil ? url : nil)
+                    let orientation = await VisionTextRecognitionWorker.shared.orientation(for: image.hasUprightPixels ? nil : url)
                     guard !Task.isCancelled else { return }
                     let result = try await analyzer.analyze(cgImage, orientation: orientation,
                         configuration: ImageAnalyzer.Configuration([.text, .machineReadableCode, .visualLookUp]))
@@ -66,7 +72,7 @@ final class ImageTextRecognizer {
                     liveText(nil)
                 }
             case .vision:
-                let lines = await VisionTextRecognitionWorker.shared.recognize(cgImage, url: image.largeImageSource == nil ? url : nil)
+                let lines = await VisionTextRecognitionWorker.shared.recognize(cgImage, url: image.hasUprightPixels ? nil : url)
                 guard !Task.isCancelled, self?.revision == revision else { return }
                 vision(lines)
             }
@@ -96,12 +102,12 @@ private actor VisionTextRecognitionWorker {
             let observations = request.results ?? []
             let sortedObservations = observations.compactMap { observation -> RecognizedObservationLine? in
                 guard let candidate = observation.topCandidates(1).first else { return nil }
-                let text = candidate.string.trimmingCharacters(in: .whitespacesAndNewlines)
+                let text = ImageTextRecognizer.trimmedCandidate(candidate.string)
                 guard !text.isEmpty else { return nil }
                 return RecognizedObservationLine(text: text, boundingBox: observation.boundingBox, candidate: candidate)
             }.sorted(by: Self.sortObservationLines)
             let lines = sortedObservations.enumerated().map { lineOffset, line in
-                RecognizedTextLine(text: line.text, boundingBox: line.boundingBox,
+                RecognizedTextLine(text: String(line.text), boundingBox: line.boundingBox,
                     fragments: Self.makeFragments(from: line.candidate, text: line.text, lineIndex: lineOffset))
             }
 
@@ -120,7 +126,7 @@ private actor VisionTextRecognitionWorker {
 
     nonisolated private static func makeFragments(
         from candidate: VNRecognizedText,
-        text: String,
+        text: Substring,
         lineIndex: Int
     ) -> [RecognizedTextFragment] {
         var fragments: [RecognizedTextFragment] = []

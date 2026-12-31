@@ -556,6 +556,24 @@ final class ImageViewerViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testMovieRestoresManualFrameWhenPresentationSizeArrives() async throws {
+        let movie = temporaryDirectory.appendingPathComponent("restore.mov")
+        try await Self.writeMovie(to: movie)
+        let frame = CGRect(x: 150, y: 110, width: 670, height: 435)
+        let manager = WindowManager(updateChecker: nil, finderOrderProvider: FilenameFolderOrderProvider(),
+                                    loadingMode: .immediate)
+        defer { manager.currentWindow?.close() }
+        let ready = expectation(description: "Video restored")
+        manager.restoreUpdateViewer(.init(url: movie, frame: frame, zoom: 1, pan: .zero, rotation: 0,
+            fullScreen: false, desktopFullScreen: false, minimized: false)) { ready.fulfill() }
+        await fulfillment(of: [ready], timeout: 4)
+        let item = try XCTUnwrap(manager.currentViewModel?.video?.player.currentItem)
+        try await waitUntil { item.presentationSize.width > 0 }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(manager.currentWindow?.frame, frame)
+    }
+
+    @MainActor
     func testMovieResizesNarrowViewerAndReturnsToImageSize() async throws {
         let defaults = UserDefaults.standard
         let settings: [String: Any] = [

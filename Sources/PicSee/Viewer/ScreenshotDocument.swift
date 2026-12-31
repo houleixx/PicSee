@@ -87,7 +87,7 @@ final class ScreenshotDocument: ObservableObject {
     private lazy var mosaicImage: NSImage? = {
         hasPreparedMosaic = true
         let smallSize = CGSize(width: max(1, ceil(pixelSize.width / 16)), height: max(1, ceil(pixelSize.height / 16)))
-        guard let small = try? Self.bitmap(size: smallSize) else { return nil }
+        guard let small = try? Self.bitmap(size: smallSize, source: image) else { return nil }
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: small)
@@ -136,7 +136,7 @@ final class ScreenshotDocument: ObservableObject {
             result.cacheMode = .never
             return (result, pixelSize)
         } else {
-            let bitmap = try Self.bitmap(size: pixelSize)
+            let bitmap = try Self.bitmap(size: pixelSize, source: image)
             NSGraphicsContext.saveGraphicsState()
             defer { NSGraphicsContext.restoreGraphicsState() }
             guard let graphics = NSGraphicsContext(bitmapImageRep: bitmap) else {
@@ -368,7 +368,7 @@ final class ScreenshotDocument: ObservableObject {
             throw ImageExporterError.failedToRender
         }
         let size = CGSize(width: renderSize.width.rounded(), height: renderSize.height.rounded())
-        let bitmap = try Self.bitmap(size: size)
+        let bitmap = try Self.bitmap(size: size, source: image)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
         defer { NSGraphicsContext.restoreGraphicsState() }
@@ -384,9 +384,9 @@ final class ScreenshotDocument: ObservableObject {
                 .transformed(by: transform, highQualityDownsample: false)
             let outputRect = CGRect(origin: .zero, size: size)
             let sampled = Self.screenImageContext.createCGImage(scaled, from: outputRect,
-                format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+                format: .RGBA8, colorSpace: source.renderColorSpace)
                 ?? Self.softwareScreenImageContext.createCGImage(scaled, from: outputRect,
-                    format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+                    format: .RGBA8, colorSpace: source.renderColorSpace)
             guard let sampled else { throw ImageExporterError.failedToRender }
             // Already at final pixel size: composite once, then draw vector annotations.
             NSGraphicsContext.current?.cgContext.draw(sampled, in: CGRect(origin: .zero, size: size))
@@ -416,13 +416,17 @@ final class ScreenshotDocument: ObservableObject {
         .workingColorSpace: NSNull(), .cacheIntermediates: false, .useSoftwareRenderer: true
     ])
 
-    private static func bitmap(size: CGSize) throws -> NSBitmapImageRep {
+    private static func bitmap(size: CGSize, source: NSImage) throws -> NSBitmapImageRep {
         let dimensions = try ImageRenderBudget.dimensions(for: size)
         guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: dimensions.width,
             pixelsHigh: dimensions.height, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
             isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else {
             throw ImageExporterError.failedToRender
         }
-        return bitmap
+        let pixels = source.largeImageSource?.preview ?? source.fullResolutionCGImage
+        guard let space = pixels?.renderColorSpace, let profile = NSColorSpace(cgColorSpace: space) else {
+            return bitmap
+        }
+        return bitmap.retagging(with: profile) ?? bitmap
     }
 }

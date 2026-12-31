@@ -70,7 +70,11 @@ struct GitHubReleaseClient {
 
     static func release(fromFinalURL url: URL) throws -> GitHubRelease {
         let tagName = url.lastPathComponent
-        guard let version = AppVersion(tagName), tagName.lowercased().hasPrefix("v") else {
+        guard url.scheme == "https", url.host == "github.com", url.port == nil,
+              url.user == nil, url.password == nil,
+              url.path(percentEncoded: true) == "/houleixx/PicSee/releases/tag/\(tagName)",
+              tagName.wholeMatch(of: /^v(?:0|[1-9][0-9]{0,9})(?:[.](?:0|[1-9][0-9]{0,9})){2}$/) != nil,
+              let version = AppVersion(tagName) else {
             throw GitHubReleaseClientError.invalidReleaseTag(tagName)
         }
 

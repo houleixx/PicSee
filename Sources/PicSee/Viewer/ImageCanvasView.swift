@@ -478,7 +478,7 @@ final class ImageExportAccessoryView: NSView {
                 do { try await Task.sleep(for: .milliseconds(100)) }
                 catch { return }
                 guard let revision = self?.sizeRevision, let options = self?.exportOptions else { return }
-                let count = try? await calculator.byteCount(for: exportSource, options: options)
+                let count = options.pixelSize == nil ? nil : try? await calculator.byteCount(for: exportSource, options: options)
                 guard !Task.isCancelled, let self else { return }
                 guard self.sizeRevision == revision else { continue }
                 if let count {
@@ -536,13 +536,13 @@ final class ImageExportAccessoryView: NSView {
         case .proportionalWidth:
             guard changedField == nil || changedField === widthField else { return }
             guard let width = positiveInteger(from: widthField.stringValue) else { return }
-            let height = max(1, Int((CGFloat(width) * defaultPixelSize.height / defaultPixelSize.width).rounded()))
-            heightField.stringValue = "\(height)"
+            let height = (CGFloat(width) * defaultPixelSize.height / defaultPixelSize.width).rounded()
+            heightField.stringValue = Int(exactly: height).map { String(max(1, $0)) } ?? ""
         case .proportionalHeight:
             guard changedField == nil || changedField === heightField else { return }
             guard let height = positiveInteger(from: heightField.stringValue) else { return }
-            let width = max(1, Int((CGFloat(height) * defaultPixelSize.width / defaultPixelSize.height).rounded()))
-            widthField.stringValue = "\(width)"
+            let width = (CGFloat(height) * defaultPixelSize.width / defaultPixelSize.height).rounded()
+            widthField.stringValue = Int(exactly: width).map { String(max(1, $0)) } ?? ""
         }
     }
 
@@ -809,7 +809,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
                 cancelContinuousZoom()
                 scaleBeforeRotationLimit = nil
                 cancelImageDragCandidate()
-                cancelCloseGesture()
+                resetCloseGesture()
                 prepareImageTransition()
                 imagePixelSize = image.flatMap { ImageExporter.pixelSize(of: $0) } ?? image?.size ?? .zero
                 imageView.layer?.removeAnimation(forKey: Self.rotationAnimationKey)
@@ -1102,11 +1102,11 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         minimapEnabled = snapshot.minimapEnabled
         fileInfoVisible = snapshot.fileInfoVisible
         toolbarMode = snapshot.toolbarMode
-        imageParametersVisible = snapshot.imageParametersVisible
+        if onImageParametersVisibilityChanged == nil { imageParametersVisible = snapshot.imageParametersVisible }
         fixedWindowEnabled = snapshot.fixedWindowEnabled
         if !snapshot.windowFollowsZoomEnabled { scaleBeforeRotationLimit = nil }
         closeGestureEnabled = snapshot.rightMouseCloseGestureEnabled
-        if !closeGestureEnabled { cancelCloseGesture() }
+        if !closeGestureEnabled { resetCloseGesture() }
         window?.appearance = snapshot.theme.appearance
         needsLayout = true
         window?.invalidateCursorRects(for: self)
@@ -1169,14 +1169,14 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification, object: window)
             .sink { [weak self] _ in
                 self?.slideshow?.pauseForWindowDeactivation()
-                self?.cancelCloseGesture()
+                self?.resetCloseGesture()
                 self?.resetMouseDrag()
             }
             .store(in: &slideshowWindowObservations)
         NotificationCenter.default.publisher(for: NSWindow.willBeginSheetNotification, object: window)
             .sink { [weak self] _ in
                 self?.slideshow?.pause()
-                self?.cancelCloseGesture()
+                self?.resetCloseGesture()
                 self?.resetMouseDrag()
             }
             .store(in: &slideshowWindowObservations)
@@ -1293,7 +1293,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         guard let window, event.window === window else { return event }
         if event.type == .keyDown {
             guard closeGesture != nil, event.keyCode == 53 else { return event }
-            cancelCloseGesture()
+            resetCloseGesture()
             return nil
         }
         let point = convert(event.locationInWindow, from: nil)
@@ -1353,11 +1353,6 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         }
         #endif
         _ = menu.popUp(positioning: nil, at: view.convert(event.locationInWindow, from: nil), in: view)
-    }
-
-    private func cancelCloseGesture() {
-        closeGesture?.cancel()
-        closeGestureOverlay.removeFromSuperview()
     }
 
     private func resetCloseGesture() {
@@ -2003,7 +1998,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
             slideshow?.stop()
         case .exitFullScreen:
             guard let window, slideshow?.isFullScreenTransitioning != true else { return }
-            if let viewerWindow = window as? ViewerWindow, viewerWindow.isTemporaryDesktopFullScreenActive {
+            if let viewerWindow = window as? ViewerWindow, viewerWindow.shouldExitDesktopFullScreen {
                 viewerWindow.toggleTemporaryDesktopFullScreen()
             } else {
                 slideshow?.beginFullScreenTransition()
@@ -2100,7 +2095,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
             #selector(toggleTitleBarForMenu(_:)): snapshot.titleBarVisible,
             #selector(toggleMinimapForMenu(_:)): snapshot.minimapEnabled,
             #selector(toggleFileInfoForMenu(_:)): snapshot.fileInfoVisible,
-            #selector(toggleImageParametersForMenu(_:)): snapshot.imageParametersVisible,
+            #selector(toggleImageParametersForMenu(_:)): imageParametersVisible,
             #selector(toggleSingleWindowForMenu(_:)): snapshot.singleWindowEnabled,
             #selector(toggleGlobalPinForMenu(_:)): snapshot.alwaysOnTopEnabled,
             #selector(toggleFixedWindowForMenu(_:)): snapshot.fixedWindowEnabled
@@ -2212,10 +2207,11 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
 
         panel.begin { [weak accessoryView] response in
             accessoryView?.cancelSizeCalculation()
-            guard response == .OK, let url = panel.url, let accessoryView else { return }
+            guard response == .OK, let destinationURL = panel.url, let accessoryView else { return }
             let options = accessoryView.exportOptions
-            let destinationURL = Self.destinationURL(url, for: options.format)
+            // Only this exact path passed the save panel’s overwrite confirmation.
             do {
+                guard options.pixelSize != nil else { throw ImageExporterError.renderTooLarge }
                 if annotation, let sourceURL,
                    AnnotationOriginal.sameFile(sourceURL, destinationURL) {
                     throw AnnotationOriginal.Failure.sameDestination
@@ -2260,8 +2256,13 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         fixedWindowEnabled = !WindowFramePreference.isFixedEnabled(in: defaults)
         WindowFramePreference.setFixedEnabled(fixedWindowEnabled, in: defaults)
         if fixedWindowEnabled, let window {
-            let base = SidebarWindowPreference.viewerFrame(window.frame, excluding: window.viewerSidebarExtent)
-            WindowFramePreference.saveFixedFrame(base, in: defaults)
+            let frame: NSRect?
+            if let viewer = window as? ViewerWindow { frame = viewer.persistableFrame }
+            else { frame = window.styleMask.contains(.fullScreen) ? nil : window.frame }
+            if let frame {
+                let base = SidebarWindowPreference.viewerFrame(frame, excluding: window.viewerSidebarExtent)
+                WindowFramePreference.saveFixedFrame(base, in: defaults)
+            }
         }
         onFixedWindowChanged?(fixedWindowEnabled)
         window?.invalidateCursorRects(for: self)
@@ -2310,7 +2311,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
     }
 
     private func toggleImageParametersVisibility() {
-        imageParametersVisible = !ViewerOverlayPreference.isImageParametersVisible(in: defaults)
+        imageParametersVisible.toggle()
         ViewerOverlayPreference.setImageParametersVisible(imageParametersVisible, in: defaults)
         onImageParametersVisibilityChanged?(imageParametersVisible)
     }
@@ -2631,12 +2632,6 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
     private static func defaultExportFilename(for url: URL?) -> String {
         let baseName = url?.deletingPathExtension().lastPathComponent ?? L10n.text("导出图片")
         return L10n.text("%1$@_副本.jpg", String(describing: baseName))
-    }
-
-    private static func destinationURL(_ url: URL, for format: ImageExportFormat) -> URL {
-        let expectedExtension = format.pathExtension.lowercased()
-        guard url.pathExtension.lowercased() != expectedExtension else { return url }
-        return url.deletingPathExtension().appendingPathExtension(expectedExtension)
     }
 
     private static func filename(_ filename: String, withExtension pathExtension: String) -> String {
@@ -3120,8 +3115,13 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         needsLayout = true
     }
 
+    private var inNativeFullScreen: Bool {
+        window?.styleMask.contains(.fullScreen) == true ||
+            (window as? ViewerWindow)?.isNativeFullScreenTransitionActive == true
+    }
+
     private func isInTopDragRegion(_ point: CGPoint) -> Bool {
-        !titleBarVisible && point.y >= bounds.height - topDragRegionHeight
+        !inNativeFullScreen && !titleBarVisible && point.y >= bounds.height - topDragRegionHeight
     }
 
     private func shouldToggleDesktopFillOnMouseDown(clickCount: Int, at point: CGPoint) -> Bool {
@@ -3146,7 +3146,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
     }
 
     private func resizeAnchor(at point: CGPoint) -> WindowResizeAnchor? {
-        guard !titleBarVisible, !fixedWindowEnabled, interactiveControlHit(at: point) == nil else { return nil }
+        guard !inNativeFullScreen, !titleBarVisible, !fixedWindowEnabled, interactiveControlHit(at: point) == nil else { return nil }
         if point.x <= topLeftResizeRegionSize, point.y >= bounds.height - topLeftResizeRegionSize {
             return .topLeft
         }
@@ -3163,21 +3163,11 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
     #endif
 
     private func lineRectInView(_ line: RecognizedTextLine, geometry: ImageDisplayGeometry) -> CGRect {
-        CGRect(
-            x: geometry.imageRect.minX + line.boundingBox.minX * geometry.imageRect.width,
-            y: geometry.imageRect.minY + line.boundingBox.minY * geometry.imageRect.height,
-            width: line.boundingBox.width * geometry.imageRect.width,
-            height: line.boundingBox.height * geometry.imageRect.height
-        )
+        geometry.textRect(line.boundingBox)
     }
 
     private func fragmentRectInView(_ fragment: RecognizedTextFragment, geometry: ImageDisplayGeometry) -> CGRect {
-        CGRect(
-            x: geometry.imageRect.minX + fragment.boundingBox.minX * geometry.imageRect.width,
-            y: geometry.imageRect.minY + fragment.boundingBox.minY * geometry.imageRect.height,
-            width: fragment.boundingBox.width * geometry.imageRect.width,
-            height: fragment.boundingBox.height * geometry.imageRect.height
-        )
+        geometry.textRect(fragment.boundingBox)
     }
 
     private func hitTextLocation(at point: CGPoint, geometry: ImageDisplayGeometry) -> FragmentLocation? {

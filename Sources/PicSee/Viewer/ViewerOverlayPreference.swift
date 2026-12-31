@@ -125,6 +125,7 @@ enum ViewerOverlayPreference {
     static let fileInfoVisibleDefaultsKey = "PicSee.FileInfoVisible"
     static let toolbarVisibleDefaultsKey = "PicSee.ToolbarVisible"
     static let imageParametersVisibleDefaultsKey = "PicSee.ImageParametersVisible"
+    static let parametersSettingChanged = Notification.Name("PicSee.ParametersSettingChanged")
     static let toggleImageParametersNotification = Notification.Name("PicSee.ToggleImageParameters")
     static let beginAnnotationNotification = Notification.Name("PicSee.BeginAnnotation")
     static let beginScreenshotNotification = Notification.Name("PicSee.BeginScreenshot")

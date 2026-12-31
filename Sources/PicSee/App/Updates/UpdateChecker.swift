@@ -128,7 +128,7 @@ final class UpdateChecker: ObservableObject {
         let lastCheck = defaults.object(forKey: Self.lastCheckDateDefaultsKey) as? Date
         guard frequency.isDue(lastCheck: lastCheck, now: currentDate, calendar: calendar) else { return }
         if let lastFailure = defaults.object(forKey: Self.lastAutomaticFailureDefaultsKey) as? Date,
-           currentDate.timeIntervalSince(lastFailure) < 3600 {
+           (0..<3600).contains(currentDate.timeIntervalSince(lastFailure)) {
             return
         }
         if !(await performUpdateCheck()) {
@@ -315,6 +315,20 @@ final class UpdateChecker: ObservableObject {
 
     nonisolated static func installerScript() -> String { UpdateInstaller.script }
 
+    // The lock follows the inherited descriptor even if the installer dies without an EXIT trap.
+    nonisolated static func installerLock(in directory: URL) throws -> FileHandle {
+        let url = directory.appendingPathComponent(".PicSee-update-lock")
+        // Earlier builds used an empty directory. Never recursively delete it.
+        if let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+           attributes[.type] as? FileAttributeType == .typeDirectory,
+           let modified = attributes[.modificationDate] as? Date, modified.timeIntervalSinceNow < -3600 {
+            _ = rmdir(url.path)
+        }
+        let fd = open(url.path, O_CREAT | O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_EXLOCK | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    }
+
     @MainActor private static func startInstaller(staging: URL, targetAppURL: URL) throws {
         let session = (NSApp.delegate as? AppDelegate)?.captureUpdateSession() ?? UpdateSession()
         let sessionURL = try session.write()
@@ -326,10 +340,9 @@ final class UpdateChecker: ObservableObject {
         let directory = staging.deletingLastPathComponent()
         let statusURL = directory.appendingPathComponent(".PicSee-update-status")
         let logURL = directory.appendingPathComponent(".PicSee-update.log")
-        let lock = directory.appendingPathComponent(".PicSee-update-lock", isDirectory: true)
-        try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: false)
-        var started = false
-        defer { if !started { try? FileManager.default.removeItem(at: lock) } }
+        defer { if !handedOff { try? FileManager.default.removeItem(at: scriptURL) } }
+        let lock = try installerLock(in: directory)
+        defer { try? lock.close() }
         try? FileManager.default.removeItem(at: statusURL)
         FileManager.default.createFile(atPath: logURL.path, contents: nil)
         let log = try FileHandle(forWritingTo: logURL)
@@ -340,13 +353,8 @@ final class UpdateChecker: ObservableObject {
                              String(ProcessInfo.processInfo.processIdentifier), sessionURL.path]
         process.standardOutput = log
         process.standardError = log
-        do {
-            try process.run()
-            started = true
-            handedOff = true
-        } catch {
-            try? FileManager.default.removeItem(at: scriptURL)
-            throw error
-        }
+        process.standardInput = lock
+        try process.run()
+        handedOff = true
     }
 }

@@ -504,8 +504,12 @@ final class SettingsWindowTests: XCTestCase {
 
             let original = LanguageSettings.shared.selection
             defer { LanguageSettings.shared.set(original) }
-            LanguageSettings.shared.set(.english)
+            LanguageSettings.shared.set(.simplifiedChinese)
             preferences.setTheme(.light)
+            controller.show(page: .defaultApps)
+            try await Task.sleep(for: .milliseconds(150))
+            try snapshot("zh-defaultApps")
+            LanguageSettings.shared.set(.english)
             for page in SettingsPage.allCases {
                 controller.show(page: page)
                 try await Task.sleep(for: .milliseconds(150))

@@ -26,6 +26,9 @@ struct VectorImagePreviewTests {
         let thumbnail = try #require(await FolderThumbnailWorker.worker(for: url).thumbnail(for: url, pixelLimit: 128))
         #expect(thumbnail.image.width == 128)
         #expect(thumbnail.image.height == 64)
+        let color = try #require(NSBitmapImageRep(cgImage: thumbnail.image).colorAt(x: 64, y: 32)?.usingColorSpace(.deviceRGB))
+        #expect(color.redComponent > 0.8)
+        #expect(color.blueComponent < 0.2)
         #expect(try Data(contentsOf: url) == before)
         #expect(AnnotationOriginal(url) == nil)
     }

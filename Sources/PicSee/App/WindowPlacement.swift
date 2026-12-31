@@ -8,9 +8,20 @@ enum WindowPlacement {
                          fixed: Bool = false) -> NSRect {
         let viewers = frames.filter { screen.contains(NSPoint(x: $0.midX, y: $0.midY)) }
         guard let front = viewers.first else { return frame }
-        // Fixed windows reuse the earliest vacant slot, independent of focus order.
-        let anchor = fixed ? frame : front
         let step: CGFloat = 28
+        let anchor: NSRect
+        if fixed {
+            // Fixed windows reuse the earliest vacant slot, independent of focus order.
+            anchor = frame
+        } else if abs(front.width - frame.width) <= 2 * step,
+                  abs(front.height - frame.height) <= 2 * step {
+            anchor = front
+        } else {
+            // Center dissimilar windows independently of any already-cascaded placeholder.
+            // Leave room for the first step even when the image spans the display width.
+            anchor = NSRect(x: min(screen.midX - frame.width / 2, screen.maxX - frame.width - step),
+                            y: screen.midY - frame.height / 2, width: frame.width, height: frame.height)
+        }
         // Extend only the bottom edge, keeping the title bar and both sides accessible.
         let overflow = min(300, floor(frame.height * 0.35))
         let bounds = NSRect(x: screen.minX, y: screen.minY - overflow,

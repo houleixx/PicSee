@@ -548,7 +548,6 @@ struct ImageViewerView: View {
         let pixelSizeLabel = L10n.text("像素尺寸")
         let details = viewModel.imageParametersText ?? viewModel.imagePixelSizeText.map { "\(pixelSizeLabel): \($0)" }
         return ImageParametersPanel(
-            usesFlatStyle: !titleBarVisible,
             filename: viewModel.currentFilename,
             text: [fileSize, details].compactMap { $0 }.joined(separator: "\n"),
             onClose: { setImageParametersVisible(false) }
@@ -704,9 +703,7 @@ struct ImageViewerView: View {
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.96))
                 .frame(width: 40, height: 40)
-                .background(.black.opacity(0.46), in: Circle())
-                .overlay(Circle().stroke(.white.opacity(titleBarVisible ? 0.24 : 0), lineWidth: 1))
-                .shadow(color: .black.opacity(titleBarVisible ? 0.32 : 0), radius: 10, x: 0, y: 3)
+                .background(ViewerSurface(.navigation))
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
@@ -867,7 +864,6 @@ private extension View {
 
 private struct ImageParametersPanel: View {
     @ObservedObject private var language = LanguageSettings.shared
-    let usesFlatStyle: Bool
     let filename: String
     let text: String
     let onClose: () -> Void
@@ -884,7 +880,7 @@ private struct ImageParametersPanel: View {
             }
         }
             .font(.system(size: 12, weight: .medium, design: .monospaced))
-            .foregroundStyle(.white.opacity(0.9))
+            .foregroundStyle(.primary)
             .lineSpacing(3)
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -903,18 +899,16 @@ private struct ImageParametersPanel: View {
             Button(action: onClose) {
                 Image(systemName: "xmark")
                     .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.95))
+                    .foregroundStyle(.primary)
                     .frame(width: 18, height: 18)
-                    .background(.white.opacity(0.12), in: Circle())
+                    .background(Color.primary.opacity(0.10), in: Circle())
             }
             .buttonStyle(.plain)
             .padding(.top, 4)
             .padding(.trailing, 4)
             .accessibilityLabel(L10n.text("关闭图片参数"))
         }
-        .background(.black.opacity(0.46), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(.white.opacity(usesFlatStyle ? 0 : 0.22), lineWidth: 1))
-        .shadow(color: .black.opacity(usesFlatStyle ? 0 : 0.3), radius: 14, x: 0, y: 6)
+        .background(ViewerSurface(.parameters))
         .frame(maxWidth: 260, alignment: .leading)
     }
 }

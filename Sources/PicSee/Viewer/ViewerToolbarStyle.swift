@@ -74,7 +74,7 @@ struct ViewerToolbarIcon: View {
                 line([(10, 8.5), (6.5, 12), (10, 15.5)])
                 line([(14, 8.5), (17.5, 12), (14, 15.5)])
             case .actualSize:
-                path.addRoundedRect(in: frame.insetBy(dx: 0.75, dy: 0),
+                path.addRoundedRect(in: frame,
                                     cornerSize: CGSize(width: 1, height: 1))
                 line([(10, 9), (13, 7), (13, 17)])
             case .zoomOut, .zoomIn:
@@ -185,7 +185,7 @@ struct ViewerToolbarIcon: View {
 }
 
 struct ViewerSurface: View {
-    enum Kind { case toolbar, notice, badge }
+    enum Kind { case toolbar, notice, badge, parameters, navigation }
 
     let kind: Kind
     @Environment(\.colorScheme) private var colorScheme
@@ -200,20 +200,21 @@ struct ViewerSurface: View {
         case .toolbar: surface(RoundedRectangle(cornerRadius: 14, style: .continuous))
         case .notice: surface(RoundedRectangle(cornerRadius: 10, style: .continuous))
         case .badge: surface(Capsule())
+        case .parameters: surface(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        case .navigation: surface(Circle())
         }
     }
 
     private func surface(_ shape: some InsettableShape) -> some View {
         let dark = colorScheme == .dark
-        let base = dark ? Color(red: 0.27, green: 0.275, blue: 0.29)
-                        : Color(red: 0.93, green: 0.935, blue: 0.945)
+        let solid = dark ? Color(red: 0.27, green: 0.275, blue: 0.29)
+                         : Color(red: 0.93, green: 0.935, blue: 0.945)
+        let increased = contrast == .increased
+        let edge: Color = dark ? .white : .black
+        let opacity = increased ? 0.4 : (dark ? 0.10 : 0.08)
 
-        return shape.fill(base)
-            .overlay {
-                if contrast == .increased {
-                    shape.strokeBorder(.primary.opacity(0.4), lineWidth: 1)
-                }
-            }
+        return shape.fill(kind == .navigation ? Color.black.opacity(0.60) : solid)
+            .overlay(shape.strokeBorder(edge.opacity(opacity), lineWidth: increased ? 1 : 0.5))
             .shadow(color: .black.opacity(0.12), radius: 5, y: 1)
             .allowsHitTesting(false)
     }

@@ -1,0 +1,14 @@
+name: SVG AI baseline comparison
+on:
+  push:
+    branches: [test/svg-ai-baseline]
+permissions:
+  contents: read
+jobs:
+  reproduce:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reproduce existing failures without SVG AI changes
+        run: swift test --filter 'AnnotationOriginalTests/testReplacesOriginalInItsOwnFormatAtOrientedSize|AdditionalImageFormatTests/netpbmPixelsAndCircularNavigation|LargeImageLoadingTests/orientedFullResolutionPreservesRGBProfile'

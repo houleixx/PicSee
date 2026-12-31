@@ -58,7 +58,8 @@ struct AnnotationOriginal {
     }
 
     @MainActor
-    func replace(with document: ScreenshotDocument) throws -> LoadedImage {
+    func replace(with document: ScreenshotDocument, ratings: PhotoRatings = .shared,
+                 onRatingFailure: () -> Void = {}) throws -> LoadedImage {
         try checkVersion()
         guard document.original?.url == url, document.canExport,
               let source = CGImageSourceCreateWithURL(url as CFURL, nil),
@@ -95,8 +96,19 @@ struct AnnotationOriginal {
               verified.pixelSize == CGSize(width: pixels.width, height: pixels.height) else {
             throw ImageExporterError.failedToFinalize
         }
-        try checkVersion()
-        _ = try files.replaceItemAt(url, withItemAt: temporary)
+        var replaced = false
+        do {
+            try ratings.replacePreservingRating(at: url) {
+                try checkVersion()
+                _ = try files.replaceItemAt(url, withItemAt: temporary)
+                replaced = true
+            }
+        } catch {
+            // SQLite cannot roll back a filesystem replacement. Refresh the canvas
+            // with the actual saved pixels even if the rating commit failed.
+            guard replaced else { throw error }
+            onRatingFailure()
+        }
         return LoadedImage.read(url) ?? verified
     }
 }

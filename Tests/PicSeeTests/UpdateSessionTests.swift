@@ -5,6 +5,23 @@ import XCTest
 
 @MainActor
 final class UpdateSessionTests: XCTestCase {
+    func testDesktopFullScreenRestoresNormalFrameAcrossUpdate() async throws {
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Fixtures/ocr-test.png")
+        let manager = WindowManager(updateChecker: nil, finderOrderProvider: FilenameFolderOrderProvider(),
+                                    loadingMode: .immediate)
+        defer { manager.currentWindow?.close() }
+        let frame = CGRect(x: 150, y: 125, width: 730, height: 430)
+        let state = UpdateSession.Viewer(url: fixture, frame: frame, zoom: 1, pan: .zero, rotation: 0,
+                                         fullScreen: false, desktopFullScreen: true, minimized: false)
+        let ready = expectation(description: "Desktop restored")
+        manager.restoreUpdateViewer(state) { ready.fulfill() }
+        await fulfillment(of: [ready], timeout: 4)
+        let window = try XCTUnwrap(manager.currentWindow as? ViewerWindow)
+        XCTAssertTrue(window.isTemporaryDesktopFullScreenActive)
+        XCTAssertEqual(manager.captureUpdateViewer()?.frame, frame)
+    }
+
     func testUpdateRestoresMixedOverviewLayoutsWithoutOpeningDetachedWindow() async throws {
         _ = NSApplication.shared
         let suite = "PicSee.MixedOverview.\(UUID())"

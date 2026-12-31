@@ -3,15 +3,37 @@ import XCTest
 @testable import PicSee
 
 final class WindowPlacementTests: XCTestCase {
-    func testCascadeUsesTopLeftAndKeepsNewImageSize() {
+    func testCascadeKeepsMixedImageSizesNearScreenCenter() {
+        let screen = NSRect(x: 0, y: 100, width: 1920, height: 955)
+        let portrait = NSRect(x: 761, y: 147.5, width: 398, height: 860)
+        let landscape = NSRect(x: 273.5, y: 215.5, width: 1373, height: 724)
+        let previous = NSRect(x: 479, y: 307, width: 960, height: 540)
+        for (front, target) in [(landscape, portrait), (portrait, landscape), (previous, portrait)] {
+            // A background load may have already cascaded the placeholder window.
+            let provisional = target.offsetBy(dx: -150, dy: 0)
+            let next = WindowPlacement.cascaded(provisional, after: [front], in: screen)
+            XCTAssertEqual(next, target.offsetBy(dx: 28, dy: -28))
+            XCTAssertTrue(screen.contains(next))
+        }
+    }
+
+    func testWideWindowCanStartNewStackWithoutJumpingToTopLeft() {
+        let screen = NSRect(x: 0, y: 100, width: 1920, height: 955)
+        let portrait = NSRect(x: 761, y: 147.5, width: 398, height: 860)
+        let wide = NSRect(x: 0, y: 277.5, width: 1920, height: 600)
+        XCTAssertEqual(WindowPlacement.cascaded(wide, after: [portrait], in: screen),
+                       wide.offsetBy(dx: 0, dy: -28))
+    }
+
+    func testSimilarWindowsKeepDiagonalStepAndManualPosition() {
         let screen = NSRect(x: 0, y: 0, width: 1440, height: 900)
         let anchor = NSRect(x: 100, y: 400, width: 800, height: 400)
-        let preferred = NSRect(x: 480, y: 150, width: 480, height: 600)
-        XCTAssertEqual(WindowPlacement.cascaded(preferred, after: [], in: screen), preferred)
+        let preferred = NSRect(x: 330, y: 240, width: 780, height: 420)
+        XCTAssertEqual(WindowPlacement.cascaded(anchor, after: [], in: screen), anchor)
         let next = WindowPlacement.cascaded(preferred, after: [anchor], in: screen)
-        XCTAssertEqual(next, NSRect(x: 128, y: 172, width: 480, height: 600))
-        let third = WindowPlacement.cascaded(preferred, after: [anchor, next], in: screen)
-        XCTAssertEqual(third, next.offsetBy(dx: 28, dy: -28))
+        XCTAssertEqual(next, NSRect(x: 128, y: 352, width: 780, height: 420))
+        XCTAssertEqual(WindowPlacement.cascaded(preferred, after: [anchor, next], in: screen),
+                       next.offsetBy(dx: 28, dy: -28))
     }
 
     func testFixedCascadeReusesVacanciesWithoutDependingOnFrontWindow() {

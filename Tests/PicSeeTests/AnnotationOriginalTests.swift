@@ -25,6 +25,49 @@ final class AnnotationOriginalTests: XCTestCase {
         return doc
     }
 
+    func testDisplayP3SurvivesRotationCropAndExport() throws {
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
+        let context = try XCTUnwrap(CGContext(data: nil, width: 40, height: 30, bitsPerComponent: 8,
+            bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(try XCTUnwrap(CGColor(colorSpace: space, components: [1, 0.25, 0, 1])))
+        context.fill(CGRect(x: 0, y: 0, width: 40, height: 30))
+        let image = NSImage(cgImage: try XCTUnwrap(context.makeImage()), size: .zero)
+        let doc = try ScreenshotDocument(image: image, rotationDegrees: 90)
+        doc.state.selection = CGRect(x: 1, y: 1, width: 24, height: 24)
+        let rendered = try doc.renderedImage()
+        XCTAssertEqual(rendered.fullResolutionCGImage?.colorSpace?.name as String?, CGColorSpace.displayP3 as String)
+        for format in [ImageExportFormat.png, .jpeg(quality: 0.9)] {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                .appendingPathExtension(format.pathExtension)
+            defer { try? FileManager.default.removeItem(at: url) }
+            try ImageExporter.export(rendered, to: url, options: .init(format: format, pixelSize: .init(width: 12, height: 12)))
+            let source = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
+            let pixels = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+            XCTAssertEqual(pixels.colorSpace?.name as String?, CGColorSpace.displayP3 as String)
+            // NSBitmapImageRep.colorAt converts through device RGB even for a P3 source.
+            let sample = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
+                bytesPerRow: 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            sample.draw(pixels, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            let rgb = try XCTUnwrap(sample.data).assumingMemoryBound(to: UInt8.self)
+            XCTAssertEqual(Int(rgb[0]), 255, accuracy: 6)
+            XCTAssertEqual(Int(rgb[1]), 64, accuracy: 6)
+            XCTAssertEqual(Int(rgb[2]), 0, accuracy: 6)
+        }
+    }
+
+    func testOverwriteMigratesRatingToNewFileIdentity() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = PhotoRatings(directory: folder)
+        let url = folder.appendingPathComponent("rated.png")
+        let doc = try makeImage(url)
+        try await store.save(4, for: url)
+        _ = try XCTUnwrap(doc.original).replace(with: doc, ratings: store)
+        let reopened = try await PhotoRatings(directory: folder).allRated()
+        XCTAssertEqual(reopened, [url.standardizedFileURL: 4])
+    }
+
     func testReplacesOriginalInItsOwnFormatAtOrientedSize() throws {
         for ext in ["png", "jpg", "jpeg"] {
             let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "." + ext)

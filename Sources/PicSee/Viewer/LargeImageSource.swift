@@ -110,19 +110,22 @@ final class LargeImageSource: @unchecked Sendable {
             context.draw(preview, in: bounds)
             return
         }
-        lock.withLock {
-            guard isCurrent() else { return }
-            if let intermediate = subsampledDetailLocked(scale: scale) {
-                let width = orientation >= 5 && orientation <= 8 ? intermediate.height : intermediate.width
-                let height = orientation >= 5 && orientation <= 8 ? intermediate.width : intermediate.height
-                context.saveGState()
-                context.scaleBy(x: pixelSize.width / CGFloat(width), y: pixelSize.height / CGFloat(height))
-                drawLocked(intermediate, in: context)
-                context.restoreGState()
-            } else if let image = originalLocked() {
-                drawLocked(image, in: context)
-            }
+        // Keep deferred full-resolution decoding serialized. Bounded JPEG intermediates
+        // finish decoding under the cache lock and can then serve independent tiles.
+        let intermediate = lock.withLock { () -> CGImage? in
+            guard isCurrent() else { return nil }
+            if let cached = subsampledDetailLocked(scale: scale) { return cached }
+            if let image = originalLocked() { drawRegion(image, in: context) }
+            return nil
         }
+        guard let intermediate, isCurrent() else { return }
+        let swapped = (5...8).contains(orientation)
+        let width = swapped ? intermediate.height : intermediate.width
+        let height = swapped ? intermediate.width : intermediate.height
+        context.saveGState()
+        context.scaleBy(x: pixelSize.width / CGFloat(width), y: pixelSize.height / CGFloat(height))
+        drawRegion(intermediate, in: context)
+        context.restoreGState()
     }
 
     private func subsampledDetailLocked(scale: CGFloat) -> CGImage? {
@@ -137,7 +140,7 @@ final class LargeImageSource: @unchecked Sendable {
               let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, [
                 kCGImageSourceSubsampleFactor: factor,
-                kCGImageSourceShouldCache: true
+                kCGImageSourceShouldCacheImmediately: true
               ] as CFDictionary),
               max(image.width, image.height) <= 8192,
               Double(image.width) * Double(image.height) <= 24_000_000 else { return nil }
@@ -160,7 +163,7 @@ final class LargeImageSource: @unchecked Sendable {
             // Preserve the source RGB profile when normalizing EXIF orientation.
             let rgb = image.colorSpace.flatMap { $0.model == .rgb ? bitmap(in: $0) : nil }
             guard let context = rgb ?? bitmap(in: CGColorSpaceCreateDeviceRGB()) else { return nil }
-            drawLocked(image, in: context)
+            drawRegion(image, in: context)
             return context.makeImage()
         }
     }
@@ -171,12 +174,12 @@ final class LargeImageSource: @unchecked Sendable {
     func draw(in context: CGContext, isCurrent: @Sendable () -> Bool = { true }) -> Bool {
         lock.withLock {
             guard isCurrent(), let image = originalLocked() else { return false }
-            drawLocked(image, in: context)
+            drawRegion(image, in: context)
             return true
         }
     }
 
-    private func drawLocked(_ image: CGImage, in context: CGContext) {
+    private func drawRegion(_ image: CGImage, in context: CGContext) {
         let transform = CIImage(cgImage: image).orientationTransform(forExifOrientation: orientation)
         let sourceBounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         // Neighbor pixels prevent interpolation seams at fractional tile scales.

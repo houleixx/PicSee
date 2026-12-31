@@ -129,6 +129,21 @@ struct ImageDisplayGeometry {
         )
     }
 
+    /// Vision and the canvas both use lower-left origins. Rotate in unit coordinates
+    /// before scaling to the already rotated image rectangle.
+    func textRect(_ box: CGRect) -> CGRect {
+        let rect: CGRect
+        switch rotationDegrees {
+        case 90: rect = CGRect(x: 1 - box.maxY, y: box.minX, width: box.height, height: box.width)
+        case 180: rect = CGRect(x: 1 - box.maxX, y: 1 - box.maxY, width: box.width, height: box.height)
+        case 270: rect = CGRect(x: box.minY, y: 1 - box.maxX, width: box.height, height: box.width)
+        default: rect = box
+        }
+        let frame = imageRect
+        return CGRect(x: frame.minX + rect.minX * frame.width, y: frame.minY + rect.minY * frame.height,
+                      width: rect.width * frame.width, height: rect.height * frame.height)
+    }
+
     var unrotatedImageRect: CGRect {
         CGRect(
             x: imageRect.midX - unrotatedDisplaySize.width / 2,

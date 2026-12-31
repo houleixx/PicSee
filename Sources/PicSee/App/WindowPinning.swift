@@ -125,7 +125,21 @@ extension NSAlert {
     @MainActor
     @discardableResult
     func runPicSeeModal(preferences: ViewerPreferences = .shared) -> NSApplication.ModalResponse {
-        let modalWindow = window
+        window.withPicSeeModalLevel(preferences: preferences) { runModal() }
+    }
+}
+
+extension NSSavePanel {
+    @MainActor
+    func runPicSeeModal() -> NSApplication.ModalResponse {
+        withPicSeeModalLevel(preferences: .shared) { runModal() }
+    }
+}
+
+extension NSWindow {
+    fileprivate func withPicSeeModalLevel(preferences: ViewerPreferences,
+        run: () -> NSApplication.ModalResponse) -> NSApplication.ModalResponse {
+        let modalWindow = self
         let originalLevel = modalWindow.level
         WindowPinningController.prepareModalWindow(modalWindow, preferences: preferences)
         // AppKit resets the level when entering its modal session. Apply it again
@@ -151,6 +165,6 @@ extension NSAlert {
             observation.cancel()
             modalWindow.level = originalLevel
         }
-        return runModal()
+        return run()
     }
 }

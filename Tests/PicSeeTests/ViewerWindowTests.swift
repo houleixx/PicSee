@@ -5,6 +5,45 @@ import XCTest
 
 @MainActor
 final class ViewerWindowTests: XCTestCase {
+    func testBackgroundLoadRepositionsFromPlaceholderUsingFinalSize() async throws {
+        let defaults = UserDefaults.standard
+        let settings: [String: Any] = [
+            AutomaticWindowSizePreference.defaultsKey: true,
+            WindowFollowsZoomPreference.defaultsKey: true,
+            ViewerTitleBarPreference.defaultsKey: false,
+            ImageDisplayPreference.defaultsKey: ImageDisplayMode.fitWidth.rawValue,
+            "PicSee.FixedWindowFrameEnabled": false
+        ]
+        let saved = (Array(settings.keys) + [WindowFramePreference.defaultsKey]).map { ($0, defaults.object(forKey: $0)) }
+        defer {
+            for (key, value) in saved { defaults.set(value, forKey: key) }
+            ViewerPreferences.shared.reload()
+        }
+        for (key, value) in settings { defaults.set(value, forKey: key) }
+        ViewerPreferences.shared.reload()
+        let suite = "PicSee.Cascade.\(UUID())"
+        let sidebar = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { sidebar.removePersistentDomain(forName: suite) }
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Fixtures/ocr-test.png")
+        let screen = NSRect(x: 0, y: 100, width: 1440, height: 900)
+        let manager = WindowManager(updateChecker: nil, finderOrderProvider: FilenameFolderOrderProvider(),
+            loadingMode: .background, screenGeometryOverride: (screen, 2), sidebarDefaults: sidebar)
+        // Only the temporary 4:3 window matches this existing window near the left edge.
+        let front = NSRect(x: 10, y: 200, width: 960, height: 720)
+        manager.openViewer(for: fixture, presentsWindow: false, cascadingAfter: [front])
+        let window = try XCTUnwrap(manager.currentWindow)
+        defer { window.close() }
+        let deadline = ContinuousClock.now + .seconds(4)
+        while window.frame.width != 1200 && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(window.frame.size, NSSize(width: 1200, height: 800))
+        XCTAssertEqual(window.frame.midX, screen.midX + 28, accuracy: 1)
+        XCTAssertEqual(window.frame.midY, screen.midY - 28, accuracy: 1)
+        XCTAssertTrue(screen.contains(window.frame))
+    }
+
     func testTemporaryCascadeDoesNotReplaceFixedFrameOnClose() throws {
         _ = NSApplication.shared
         let screen = try XCTUnwrap(NSScreen.main).visibleFrame
@@ -494,6 +533,54 @@ final class ViewerWindowTests: XCTestCase {
         view.titleBarVisible = false
 
         XCTAssertFalse(view.debugShouldToggleDesktopFillOnMouseDown(clickCount: 1, at: CGPoint(x: 320, y: 410)))
+    }
+
+    func testParameterToggleOnlyChangesTargetViewer() async throws {
+        let key = ViewerOverlayPreference.imageParametersVisibleDefaultsKey
+        let defaults = UserDefaults.standard
+        let original = defaults.object(forKey: key)
+        let managers = (0..<2).map { _ in
+            WindowManager(updateChecker: nil, finderOrderProvider: FilenameFolderOrderProvider(), loadingMode: .immediate)
+        }
+        defer {
+            managers.forEach { $0.currentWindow?.close() }
+            defaults.set(original, forKey: key)
+            ViewerPreferences.shared.reload()
+        }
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Fixtures/ocr-test.png")
+        func canvas(in view: NSView) -> CanvasNSView? {
+            (view as? CanvasNSView) ?? view.subviews.lazy.compactMap { canvas(in: $0) }.first
+        }
+        let canvases = try managers.map { manager in
+            manager.openViewer(for: fixture)
+            let host = try XCTUnwrap(manager.currentWindow?.contentView)
+            host.layoutSubtreeIfNeeded()
+            return try XCTUnwrap(canvas(in: host))
+        }
+        let initial = canvases[0].imageParametersVisible
+        NotificationCenter.default.post(name: ViewerOverlayPreference.toggleImageParametersNotification,
+                                        object: managers[0].currentWindow)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(canvases.map(\.imageParametersVisible), [!initial, initial])
+        ViewerPreferences.shared.set(\.imageParametersVisible, to: initial)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(canvases.map(\.imageParametersVisible), [initial, initial])
+    }
+
+    func testNativeFullScreenBlocksDesktopFillAndCornerResize() {
+        let window = ViewerWindow(contentRect: NSRect(x: 100, y: 80, width: 640, height: 420),
+                                  styleMask: [.borderless, .resizable], backing: .buffered, defer: false)
+        let view = CanvasNSView(frame: NSRect(x: 0, y: 0, width: 640, height: 420), backend: .vision)
+        window.contentView = view
+        window.prepareStyleMaskForNativeFullScreen()
+        view.titleBarVisible = false
+        let point = CGPoint(x: 1, y: view.bounds.maxY - 1)
+        XCTAssertNil(view.debugResizeAnchor(at: point))
+        XCTAssertFalse(view.debugShouldToggleDesktopFillOnMouseDown(clickCount: 2, at: point))
+        window.toggleTemporaryDesktopFullScreen()
+        XCTAssertFalse(window.isTemporaryDesktopFullScreenActive)
+        window.restoreStyleMaskAfterFailedFullScreenEntry()
     }
 
     func testNormalWindowUsesCurrentFrameForPersistence() {

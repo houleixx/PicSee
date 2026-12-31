@@ -112,7 +112,9 @@ struct LargeImageLoadingTests {
             let mark = try #require(pixels.colorAt(x:2,y:2)?.usingColorSpace(.deviceRGB))
             #expect(mark.redComponent > 0.95)
             #expect(mark.blueComponent > 0.95)
-            let referencePixels = NSBitmapImageRep(cgImage: try #require(context.makeImage()))
+            // Compare with the tagged file, not the uncalibrated pre-encoding DeviceRGB buffer.
+            let original = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
+            let referencePixels = NSBitmapImageRep(cgImage: try #require(CGImageSourceCreateImageAtIndex(original, 0, nil)))
             let reference = try #require(referencePixels.colorAt(x:6,y:8994)?.usingColorSpace(.deviceRGB))
             #expect(abs(mark.greenComponent - reference.greenComponent) < 0.02)
             let exported = url.appendingPathExtension("resized.png")

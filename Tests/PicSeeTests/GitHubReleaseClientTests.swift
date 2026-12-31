@@ -82,6 +82,16 @@ final class GitHubReleaseClientTests: XCTestCase {
         XCTAssertEqual(request.value(forHTTPHeaderField: "Cache-Control"), "no-cache")
     }
 
+    func testRejectsUnexpectedReleaseRedirects() throws {
+        for address in ["https://example.org/houleixx/PicSee/releases/tag/v1.2.3",
+                        "http://github.com/houleixx/PicSee/releases/tag/v1.2.3",
+                        "https://github.com/other/PicSee/releases/tag/v1.2.3",
+                        "https://github.com/houleixx/PicSee/releases/tag/extra/v1.2.3"] {
+            let url = try XCTUnwrap(URL(string: address))
+            XCTAssertThrowsError(try GitHubReleaseClient.release(fromFinalURL: url))
+        }
+    }
+
     func testParsesLatestReleaseFromRedirectedTagURL() throws {
         let responseURL = try XCTUnwrap(URL(string: "https://github.com/houleixx/PicSee/releases/tag/v0.2.13"))
 

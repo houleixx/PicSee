@@ -35,11 +35,13 @@ enum L10n {
         render(key, arguments: arguments, language: languageCode)
     }
 
+    private static let expression = try! NSRegularExpression(pattern: "%([1-9][0-9]*)\\$@")
+
     static func render(_ key: String, arguments: [String] = [], language: String) -> String {
         let bundle = localizedBundle(language)
         let template = bundle.localizedString(forKey: key, value: key, table: nil)
         // Replace placeholders once, so filenames containing placeholders stay literal.
-        let expression = try! NSRegularExpression(pattern: "%([1-9][0-9]*)\\$@")
+        guard !arguments.isEmpty else { return template }
         let source = template as NSString
         var result = template
         for match in expression.matches(in: template, range: NSRange(location: 0, length: source.length)).reversed() {

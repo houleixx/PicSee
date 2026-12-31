@@ -76,6 +76,19 @@ final class ImageExporterTests: XCTestCase {
     }
 
     @MainActor
+    func testProportionalResizeRejectsOverflowInEitherDirection() {
+        let view = ImageExportAccessoryView(defaultPixelSize: CGSize(width: 100, height: 100))
+        view.debugSelectProportionalWidthMode()
+        view.debugSetWidth(Int.max)
+        XCTAssertNil(view.exportOptions.pixelSize)
+        view.debugSelectProportionalHeightMode()
+        view.debugSetHeight(Int.max)
+        XCTAssertNil(view.exportOptions.pixelSize)
+        view.debugSetHeight(10)
+        XCTAssertEqual(view.exportOptions.pixelSize, CGSize(width: 10, height: 10))
+    }
+
+    @MainActor
     func testAccessoryViewCalculatesHeightFromProportionalWidth() {
         let accessoryView = ImageExportAccessoryView(defaultPixelSize: CGSize(width: 400, height: 200))
 
@@ -97,6 +110,26 @@ final class ImageExporterTests: XCTestCase {
         XCTAssertFalse(accessoryView.debugWidthFieldEnabled)
         XCTAssertTrue(accessoryView.debugHeightFieldEnabled)
         XCTAssertEqual(accessoryView.exportOptions.pixelSize, CGSize(width: 50, height: 25))
+    }
+
+    @MainActor
+    func testSavingJPEGLeavesSiblingJPGUntouched() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let suite = "PicSee.SaveTest." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let sibling = dir.appendingPathComponent("photo.jpg")
+        let confirmed = dir.appendingPathComponent("photo.jpeg")
+        let sentinel = Data("existing file".utf8)
+        try sentinel.write(to: sibling)
+        let size = CGSize(width: 24, height: 24)
+        let image = try makeImage(size: size, color: .red)
+        try ImageSaveRequest(image: image).save(to: confirmed,
+            options: .init(format: .jpeg(quality: 0.9), pixelSize: size), defaults: defaults)
+        XCTAssertEqual(try Data(contentsOf: sibling), sentinel)
+        XCTAssertEqual(LoadedImage.read(confirmed)?.pixelSize, size)
     }
 
     func testExportsResizedJPEG() throws {

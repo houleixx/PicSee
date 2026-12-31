@@ -266,6 +266,35 @@ final class UpdateCheckerTests: XCTestCase {
         XCTAssertEqual(makeChecker().frequency, .weekly)
     }
 
+    func testInstallerLockSurvivesHandoffAndReleasesOnExit() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let legacy = dir.appendingPathComponent(".PicSee-update-lock")
+        try FileManager.default.createDirectory(at: legacy, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        XCTAssertThrowsError(try UpdateChecker.installerLock(in: dir))
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -7200)], ofItemAtPath: legacy.path)
+        let lock = try UpdateChecker.installerLock(in: dir)
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        child.arguments = ["-c", "sleep 0.4"]
+        child.standardInput = lock
+        try child.run()
+        try lock.close()
+        XCTAssertThrowsError(try UpdateChecker.installerLock(in: dir))
+        child.waitUntilExit()
+        try UpdateChecker.installerLock(in: dir).close()
+    }
+
+    func testFutureFailureTimestampDoesNotBlockAutomaticCheck() async {
+        let latest = release("0.2.14")
+        defaults.set(Date.distantFuture, forKey: UpdateChecker.lastAutomaticFailureDefaultsKey)
+        var called = false
+        let checker = UpdateChecker(currentVersion: latest.version, defaults: defaults,
+            fetchLatestRelease: { called = true; return latest }, downloadAndOpen: { _, _ in })
+        await checker.checkForUpdatesIfNeeded()
+        XCTAssertTrue(called)
+    }
+
     func testManualCheckBypassesAutomaticFailureCooldown() async throws {
         struct TestError: Error {}
         let latest = release("0.2.14")

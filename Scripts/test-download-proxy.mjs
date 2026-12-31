@@ -108,3 +108,22 @@ test('only cache stable PicSee version hints for five minutes', async t => {
   assert.deepEqual(await (await check()).json(), { tag_name: 'v1.1.16' });
   assert.equal(network.mock.callCount(), 3);
 });
+
+test('discard unused upstream bodies and reject missing download locations', async t => {
+  globalThis.caches = { default: { match: async () => null } };
+  t.after(() => { delete globalThis.caches; });
+  let cancelled = 0;
+  const response = (status, headers) => new Response(new ReadableStream({
+    cancel() { cancelled++; },
+  }), { status, headers });
+  const replies = [
+    response(302),
+    response(302, { Location: 'https://release-assets.githubusercontent.com/file' }),
+    response(503),
+  ];
+  t.mock.method(globalThis, 'fetch', async () => replies.shift());
+  assert.equal((await invoke(path)).status, 502);
+  assert.equal(cancelled, 1);
+  assert.equal((await invoke(path)).status, 502);
+  assert.equal(cancelled, 3);
+});

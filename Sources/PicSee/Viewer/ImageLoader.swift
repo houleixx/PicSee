@@ -5,6 +5,20 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
+private enum UprightPixels {
+    nonisolated(unsafe) static var key: UInt8 = 0
+}
+
+extension NSImage {
+    var hasUprightPixels: Bool {
+        largeImageSource != nil || objc_getAssociatedObject(self, &UprightPixels.key) != nil
+    }
+
+    func markPixelsUpright() {
+        objc_setAssociatedObject(self, &UprightPixels.key, true, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
+}
+
 /// The image is built and validated on one worker, then handed to the main
 /// actor. Neither the worker nor this immutable snapshot mutates it afterward.
 struct LoadedImage: Sendable {
@@ -19,10 +33,12 @@ struct LoadedImage: Sendable {
             guard !Task.isCancelled else { return nil }
             // Read headers before asking AppKit for pixels. Oversized static JPEG,
             // PNG, TIFF, HEIC, etc. must never decode in full just to fit a window.
+            var nativePNG = false
             if let source = CGImageSourceCreateWithURL(url as CFURL,
                 [kCGImageSourceShouldCache: false] as CFDictionary),
                let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] {
                 guard !Task.isCancelled else { return nil }
+                nativePNG = CGImageSourceGetType(source) as String? == UTType.png.identifier
                 if url.pathExtension.lowercased() == "cr3",
                    let preview = embeddedRAWPreview(source, url: url, properties: properties) {
                     return preview
@@ -50,12 +66,14 @@ struct LoadedImage: Sendable {
             }
             guard !Task.isCancelled else { return nil }
             if decoded == nil, let standalone = StandaloneImageData.read(url) { return standalone }
-            guard let image else { return nil }
-            let pixels = decoded.map { CGSize(width: $0.width, height: $0.height) } ?? ImageExporter.pixelSize(of: image)
+            guard let image, let decoded, decoded.width > 0, decoded.height > 0 else { return nil }
+            let pixels = CGSize(width: decoded.width, height: decoded.height)
             let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
             let transparent = TransparencyBackground.containsTransparency(image)
             guard !Task.isCancelled else { return nil }
-            let displayImage = decoded.flatMap { preparedPNG(image, bitmap: $0, url: url) } ?? image
+            let displayImage = preparedPNG(image, bitmap: decoded, url: url) ?? image
+            // AppKit has already applied PNG orientation, including to prepared bitmaps.
+            if nativePNG { displayImage.markPixelsUpright() }
             return LoadedImage(image: displayImage, metadata: ImageParameterMetadata(url: url), pixelSize: pixels, byteCount: size.map(Int64.init),
                                containsTransparency: transparent)
         }
@@ -82,7 +100,9 @@ struct LoadedImage: Sendable {
         }
         let size = CGSize(width: bitmap.width, height: bitmap.height)
         let bytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
-        return LoadedImage(image: NSImage(cgImage: bitmap, size: size),
+        let preview = NSImage(cgImage: bitmap, size: size)
+        preview.markPixelsUpright()
+        return LoadedImage(image: preview,
             metadata: ImageParameterMetadata(url: url, properties: properties),
             pixelSize: size, byteCount: bytes.map(Int64.init), containsTransparency: false)
     }

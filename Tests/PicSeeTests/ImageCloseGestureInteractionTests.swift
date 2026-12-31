@@ -44,6 +44,17 @@ struct ImageCloseGestureInteractionTests {
         #expect(fixture.window.closeCount == 0)
     }
 
+    @Test func losingFocusWithoutMouseUpDoesNotConsumeNextEscape() throws {
+        let fixture = try Fixture()
+        defer { fixture.close() }
+        _ = fixture.canvas.debugHandleCloseGestureEvent(try fixture.event(.rightMouseDown, CGPoint(x: 100, y: 200)))
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: fixture.window)
+        let escape = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: fixture.window.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+            isARepeat: false, keyCode: 53))
+        #expect(fixture.canvas.debugHandleCloseGestureEvent(escape) === escape)
+    }
+
     @Test func validGestureClosesOnlyItsWindowOnRelease() throws {
         let fixture = try Fixture()
         defer { fixture.close() }

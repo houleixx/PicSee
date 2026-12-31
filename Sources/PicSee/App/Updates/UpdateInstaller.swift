@@ -136,7 +136,6 @@ enum UpdateInstaller {
         printf 'success\\n' > "$STATUS_FILE"
         rm -rf "$BACKUP_APP"
       fi
-      rmdir "${TARGET_APP:h}/.PicSee-update-lock" 2>/dev/null || true
       rm -rf "$STAGED_APP"
       rm -f "$0"
       exit "$result"

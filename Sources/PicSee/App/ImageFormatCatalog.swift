@@ -40,6 +40,7 @@ struct ImageFormatCatalog: Sendable {
         .init("Radiance HDR", "public.radiance", ["hdr"]),
         .init("JPEG XL", "public.jpeg-xl", ["jxl"]),
         netpbm,
+        .init("AI", "com.adobe.illustrator.ai-image", ["ai"]),
     ]
 
     // Some macOS versions only assign dynamic types to these extensions.

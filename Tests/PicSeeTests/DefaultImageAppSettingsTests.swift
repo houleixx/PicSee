@@ -15,6 +15,7 @@ final class DefaultImageAppSettingsTests: XCTestCase {
         XCTAssertTrue(contentTypes.contains("public.camera-raw-image"))
         XCTAssertTrue(contentTypes.contains("public.avif"))
         XCTAssertTrue(contentTypes.contains("public.svg-image"))
+        XCTAssertTrue(contentTypes.contains("com.adobe.illustrator.ai-image"))
         XCTAssertTrue(contentTypes.contains("com.adobe.photoshop-image"))
         XCTAssertFalse(contentTypes.contains("com.adobe.pdf"))
     }

@@ -718,7 +718,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         _ = try await NSWorkspace.shared.open([imageURL], withApplicationAt: applicationURL,
                                               configuration: NSWorkspace.OpenConfiguration())
     }
-    var applyDesktopWallpaper: (NSImage, NSScreen) async throws -> Void = { image, screen in
+    var applyDesktopWallpaper: @MainActor (NSImage, NSScreen) async throws -> Void = { image, screen in
         try await DesktopWallpaperSetter().set(image) { url in
             let workspace = NSWorkspace.shared
             try workspace.setDesktopImageURL(

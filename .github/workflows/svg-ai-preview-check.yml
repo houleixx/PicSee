@@ -1,0 +1,31 @@
+name: SVG AI preview verification
+on:
+  push:
+    branches: [test/svg-ai-preview]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test vector previews
+        run: swift test --filter 'VectorImagePreviewTests|DefaultImageAppSettingsTests|DefaultImageFormatRegistrationTests'
+      - name: Check settings layout
+        run: swift test --skip-build --disable-swift-testing --filter 'SettingsWindowTests/testAssociationControlsFitDetailPaneAndKeepEditsAcrossPages'
+      - name: Capture actual settings window
+        if: always()
+        env:
+          PICSEE_SETTINGS_SNAPSHOTS: ${{ runner.temp }}/picsee-settings
+        run: swift test --skip-build --disable-swift-testing --filter 'SettingsWindowTests/testSettingsWindowReusesNavigationAndFollowsTheme'
+      - name: Upload actual screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: picsee-svg-ai-settings
+          path: ${{ runner.temp }}/picsee-settings/*defaultApps.png
+          if-no-files-found: error
+      - name: Swift logic regressions
+        run: bash Scripts/test-swift.sh logic

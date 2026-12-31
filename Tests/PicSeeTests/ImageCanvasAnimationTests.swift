@@ -258,14 +258,14 @@ final class ImageCanvasAnimationTests: XCTestCase {
 
         let button = CGPoint(x: host.bounds.midX - ViewerToolbarMetrics.viewerWidth / 2
             + ViewerToolbarMetrics.viewerHorizontalPadding + ViewerToolbarMetrics.viewerButtonSize / 2
-            + 3 * (ViewerToolbarMetrics.viewerButtonSize + ViewerToolbarMetrics.viewerSpacing), y: 34)
+            + 4 * (ViewerToolbarMetrics.viewerButtonSize + ViewerToolbarMetrics.viewerSpacing), y: 34)
         for scale in [1.0, 1.25, 1.0, 1.25] {
             model.zoomScale = scale
             RunLoop.current.run(until: Date().addingTimeInterval(0.2))
             XCTAssertEqual(try cursor(button), .arrow)
         }
         XCTAssertEqual(try cursor(button, update: true), .arrow)
-        XCTAssertEqual(try cursor(CGPoint(x: button.x + 19, y: button.y)), .arrow)
+        XCTAssertEqual(try cursor(CGPoint(x: button.x + (ViewerToolbarMetrics.viewerButtonSize + ViewerToolbarMetrics.viewerSpacing) / 2, y: button.y)), .arrow)
         XCTAssertEqual(try cursor(CGPoint(x: button.x, y: 72)), .openHand)
         XCTAssertEqual(try cursor(CGPoint(x: button.x, y: 5)), .openHand)
         let margin = host.bounds.midX - ViewerToolbarMetrics.viewerWidth / 2 - 6
@@ -328,7 +328,7 @@ final class ImageCanvasAnimationTests: XCTestCase {
             let target = model.zoomScale * (zoomIn ? 1.25 : 0.8)
             // Share toolbar metrics so spacing changes do not silently turn this
             // mouse-event regression into clicks on empty space.
-            let buttonIndex: CGFloat = zoomIn ? 3 : 2
+            let buttonIndex: CGFloat = zoomIn ? 4 : 3
             let x = host.bounds.midX - ViewerToolbarMetrics.viewerWidth / 2
                 + ViewerToolbarMetrics.viewerHorizontalPadding + ViewerToolbarMetrics.viewerButtonSize / 2
                 + buttonIndex * (ViewerToolbarMetrics.viewerButtonSize + ViewerToolbarMetrics.viewerSpacing)

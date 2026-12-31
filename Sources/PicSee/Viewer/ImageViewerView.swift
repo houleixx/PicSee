@@ -569,6 +569,7 @@ struct ImageViewerView: View {
         } else {
             ImageToolBar(
                 onFitToWindow: viewModel.fitToWindow,
+                onFitToWidth: viewModel.fitToWidth,
                 onShowHundredPercent: viewModel.showActualSize,
                 onZoomOut: viewModel.zoomOut,
                 onZoomIn: viewModel.zoomIn,
@@ -740,6 +741,7 @@ enum ImageParametersPanelLayout {
 struct ImageToolBar: View {
     @ObservedObject private var language = LanguageSettings.shared
     let onFitToWindow: () -> Void
+    let onFitToWidth: () -> Void
     let onShowHundredPercent: () -> Void
     let onZoomOut: () -> Void
     let onZoomIn: () -> Void
@@ -770,6 +772,8 @@ struct ImageToolBar: View {
                 HStack(spacing: ViewerToolbarMetrics.viewerSpacing) {
                     toolbarButton(.fit, label: L10n.text("适合窗口显示图片"), action: onFitToWindow)
                         .help(L10n.text("适合窗口显示图片"))
+                    toolbarButton(.fitWidth, label: L10n.text("适合宽度"), action: onFitToWidth)
+                        .help(L10n.text("适合宽度"))
                     toolbarButton(.actualSize, label: L10n.text("100% 显示图片"), action: onShowHundredPercent)
                         .help(L10n.text("100% 显示图片（1:1）"))
                     toolbarButton(.zoomOut, label: L10n.text("缩小图片"), action: onZoomOut)
@@ -787,8 +791,7 @@ struct ImageToolBar: View {
             .frame(height: ViewerToolbarMetrics.viewerButtonSize)
             Button(action: pinning.toggleLocalPin) {
                 ViewerToolbarIcon(symbol: .pin)
-                    .frame(width: ViewerToolbarMetrics.viewerButtonSize, height: ViewerToolbarMetrics.viewerButtonSize)
-                    .contentShape(Rectangle())
+                    .viewerToolbarIconFrame()
             }
             .buttonStyle(ViewerToolbarButtonStyle(selected: pinning.isPinned))
             .accessibilityLabel(L10n.text("当前窗口置顶"))
@@ -800,8 +803,7 @@ struct ImageToolBar: View {
             }
             Button(action: onShowFolderOverview) {
                 ViewerToolbarIcon(symbol: .overview)
-                    .frame(width: ViewerToolbarMetrics.viewerButtonSize, height: ViewerToolbarMetrics.viewerButtonSize)
-                    .contentShape(Rectangle())
+                    .viewerToolbarIconFrame()
             }
             .buttonStyle(ViewerToolbarButtonStyle(selected: visibleOverviewMode != nil))
             .accessibilityLabel(L10n.text("图片总览"))
@@ -822,8 +824,7 @@ struct ImageToolBar: View {
                     .renderingMode(.template)
                     .scaledToFit()
                     .frame(width: ViewerToolbarMetrics.imageInfoIconSize, height: ViewerToolbarMetrics.imageInfoIconSize)
-                    .frame(width: ViewerToolbarMetrics.viewerButtonSize, height: ViewerToolbarMetrics.viewerButtonSize)
-                    .contentShape(Rectangle())
+                    .viewerToolbarIconFrame()
             }
             .buttonStyle(ViewerToolbarButtonStyle(selected: imageParametersVisible))
             .accessibilityLabel(L10n.text("图片信息"))
@@ -843,11 +844,18 @@ struct ImageToolBar: View {
     private func toolbarButton(_ symbol: ViewerToolbarIcon.Symbol, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             ViewerToolbarIcon(symbol: symbol)
-                .frame(width: ViewerToolbarMetrics.viewerButtonSize, height: ViewerToolbarMetrics.viewerButtonSize)
-                .contentShape(Rectangle())
+                .viewerToolbarIconFrame()
         }
         .buttonStyle(ViewerToolbarButtonStyle())
         .accessibilityLabel(label)
+    }
+}
+
+private extension View {
+    func viewerToolbarIconFrame() -> some View {
+        scaleEffect(1.03)
+            .frame(width: ViewerToolbarMetrics.viewerButtonSize, height: ViewerToolbarMetrics.viewerButtonSize)
+            .contentShape(Rectangle())
     }
 }
 

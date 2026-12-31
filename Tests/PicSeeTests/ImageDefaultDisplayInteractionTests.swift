@@ -1195,6 +1195,11 @@ final class ImageDefaultDisplayInteractionTests: XCTestCase {
                         try await settle()
                         assertMode(mode, canvas: canvas)
                     }
+                    model.fitToWidth()
+                    try await settle()
+                    assertMode(.fitWidth, canvas: canvas)
+                    XCTAssertEqual(window.frame, frame)
+                    XCTAssertEqual(ImageDisplayPreference.mode(), mode)
                     model.navigate(to: second)
                     try await settle()
                     assertMode(mode, canvas: canvas)

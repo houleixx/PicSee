@@ -59,7 +59,8 @@ final class DefaultImageAppSettingsViewController: NSViewController {
         // The old saved selection only indicates that the user has applied settings before.
         let suggestAll = defaults.object(forKey: Self.selectionDefaultsKey) == nil && states.allSatisfy { $0 == .none }
         for (checkbox, state) in zip(checkboxes, states) {
-            update(checkbox.button, to: suggestAll ? .all : state)
+            // Do not suggest taking over Illustrator documents on first launch.
+            update(checkbox.button, to: suggestAll && checkbox.format.contentType != "com.adobe.illustrator.ai-image" ? .all : state)
         }
     }
 

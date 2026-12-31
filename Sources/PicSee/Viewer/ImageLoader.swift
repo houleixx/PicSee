@@ -31,6 +31,8 @@ struct LoadedImage: Sendable {
     static func read(_ url: URL) -> LoadedImage? {
         autoreleasepool {
             guard !Task.isCancelled else { return nil }
+            // AI is a PDF-compatible vector document, not a regular bitmap.
+            if url.pathExtension.lowercased() == "ai" { return VectorImagePreview.load(url) }
             // Read headers before asking AppKit for pixels. Oversized static JPEG,
             // PNG, TIFF, HEIC, etc. must never decode in full just to fit a window.
             var nativePNG = false
@@ -65,6 +67,7 @@ struct LoadedImage: Sendable {
                 return embeddedRAWPreview(source, url: url, properties: properties, requiresFullSize: false)
             }
             guard !Task.isCancelled else { return nil }
+            if decoded == nil, url.pathExtension.lowercased() == "svg" { return VectorImagePreview.load(url) }
             if decoded == nil, let standalone = StandaloneImageData.read(url) { return standalone }
             guard let image, let decoded, decoded.width > 0, decoded.height > 0 else { return nil }
             let pixels = CGSize(width: decoded.width, height: decoded.height)

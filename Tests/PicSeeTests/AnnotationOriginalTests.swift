@@ -73,6 +73,11 @@ final class AnnotationOriginalTests: XCTestCase {
             let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "." + ext)
             defer { try? FileManager.default.removeItem(at: url) }
             let doc = try makeImage(url, jpeg: ext != "png")
+            if ext != "png" {
+                let input = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
+                let metadata = try XCTUnwrap(CGImageSourceCopyMetadataAtIndex(input, 0, nil))
+                XCTAssertEqual(CGImageMetadataCopyStringValueWithPath(metadata, nil, "dc:creator" as CFString) as String?, "PicSee Test")
+            }
             let saved = try XCTUnwrap(doc.original).replace(with: doc)
             XCTAssertEqual(saved.pixelSize, CGSize(width: 80, height: 120))
             let source = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))

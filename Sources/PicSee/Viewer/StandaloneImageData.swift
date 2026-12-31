@@ -9,8 +9,16 @@ enum StandaloneImageData {
         guard suffix == "dib" || suffix == "j2c" || netpbm, !Task.isCancelled,
               let bytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
               bytes > 0, bytes <= ImageRenderBudget.maximumBitmapBytes,
-              !netpbm || bytes < 32,
+              !netpbm || suffix == "pbm" || bytes < 32,
               let data = try? Data(contentsOf: url, options: .mappedIfSafe), data.count == bytes else { return nil }
+        if suffix == "pbm", let bitmap = PBMDecoder.decode(data) {
+            let size = CGSize(width: bitmap.width, height: bitmap.height)
+            return LoadedImage(image: NSImage(cgImage: bitmap, size: size),
+                               metadata: ImageParameterMetadata(url: url, properties: [
+                                   kCGImagePropertyPixelWidth: bitmap.width, kCGImagePropertyPixelHeight: bitmap.height
+                               ]), pixelSize: size, byteCount: Int64(bytes), containsTransparency: false)
+        }
+        guard !netpbm || bytes < 32 else { return nil }
         let wrapped: Data?
         switch suffix {
         case "dib": wrapped = bmp(data)

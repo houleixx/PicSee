@@ -97,6 +97,34 @@ final class ScreenshotNavigationInteractionTests: XCTestCase {
         }
     }
 
+    func testNarrowToolbarSwitchesDisplayModesWithoutChangingPreference() throws {
+        let originalToolbar = ViewerOverlayPreference.toolbarMode()
+        defer { ViewerPreferences.shared.setToolbarMode(originalToolbar) }
+        ViewerPreferences.shared.setToolbarMode(.always)
+        let savedMode = ImageDisplayPreference.mode()
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Fixtures/ocr-test.png")
+        let model = ImageViewerViewModel(loadingMode: .immediate, imageURL: fixture)
+        let host = NSHostingView(rootView: ImageViewerView(viewModel: model, updateChecker: nil,
+            onTitleBarVisibilityChanged: { _ in }, onFixedWindowChanged: { _ in }, onRequestDeletion: {}))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 360, height: 480),
+            styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+
+        let firstX = 12 + ViewerToolbarMetrics.viewerHorizontalPadding + ViewerToolbarMetrics.viewerButtonSize / 2
+        let step = ViewerToolbarMetrics.viewerButtonSize + ViewerToolbarMetrics.viewerSpacing
+        for (index, mode) in [(2, ImageDisplayMode.actualSize), (1, .fitWidth), (0, .fitWindow)] {
+            let point = CGPoint(x: firstX + CGFloat(index) * step, y: 31)
+            try send([(.leftMouseDown, point), (.leftMouseUp, point)], to: window)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+            XCTAssertEqual(model.displayMode, mode)
+            XCTAssertEqual(ImageDisplayPreference.mode(), savedMode)
+        }
+    }
+
     func testToolbarPinOnlyTogglesTheCurrentViewer() throws {
         let originalToolbar = ViewerOverlayPreference.toolbarMode()
         let originalGlobal = WindowPinningPreference.isEnabled()
@@ -120,7 +148,7 @@ final class ScreenshotNavigationInteractionTests: XCTestCase {
         let host = try XCTUnwrap(window.contentView)
         let x = host.bounds.midX - ViewerToolbarMetrics.viewerWidth / 2
             + ViewerToolbarMetrics.viewerHorizontalPadding + ViewerToolbarMetrics.viewerButtonSize / 2
-            + 7 * (ViewerToolbarMetrics.viewerButtonSize + ViewerToolbarMetrics.viewerSpacing)
+            + 8 * (ViewerToolbarMetrics.viewerButtonSize + ViewerToolbarMetrics.viewerSpacing)
         let button = CGPoint(x: x, y: 31)
         func clickPin() throws {
             try send([(.leftMouseDown, button), (.leftMouseUp, button)], to: window)

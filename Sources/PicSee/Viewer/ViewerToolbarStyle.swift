@@ -9,13 +9,13 @@ enum ViewerToolbarMetrics {
     static let badgeHeight: CGFloat = 30
     static let viewerButtonSize: CGFloat = 30
     static let viewerVerticalPadding: CGFloat = 5
-    static let viewerSpacing: CGFloat = 8
+    static let viewerSpacing: CGFloat = 5
     static let editorSpacing: CGFloat = 4
     static let editorGroupSpacing: CGFloat = 6
     static let horizontalPadding: CGFloat = 8
     static let viewerHorizontalPadding: CGFloat = 12
     static let viewerDividerPadding: CGFloat = 2
-    static let viewerWidth = viewerButtonSize * 12 + viewerSpacing * 12 + 1
+    static let viewerWidth = viewerButtonSize * 13 + viewerSpacing * 13 + 1
         + viewerDividerPadding * 2 + viewerHorizontalPadding * 2
     static let editorWidth = viewerButtonSize * 15 + editorSpacing * 12
         + editorGroupSpacing * 4 + 2 + horizontalPadding * 2
@@ -25,7 +25,7 @@ enum ViewerToolbarMetrics {
 /// A single outline source keeps repeated actions identical across modes.
 struct ViewerToolbarIcon: View {
     enum Symbol {
-        case fit, actualSize, zoomOut, zoomIn, rotateLeft, rotateRight
+        case fit, fitWidth, actualSize, zoomOut, zoomIn, rotateLeft, rotateRight
         case copy, pin, crop, undo, redo, cancel, confirm
         case play, pause, previous, next, repeatImages, exitSlideshow
         case enterFullScreen, exitFullScreen, overview
@@ -35,9 +35,10 @@ struct ViewerToolbarIcon: View {
 
     private var opticalScale: CGFloat {
         switch symbol {
+        case .fit: return 0.97
+        case .actualSize: return 1.03
         case .copy, .zoomOut, .zoomIn: return 0.94
-        case .actualSize: return 0.96
-        case .fit, .cancel: return 1.05
+        case .cancel: return 1.05
         case .repeatImages: return 0.90
         case .enterFullScreen, .exitFullScreen: return 0.945
         default: return 1
@@ -55,14 +56,25 @@ struct ViewerToolbarIcon: View {
                     path.addLine(to: CGPoint(x: point.0, y: point.1))
                 }
             }
+            // Start from a common frame before applying each symbol's optical scale.
+            let frame = CGRect(x: 3.5, y: 3.5, width: 17, height: 17)
             switch symbol {
             case .fit:
-                line([(4, 9), (4, 4), (9, 4)])
-                line([(15, 4), (20, 4), (20, 9)])
-                line([(20, 15), (20, 20), (15, 20)])
-                line([(9, 20), (4, 20), (4, 15)])
+                for x in [frame.minX, frame.maxX] {
+                    for y in [frame.minY, frame.maxY] {
+                        let dx: CGFloat = x < frame.midX ? 6 : -6
+                        let dy: CGFloat = y < frame.midY ? 6 : -6
+                        line([(x + dx, y), (x, y), (x, y + dy)])
+                    }
+                }
+            case .fitWidth:
+                path.addRoundedRect(in: frame.insetBy(dx: -1, dy: 0),
+                                    cornerSize: CGSize(width: 1, height: 1))
+                line([(6.5, 12), (17.5, 12)])
+                line([(10, 8.5), (6.5, 12), (10, 15.5)])
+                line([(14, 8.5), (17.5, 12), (14, 15.5)])
             case .actualSize:
-                path.addRoundedRect(in: CGRect(x: 4, y: 3, width: 16, height: 18),
+                path.addRoundedRect(in: frame.insetBy(dx: 0.75, dy: 0),
                                     cornerSize: CGSize(width: 1, height: 1))
                 line([(10, 9), (13, 7), (13, 17)])
             case .zoomOut, .zoomIn:

@@ -1370,6 +1370,12 @@ final class ImageViewerViewModel: ObservableObject {
         resetViewTransform()
     }
 
+    func fitToWidth() {
+        slideshow.pause()
+        transformAnimationID += 1
+        applyDefaultDisplayMode(.fitWidth)
+    }
+
     func showActualSize() {
         slideshow.pause()
         transformAnimationID += 1
